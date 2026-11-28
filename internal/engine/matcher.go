@@ -533,6 +533,12 @@ func foldCommandHead(command string) string {
 // filesystem or mixed-case spellings can bypass a lowercase deny pattern.
 // Case-sensitive macOS volumes may consequently over-match, which is the safe
 // failure mode for an enforcement boundary.
+// isDrivePath reports a Windows drive path (C:\ or C:/), whose names are
+// case-insensitive on whatever host Rampart runs.
+func isDrivePath(path string) bool {
+	return len(path) >= 3 && path[1] == ':' && isASCIILetter(path[0]) && (path[2] == '/' || path[2] == '\\')
+}
+
 func platformUsesCaseInsensitiveNames(goos string) bool {
 	return goos == "windows" || goos == "darwin"
 }
@@ -2211,7 +2217,7 @@ func matchPathFirstForActionOS(patterns []string, path, workDir, goos string, ac
 				// A case-folded path match can only make enforcement stricter. Granting
 				// actions preserve exact spelling because macOS can use case-sensitive
 				// volumes and remote paths may not share the host filesystem semantics.
-				if actionRestrictsExecution(action) && platformUsesCaseInsensitiveNames(goos) &&
+				if actionRestrictsExecution(action) && (platformUsesCaseInsensitiveNames(goos) || isDrivePath(candidatePath)) &&
 					matchPathGlob(strings.ToLower(candidatePattern), strings.ToLower(candidatePath)) {
 					return pattern
 				}

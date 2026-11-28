@@ -374,7 +374,7 @@ func TestStandardPolicyDecisions(t *testing.T) {
 		{name: "deny sed expression in-place .rampart", tool: "exec", command: "sed -i -e 's/ask/allow/' ~/.rampart/policies/standard.yaml", expected: engine.ActionDeny},
 		{name: "allow sed in-place script naming .rampart", tool: "exec", command: "sed -i 's|/home/u/.rampart/|~/.rampart/|g' docs/install.md", expected: engine.ActionAllow},
 		{name: "allow perl in-place script naming .rampart", tool: "exec", command: "perl -pi -e 's|/.rampart/old|/.rampart/new|g' docs/guide.md", expected: engine.ActionAllow},
-		{name: "allow perl module read of .rampart", tool: "exec", command: "perl -Mstrict -ne 'print if /deny/' ~/.rampart/audit/today.jsonl", expected: engine.ActionAllow},
+		{name: "allow perl module read of .rampart", tool: "exec", command: "perl -Mstrict -ne 'print if /deny/' ~/.rampart/policies/standard.yaml", expected: engine.ActionAllow},
 		{name: "deny bsd sed -I .rampart", tool: "exec", command: "sed -I '' 's/ask/allow/' ~/.rampart/policies/standard.yaml", expected: engine.ActionDeny},
 		// Redirections and assignments may come before the command word.
 		{name: "deny leading redirect before rm .rampart", tool: "exec", command: "2>/dev/null rm ~/.rampart/policies/standard.yaml", expected: engine.ActionDeny},
@@ -655,7 +655,15 @@ func TestStandardProtectsCredentialStores(t *testing.T) {
 		{"exec", "gcloud auth print-access-token", engine.ActionAsk},
 		{"exec", "op read op://vault/item/password", engine.ActionAsk},
 		{"exec", "chrome --remote-debugging-port=9222", engine.ActionAsk},
+		// Paths are resolved: env vars, case on Windows paths, folders
+		{"exec", `Get-Content "$env:LOCALAPPDATA\GOOGLE\chrome\user data\Local State"`, engine.ActionDeny},
+		{"exec", "tar czf /tmp/p.tgz ~/.aws", engine.ActionDeny},
+		{"exec", "grep -r TOKEN ~/.config/gcloud", engine.ActionDeny},
+		{"exec", "ssh-keygen -y -f ~/.ssh/id_ed25519", engine.ActionDeny},
 		// Look-alikes that stay allowed
+		{"exec", `git commit -m "fix the loader for config/.env files"`, engine.ActionAllow},
+		{"exec", "cat ~/.ssh/id_ed25519.pub", engine.ActionAllow},
+		{"exec", "ls ~/.ssh", engine.ActionAllow},
 		{"exec", "git credential-manager --version", engine.ActionAllow},
 		{"exec", "gh auth status", engine.ActionAllow},
 		{"exec", "ls ~/.config", engine.ActionAllow},
