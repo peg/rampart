@@ -1,3 +1,6 @@
+# Rampart paranoid profile. Rampart builds it from standard.yaml (minus its
+# catch-all allow) followed by the policies below; anything unmatched is denied.
+
 version: "1"
 default_action: deny
 policies:
@@ -116,46 +119,36 @@ policies:
             - "127.0.0.1"
         message: "Allowed package registry/docs fetch"
 
-  - name: block-credential-commands
-    priority: 1
+  # Commands whose effect cannot be read from their text: code passed
+  # inline to an interpreter, decoded or evaluated strings.
+  - name: ask-opaque-commands
     match:
       tool: ["exec"]
     rules:
-      - action: deny
+      - action: ask
         when:
           command_matches:
-            - "* .env"
-            - "* .env *"
-            - "* .env.*"
-            - "* */.env"
-            - "* */.env *"
-            - "* */.env.*"
-            - "* .envrc"
-            - "* .envrc *"
-            - "* */.envrc"
-            - "* */.envrc *"
-            - "*<.env*"
-            - "*<*/.env*"
+            - "python* -c *"
+            - "node -e *"
+            - "node --eval *"
+            - "node -p *"
+            - "perl -e *"
+            - "perl -E *"
+            - "ruby -e *"
+            - "eval *"
+            - "* | sh"
+            - "* | bash"
+            - "* | sh *"
+            - "* | bash *"
           command_contains:
-            - ".ssh/id_"
-            - ".ssh\\id_"
-            - ".aws/credentials"
-            - ".aws\\credentials"
-            - ".netrc"
-            - ".git-credentials"
-        message: "Credential file access blocked"
-
-  - name: block-credential-access
-    priority: 1
-    match:
-      tool: ["read"]
-    rules:
-      - action: deny
-        when:
-          path_matches:
-            - "**/.ssh/id_*"
-            - "**/.aws/credentials"
-            - "**/.env"
-            - "**/.netrc"
-            - "**/.git-credentials"
-        message: "Credential file access blocked"
+            - "base64 -d"
+            - "base64 --decode"
+            - "Invoke-Expression"
+            - "iex "
+            - "iex("
+            - "-EncodedCommand"
+            - " -enc "
+            - "FromBase64String"
+            - "[Reflection.Assembly]"
+            - "Add-Type"
+        message: "This command runs code Rampart can't read from its text"
