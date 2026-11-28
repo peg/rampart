@@ -24,7 +24,9 @@ import (
 
 // The dev-tools allowlist must not let an allowed reader open credentials.
 func TestParanoidCredentialCommands(t *testing.T) {
-	eng, err := engine.New(engine.NewFileStore("paranoid.yaml"), nil)
+	data, err := ProfileFor("paranoid", "windows")
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewMemoryStore(data, "paranoid.yaml"), nil)
 	require.NoError(t, err)
 	for command, want := range map[string]engine.Action{
 		"cat .env":                       engine.ActionDeny,
@@ -34,6 +36,16 @@ func TestParanoidCredentialCommands(t *testing.T) {
 		"tail ~/.aws/credentials":        engine.ActionDeny,
 		"cat README.md":                  engine.ActionAllow,
 		"git status":                     engine.ActionAllow,
+		// Standard rules apply too.
+		"rm -rf /":            engine.ActionDeny,
+		"git credential fill": engine.ActionDeny,
+		`type "%LOCALAPPDATA%\Google\Chrome\User Data\Default\Login Data"`: engine.ActionDeny,
+		// Code Rampart can't read asks; unknown commands are denied.
+		`python3 -c "print(open('.e'+'nv').read())"`: engine.ActionAsk,
+		`powershell -c "iex ('gc .e'+'nv')"`:         engine.ActionAsk,
+		"echo cm0gLXJmIH4= | base64 -d | sh":         engine.ActionDeny,
+		"python3 -m pytest":                          engine.ActionAllow,
+		"curl https://example.com":                   engine.ActionDeny,
 	} {
 		decision := eng.Evaluate(engine.ToolCall{
 			ID: "test-paranoid", Tool: "exec", Timestamp: time.Now(),
