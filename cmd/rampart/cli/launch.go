@@ -14,6 +14,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -40,6 +41,59 @@ type launchTarget struct {
 	// server, such as llama.cpp's llama-server or LM Studio. Nil means the
 	// agent has no command-line way to point at one.
 	local func(baseURL, model string) (bin string, args, env []string)
+	// sandbox returns the agent arguments that turn on its own sandbox on
+	// goos, given the arguments the user passed. Nil, or no arguments, means
+	// the agent has no sandbox there or the user already chose one.
+	sandbox func(goos string, extra []string) []string
+}
+
+// sandboxDenyRead lists folders an agent's shell sandbox must not read. Rampart
+// rules already deny these; the sandbox also stops reads Rampart can't see,
+// such as a path built at run time.
+var sandboxDenyRead = []string{
+	"~/.ssh", "~/.aws", "~/.azure", "~/.config/gcloud", "~/.kube", "~/.docker", "~/.gnupg",
+	"~/.netrc", "~/.git-credentials", "~/.npmrc", "~/.pypirc", "~/.config/gh", "~/.cargo/credentials.toml",
+	"~/.password-store", "~/.local/share/keyrings", "~/.local/share/kwalletd",
+	"~/.mozilla", "~/.config/google-chrome", "~/.config/chromium", "~/.config/BraveSoftware", "~/.config/microsoft-edge",
+	"~/Library/Keychains", "~/Library/Cookies", "~/Library/Safari",
+	"~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox",
+	"~/Library/Application Support/Microsoft Edge", "~/Library/Application Support/BraveSoftware",
+}
+
+// claudeSandbox turns on Claude Code's Bash sandbox for this session. It is
+// not available on native Windows (WSL2 is fine). failIfUnavailable makes
+// Claude Code exit rather than run commands unsandboxed.
+func claudeSandbox(goos string, extra []string) []string {
+	if goos == "windows" || hasArg(extra, "--settings") {
+		return nil
+	}
+	settings, _ := json.Marshal(map[string]any{"sandbox": map[string]any{
+		"enabled":                  true,
+		"failIfUnavailable":        true,
+		"allowUnsandboxedCommands": false,
+		"filesystem":               map[string]any{"denyRead": sandboxDenyRead},
+	}})
+	return []string{"--settings", string(settings)}
+}
+
+// codexSandbox keeps Codex writes inside the workspace and off the network.
+func codexSandbox(_ string, extra []string) []string {
+	if hasArg(extra, "--sandbox", "-s", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto") {
+		return nil
+	}
+	return []string{"--sandbox", "workspace-write"}
+}
+
+// hasArg reports whether args sets any of the flags, as --flag or --flag=value.
+func hasArg(args []string, flags ...string) bool {
+	for _, arg := range args {
+		for _, flag := range flags {
+			if arg == flag || strings.HasPrefix(arg, flag+"=") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var launchTargets = map[string]launchTarget{
@@ -48,7 +102,7 @@ var launchTargets = map[string]launchTarget{
 		// a real Anthropic key from being sent to the local server.
 		env := []string{"ANTHROPIC_BASE_URL=" + strings.TrimSuffix(baseURL, "/v1"), "ANTHROPIC_AUTH_TOKEN=local", "ANTHROPIC_API_KEY="}
 		return "claude", withModel(nil, "--model", model), env
-	}},
+	}, sandbox: claudeSandbox},
 	"codex": {ollama: "codex", direct: func(model string) (string, []string) {
 		return "codex", withModel([]string{"--oss"}, "-m", model)
 	}, local: func(baseURL, model string) (string, []string, []string) {
@@ -57,7 +111,7 @@ var launchTargets = map[string]launchTarget{
 		}
 		provider := fmt.Sprintf(`model_providers.local={ name = "Local model", base_url = %q, wire_api = "responses" }`, baseURL)
 		return "codex", withModel([]string{"-c", `model_provider="local"`, "-c", provider}, "-m", model), nil
-	}},
+	}, sandbox: codexSandbox},
 	"opencode": {ollama: "opencode"},
 }
 
@@ -97,6 +151,7 @@ func newLaunchCmd(opts *rootOptions) *cobra.Command {
 func newLaunchCmdWith(opts *rootOptions, deps launchDeps) *cobra.Command {
 	var model, baseURL, serveURL string
 	var timeout time.Duration
+	var noSandbox bool
 	cmd := &cobra.Command{
 		Use:   "launch <agent> [--model <name>] [-- agent args...]",
 		Short: "Verify Rampart protection, then start an agent on a local model",
@@ -111,10 +166,16 @@ With --base-url it starts the agent against that server instead, for
 llama.cpp, LM Studio, or any OpenAI-compatible (Codex) or
 Anthropic-compatible (Claude Code) endpoint.
 
+It also turns on the agent's own sandbox where it has one, as a second wall
+for what Rampart's checks can't see: Claude Code's Bash sandbox (macOS,
+Linux, WSL2) with credential and browser folders unreadable, and Codex's
+workspace-write sandbox. Pass --no-sandbox, or your own sandbox flags after
+--, to change that.
+
 Supported agents: ` + launchTargetNames() + `.`,
 		Example: `  rampart launch claude --model qwen3-coder
   rampart launch claude --base-url http://127.0.0.1:8080 --model local
-  rampart launch codex --model gpt-oss:20b -- --sandbox workspace-write`,
+  rampart launch codex --model gpt-oss:20b -- --sandbox read-only`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			n := len(args)
 			if dash := cmd.ArgsLenAtDash(); dash >= 0 {
@@ -134,7 +195,11 @@ Supported agents: ` + launchTargetNames() + `.`,
 			if strings.HasPrefix(model, "-") {
 				return fmt.Errorf("launch: invalid --model %q", model)
 			}
-			bin, argv, env, err := launchCommand(target, model, strings.TrimRight(strings.TrimSpace(baseURL), "/"), args[1:], deps.lookPath)
+			extra := args[1:]
+			if !noSandbox {
+				extra = append(sandboxArgs(cmd, driver, target, runtime.GOOS, extra), extra...)
+			}
+			bin, argv, env, err := launchCommand(target, model, strings.TrimRight(strings.TrimSpace(baseURL), "/"), extra, deps.lookPath)
 			if err != nil {
 				return err
 			}
@@ -152,7 +217,25 @@ Supported agents: ` + launchTargetNames() + `.`,
 	cmd.Flags().StringVar(&baseURL, "base-url", "", "Model server URL (llama.cpp, LM Studio) to use instead of Ollama")
 	cmd.Flags().StringVar(&serveURL, "serve-url", "", "Rampart service URL override used for verification")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "Timeout for each verification check")
+	cmd.Flags().BoolVar(&noSandbox, "no-sandbox", false, "Do not turn on the agent's own sandbox")
 	return cmd
+}
+
+// sandboxArgs returns the arguments that turn on the agent's own sandbox, and
+// says so, or says why there is none.
+func sandboxArgs(cmd *cobra.Command, driver integrationDriver, target launchTarget, goos string, extra []string) []string {
+	var args []string
+	if target.sandbox != nil {
+		args = target.sandbox(goos, extra)
+	}
+	switch {
+	case len(args) > 0:
+		fmt.Fprintf(cmd.OutOrStdout(), "Turning on %s's own sandbox as a second wall (--no-sandbox to skip).\n", driver.DisplayName)
+	case target.sandbox == nil || goos == "windows":
+		fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s has no sandbox here, so only Rampart's checks apply. "+
+			"On Windows, running the agent as a separate local user keeps it away from your saved passwords and browser data.\n", driver.DisplayName)
+	}
+	return args
 }
 
 func resolveLaunchTarget(agent string) (integrationDriver, launchTarget, error) {

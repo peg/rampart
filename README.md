@@ -71,6 +71,9 @@ To upgrade, rerun your install command (`rampart upgrade` prints it), then
 
 `rampart launch` installs the hooks, runs the verify canaries, and only then
 starts the agent on your model. If a check fails, the agent does not start.
+It also turns on the agent's own sandbox where there is one (Claude Code on
+macOS, Linux and WSL2; Codex everywhere), as a second wall for what a hook
+can't see.
 
 ```bash
 rampart launch claude   --model qwen3-coder      # via ollama launch
