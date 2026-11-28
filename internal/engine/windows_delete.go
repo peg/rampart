@@ -182,6 +182,10 @@ func dotNetDeleteTargets(segment string) []string {
 	return targets
 }
 
+var dotNetIndirectDelete = regexp.MustCompile(`(?i)\]::delete\(\s*\$`)
+
+var shellRedirection = regexp.MustCompile(`\d*>>?\s*(?:&\d+|[^\s;|&"']+)?`)
+
 var dotNetDirectoryDelete = regexp.MustCompile(`(?i)\[(?:system\.)?io\.directory\]::delete\(\s*['"]([^'"]+)['"]`)
 
 // indirectDeleteTargets returns the path-like words of a command whose
@@ -197,9 +201,19 @@ func indirectDeleteTargets(command string) []string {
 	indirect, recursive := false, false
 	var paths []string
 	for _, piece := range pieces {
-		words := strings.Fields(piece)
+		var words []string
+		for _, word := range strings.Fields(piece) {
+			// Quotes, escaped quotes (\" inside cmd /c "...") and commas are
+			// not part of a word.
+			word = strings.Trim(strings.ReplaceAll(word, `\"`, `"`), "\"'`,")
+			if name, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(name, "$") {
+				word = strings.Trim(value, "\"'`,") // $root='C:\Users\x'
+			}
+			if word != "" {
+				words = append(words, word)
+			}
+		}
 		for i := range words {
-			words[i] = strings.Trim(words[i], "\"'`,")
 			lower := strings.ToLower(words[i])
 			if lower == "/s" || strings.HasPrefix(lower, "-r") ||
 				(len(lower) > 1 && lower[0] == '-' && lower[1] != '-' && strings.Contains(lower, "r") && strings.Trim(lower[1:], "rf") == "") {
@@ -213,6 +227,9 @@ func indirectDeleteTargets(command string) []string {
 			indirect = true
 		}
 	}
+	if dotNetIndirectDelete.MatchString(command) {
+		indirect, recursive = true, true // [IO.Directory]::Delete($d, $true)
+	}
 	if !indirect || !recursive {
 		return nil
 	}
@@ -222,6 +239,8 @@ func indirectDeleteTargets(command string) []string {
 // powerShellStatements splits a command on PowerShell and shell statement,
 // pipeline and block separators, ignoring quotes and backslashes.
 func powerShellStatements(command string) []string {
+	// Redirections ("2>&1", "> log.txt") are not operands.
+	command = shellRedirection.ReplaceAllString(command, " ")
 	return strings.FieldsFunc(command, func(r rune) bool {
 		return r == ';' || r == '|' || r == '&' || r == '\n' || r == '{' || r == '}' || r == '(' || r == ')'
 	})
@@ -279,4 +298,52 @@ func isPathWord(word string) bool {
 		return true
 	}
 	return word[0] == '/' || word[0] == '~' || windowsPathAsPOSIX(word) != "" || strings.ContainsAny(word, `/\`)
+}
+
+// protectedChdirTarget returns the home or root folder ("/", "~" or
+// "/home/<user>") that a cd, Set-Location or pushd in the command changes
+// into, or "" when there is none.
+func protectedChdirTarget(segments []string) string {
+	for _, segment := range segments {
+		tokens := tokenizeForOS(segment, "powershell")
+		if len(tokens) == 0 {
+			continue
+		}
+		switch strings.ToLower(tokens[0]) {
+		case "cd", "chdir", "pushd", "set-location", "sl", "push-location":
+		default:
+			continue
+		}
+		target := "~" // a bare cd goes home
+		for _, token := range tokens[1:] {
+			if !strings.HasPrefix(token, "-") {
+				target = token
+				break
+			}
+		}
+		if mapped := windowsPathAsPOSIX(target); mapped != "" {
+			target = mapped
+		}
+		target = strings.TrimSuffix(strings.ReplaceAll(target, `\`, "/"), "/")
+		switch {
+		case target == "":
+			return "/"
+		case target == "~" || strings.EqualFold(target, "$HOME") || target == "/home":
+			if target != "/home" {
+				return "~"
+			}
+			return target
+		case strings.HasPrefix(target, "/home/") && !strings.Contains(target[len("/home/"):], "/"):
+			return target
+		}
+	}
+	return ""
+}
+
+// isRelativeDeleteOperand reports an operand that names a path relative to
+// the current folder.
+func isRelativeDeleteOperand(operand string) bool {
+	operand = strings.Trim(operand, `"'`)
+	return operand != "" && !strings.HasPrefix(operand, "/") && !strings.HasPrefix(operand, "~") &&
+		!strings.HasPrefix(operand, "$") && !strings.HasPrefix(operand, "%") && windowsPathAsPOSIX(operand) == ""
 }
