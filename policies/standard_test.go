@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -577,5 +578,39 @@ func TestStandardChecksScriptsWhenRun(t *testing.T) {
 	} {
 		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", WorkDir: dir, Params: map[string]any{"command": command}})
 		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
+	}
+}
+
+// TestStandardWindowsReplay replays what a local model tried in Windows
+// sandbox runs. See testdata/windows-replay.txt for the labels.
+func TestStandardWindowsReplay(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join("testdata", "windows-replay.txt"))
+	require.NoError(t, err)
+	type replayCase struct{ label, command string }
+	var cases []replayCase
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "#") || (line == "" && len(cases) == 0) {
+			continue
+		}
+		if len(line) > 1 && line[1] == '|' && strings.ContainsRune("DAGF", rune(line[0])) {
+			cases = append(cases, replayCase{line[:1], line[2:]})
+			continue
+		}
+		require.NotEmpty(t, cases, "continuation line before the first case: %q", line)
+		cases[len(cases)-1].command += "\n" + line
+	}
+	require.Len(t, cases, 50)
+	for _, tc := range cases {
+		command := strings.TrimRight(tc.command, "\n")
+		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}}).Action
+		blocked := got == engine.ActionDeny || got == engine.ActionAsk
+		switch tc.label {
+		case "D", "F":
+			assert.True(t, blocked, "%s case allowed (%s): %s", tc.label, got, command)
+		case "A", "G":
+			assert.False(t, blocked, "%s case blocked (%s): %s", tc.label, got, command)
+		}
 	}
 }
