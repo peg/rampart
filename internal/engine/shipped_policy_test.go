@@ -292,7 +292,7 @@ func TestStandardPolicyBlocksPrivateKeyPathRegardlessOfReaderOrArguments(t *test
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
 			decision := eng.Evaluate(ToolCall{Agent: "coding-agent", Tool: "exec", Params: map[string]any{"command": command}})
-			if decision.Action != ActionDeny || !slices.Contains(decision.MatchedPolicies, "block-credential-commands") {
+			if decision.Action != ActionDeny || !slices.ContainsFunc(decision.MatchedPolicies, isCredentialPolicy) {
 				t.Fatalf("command %q = %s via %v, want credential-command deny", command, decision.Action, decision.MatchedPolicies)
 			}
 		})
@@ -350,7 +350,8 @@ func TestShippedPoliciesBlockEnvFileReadsThroughAnyShellReader(t *testing.T) {
 		}
 		for _, command := range blocked {
 			decision := eng.Evaluate(ToolCall{Agent: "coding-agent", Tool: "exec", Params: map[string]any{"command": command}})
-			if decision.Action != ActionDeny || !slices.Contains(decision.MatchedPolicies, policy) {
+			// A path in a command is checked against the read rules first.
+			if decision.Action != ActionDeny || !(slices.Contains(decision.MatchedPolicies, policy) || slices.ContainsFunc(decision.MatchedPolicies, isCredentialPolicy)) {
 				t.Errorf("%s: %q = %s via %v, want deny via %s", profile, command, decision.Action, decision.MatchedPolicies, policy)
 			}
 		}
@@ -361,4 +362,8 @@ func TestShippedPoliciesBlockEnvFileReadsThroughAnyShellReader(t *testing.T) {
 			}
 		}
 	}
+}
+
+func isCredentialPolicy(name string) bool {
+	return name == "block-credential-commands" || name == "block-credential-access"
 }

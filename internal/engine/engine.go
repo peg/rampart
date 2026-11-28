@@ -202,6 +202,11 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		}
 	}
 
+	if decision, denied := e.commandPathDeny(cfg, call, opts); denied {
+		decision.EvalDuration = time.Since(start)
+		return decision
+	}
+
 	// Collect matching policies, sorted by priority.
 	matching := e.collectMatching(cfg, call)
 

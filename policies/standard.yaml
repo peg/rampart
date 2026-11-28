@@ -669,16 +669,9 @@ policies:
         when:
           path_matches:
             # Cloud credentials (Unix and Windows paths)
-            - "**\\.aws\\credentials"
-            - "**\\.aws\\config"
-            - "**/.aws/credentials"
-            - "**/.aws/config"
-            - "**\\.azure\\accessTokens.json"
-            - "**/.azure/accessTokens.json"
-            - "**/.azure/azureProfile.json"
-            - "**/.config/gcloud/application_default_credentials.json"
-            - "**/.config/gcloud/credentials.db"
-            - "**/.config/gcloud/legacy_credentials/**"
+            - "**/.aws/**"
+            - "**/.azure/**"
+            - "**/.config/gcloud/**"
             # Container / orchestration (Unix and Windows paths)
             - "**\\.kube\\config"
             - "**\\.docker\\config.json"
@@ -705,7 +698,6 @@ policies:
             - "**/.cargo/credentials"
             - "**/.cargo/credentials.toml"
             - "**/.gem/credentials"
-            - "**/.azure/msal_token_cache.*"
             # GPG, OS keyrings and password stores
             - "**/.gnupg/**"
             - "**/.local/share/keyrings/**"
@@ -717,6 +709,9 @@ policies:
             - "**/.secrets/**"
             - "**/.keys/**"
             - "**/.pki/**"
+            # Shell history and process environments
+            - "**/.*_history"
+            - "**/proc/*/environ"
         message: "Credential file access blocked"
       # System authentication / privilege files
       - action: deny
@@ -746,28 +741,8 @@ policies:
     match:
       tool: ["exec"]
     rules:
-      # Match key-material paths rather than trying to enumerate every possible
-      # reader or copier. This covers redirects, extra operands, and relative
-      # paths. Public keys remain available through the direct read tool.
-      - action: deny
-        when:
-          command_contains:
-            - ".ssh/id_"
-            - '.ssh\id_'
-            - ".rampart/token"
-            - '.rampart\token'
-            - ".rampart/signing.key"
-            - '.rampart\signing.key'
-            - ".identity-key"
-            - ".config/gh/hosts.yml"
-            - ".cargo/credentials"
-            - ".gem/credentials"
-            - "msal_token_cache"
-            - ".local/share/keyrings"
-            - ".local/share/kwalletd"
-            - ".password-store"
-            - ".kdbx"
-        message: "Sensitive credential file access blocked"
+      # Credential files named in a command are checked by the read rules in
+      # block-credential-access, whichever program opens them.
       # Commands that print a stored secret without naming a file.
       - action: deny
         when:
@@ -798,54 +773,6 @@ policies:
             - "bw export*"
             - "pass show *"
         message: "Printing a stored token or password requires approval"
-      - action: deny
-        when:
-          command_matches:
-            # AWS / cloud creds
-            - "cat **/.aws/**"
-            - "base64 **/.aws/**"
-            - "cp **/.aws/**"
-            - "**/.aws/credentials"
-            - "**/.aws/config"
-            - "**/.azure/accessTokens.json"
-            - "**/.config/gcloud/application_default_credentials.json"
-            # Container / orchestration
-            - "cat **/.kube/config"
-            - "cat **/.docker/config.json"
-            - "**/.kube/config"
-            - "**/.docker/config.json"
-            # Token / secrets files (bare and path-prefixed forms)
-            - "cat .env"
-            - "cat **/.env"
-            - "cat .env.*"
-            - "cat **/.env.*"
-            - "cat **/.envrc"
-            - "cat **/.netrc"
-            - "cat **/.git-credentials"
-            - "cat **/.vault-token"
-            - "cat **/.npmrc"
-            - "cat **/.pypirc"
-            - "cat **/.terraform.d/credentials.tfrc.json"
-            - "**/.vault-token"
-            - "**/.terraform.d/credentials.tfrc.json"
-            # GPG keyring
-            - "**/.gnupg/**"
-            # /etc sensitive files
-            - "**/etc/shadow*"
-            - "**/etc/gshadow*"
-            - "**/etc/master.passwd*"
-            - "**/etc/sudoers*"
-            - "cat /etc/passwd"
-            # Shell history
-            - "cat **/.bash_history"
-            - "cat **/.zsh_history"
-            - "cat **/.python_history"
-            - "cat **/.*_history"
-            # Process environment (can contain secrets)
-            - "cat /proc/**/environ"
-          command_not_matches:
-            - "**/.ssh/*.pub"
-        message: "Credential file access via shell blocked"
       # Any command that reads a .env file, whether it names it, matches it with a
       # glob (.en?), or searches a whole tree (grep -r).
       - action: deny
@@ -1380,28 +1307,10 @@ policies:
             - "**/.var/app/com.brave.Browser/**"
         message: "Browser profile access blocked (contains saved passwords and session tokens)"
 
-  - name: block-browser-data-exec
+  - name: ask-browser-debugging
     match:
       tool: ["exec"]
     rules:
-      # Any command that names a browser profile, whatever program reads it.
-      - action: deny
-        when:
-          command_contains:
-            - ".config/google-chrome"
-            - ".config/chromium"
-            - ".mozilla/firefox"
-            - ".config/microsoft-edge"
-            - ".config/BraveSoftware"
-            - ".config/vivaldi"
-            - ".config/opera"
-            - "snap/chromium"
-            - "snap/firefox"
-            - ".var/app/com.google.Chrome"
-            - ".var/app/org.chromium.Chromium"
-            - ".var/app/org.mozilla.firefox"
-            - ".var/app/com.brave.Browser"
-        message: "Browser profile access blocked (contains saved passwords and session tokens)"
       # A debugging port or a loaded extension can read a live browser's cookies.
       - action: ask
         when:

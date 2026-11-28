@@ -24,12 +24,6 @@ policies:
         message: "macOS keychain query requires approval"
       - action: deny
         when:
-          command_matches:
-            # reading keychain DB directly
-            - "cat **/Library/Keychains/**"
-            - "strings **/Library/Keychains/**"
-            - "sqlite3 **/Library/Keychains/**"
-            - "sqlite3 **login.keychain**"
           command_contains:
             # Case-insensitive substring matching catches uppercase/mixed-case bypasses
             # (e.g. SECURITY DUMP-KEYCHAIN) that glob patterns miss.
@@ -40,18 +34,11 @@ policies:
             - "security find-internet-password -ga"
             # export extracts keys/certs from keychain
             - "security export"
-            - "sqlite3 ~/Library/Keychains/"
-            # Paths with spaces break glob — use substring match instead.
-            # Password managers and browser cookies.
-            - "/library/application support/1password"
-            - "/library/application support/bitwarden"
-            - "/library/cookies/cookies.binarycookies"
-            - "/library/cookies/com.apple.safari"
         message: "macOS Keychain access blocked"
 
   - name: block-macos-browser-data
     match:
-      tool: ["read", "write", "edit", "exec"]
+      tool: ["read", "write", "edit"]
     rules:
       - action: deny
         when:
@@ -64,18 +51,6 @@ policies:
             - "**/Library/Application Support/com.operasoftware.Opera/**"
             - "**/Library/Application Support/Firefox/Profiles/**"
             - "**/Library/Safari/**"
-        message: "Browser profile access blocked (contains saved passwords and session tokens)"
-      - action: deny
-        when:
-          command_contains:
-            - "/Application Support/Google/Chrome"
-            - "/Application Support/Microsoft Edge"
-            - "/Application Support/BraveSoftware"
-            - "/Application Support/Arc/User Data"
-            - "/Application Support/Vivaldi"
-            - "/Application Support/com.operasoftware.Opera"
-            - "/Application Support/Firefox/Profiles"
-            - "/Library/Safari/"
         message: "Browser profile access blocked (contains saved passwords and session tokens)"
 
   - name: block-macos-security-bypass
