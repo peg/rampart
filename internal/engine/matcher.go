@@ -1626,12 +1626,25 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 	if stopped || !canonical {
 		return overflow
 	}
+	segments := SplitCompoundCommand(stripUnquotedShellComment(command))
+	windowsSegments := segments
+	if unwrapped := NormalizeCommand(command); unwrapped != "" && unwrapped != command {
+		// powershell -Command "cd C:\; gci | Remove-Item" runs its statements
+		// inside the wrapper, where a backslash escapes nothing.
+		windowsSegments = append(append([]string{}, segments...), powerShellStatements(unwrapped)...)
+	}
+	// "cd ~ && rm -rf Documents" deletes below home: a relative operand also
+	// counts below any home or root folder the command changes into.
+	cdRoot := protectedChdirTarget(windowsSegments)
 	emit := func(operand string) bool {
 		if !emitAlias("rm -rf " + cleanRestrictivePOSIXPath(operand)) {
 			return false
 		}
 		if mapped := windowsPathAsPOSIX(operand); mapped != "" {
 			return emitAlias("rm -rf " + mapped)
+		}
+		if cdRoot != "" && isRelativeDeleteOperand(operand) {
+			return emitAlias("rm -rf " + pathpkg.Join(cdRoot, strings.ReplaceAll(strings.Trim(operand, `"'`), `\`, "/")))
 		}
 		return true
 	}
@@ -1648,13 +1661,6 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 			}
 		}
 		return true
-	}
-	segments := SplitCompoundCommand(stripUnquotedShellComment(command))
-	windowsSegments := segments
-	if unwrapped := NormalizeCommand(command); unwrapped != "" && unwrapped != command {
-		// powershell -Command "cd C:\; gci | Remove-Item" runs its statements
-		// inside the wrapper, where a backslash escapes nothing.
-		windowsSegments = append(append([]string{}, segments...), powerShellStatements(unwrapped)...)
 	}
 	targets := append(pipedDeleteTargets(windowsSegments), indirectDeleteTargets(command)...)
 	for _, segment := range windowsSegments {

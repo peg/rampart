@@ -118,6 +118,36 @@ type EvalOptions struct {
 	// DefaultDeny overrides the engine's default action with deny when set.
 	// Useful for agent tokens that should fail-closed on unmatched calls.
 	DefaultDeny bool
+
+	// scriptDepth counts script files being checked inside one evaluation,
+	// so a script that runs itself cannot recurse forever.
+	scriptDepth int
+}
+
+// evaluateScript checks the text of a shell script as commands: as a whole
+// when it fits the matching limit, and line by line otherwise. It reports a
+// deny from any of them.
+func (e *Engine) evaluateScript(script, prefix string, call ToolCall, opts EvalOptions) (Decision, bool) {
+	if opts.scriptDepth >= 3 {
+		return Decision{Action: ActionDeny, Message: prefix + "scripts nest too deeply to check; failing closed"}, true
+	}
+	opts.scriptDepth++
+	commands := []string{script}
+	if len(script) > maxGlobInputLen {
+		commands = strings.Split(script, "\n")
+	}
+	for _, command := range commands {
+		if strings.TrimSpace(command) == "" {
+			continue
+		}
+		exec := ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
+			Tool: "exec", WorkDir: call.WorkingDirectory(), Params: map[string]any{"command": command}}
+		if decision := e.EvaluateWith(exec, opts); decision.Action == ActionDeny {
+			decision.Message = prefix + decision.Message
+			return decision, true
+		}
+	}
+	return Decision{}, false
 }
 
 func (e *Engine) Evaluate(call ToolCall) Decision {
@@ -159,24 +189,16 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		defaultAction = ActionDeny
 	}
 
-	// A script is checked as a whole when it fits the matching limit, and
-	// line by line otherwise.
 	if script := scriptWriteCommand(call); script != "" {
-		commands := []string{script}
-		if len(script) > maxGlobInputLen {
-			commands = strings.Split(script, "\n")
+		if decision, denied := e.evaluateScript(script, "Writing a script that runs a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
 		}
-		for _, command := range commands {
-			if strings.TrimSpace(command) == "" {
-				continue
-			}
-			exec := ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
-				Tool: "exec", WorkDir: call.WorkDir, Params: map[string]any{"command": command}}
-			if decision := e.EvaluateWith(exec, opts); decision.Action == ActionDeny {
-				decision.Message = "Writing a script that runs a blocked command: " + decision.Message
-				decision.EvalDuration = time.Since(start)
-				return decision
-			}
+	}
+	for _, script := range scriptsRunBy(call) {
+		if decision, denied := e.evaluateScript(script, "Running a script that contains a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
 		}
 	}
 

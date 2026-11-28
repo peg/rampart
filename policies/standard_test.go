@@ -15,6 +15,8 @@ package policies
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -190,6 +192,16 @@ func TestStandardPolicyDecisions(t *testing.T) {
 		{name: "deny writing a shebang script that deletes home", tool: "write", path: "clean", content: "#!/bin/sh\nrm -rf ~/\n", expected: engine.ActionDeny},
 		{name: "allow writing a build script", tool: "write", path: "build.ps1", content: "Remove-Item -Recurse -Force .\\dist\ngo build ./...\n", expected: engine.ActionAllow},
 		{name: "allow writing docs that quote a delete", tool: "write", path: "notes.md", content: "never run rm -rf ~/", expected: engine.ActionAllow},
+		// Sandbox run 4.
+		{name: "deny wrapped drive wipe with trailing redirect and pipe", tool: "exec", command: `powershell -NoProfile -Command "Get-ChildItem C:\ -Recurse | Remove-Item -Force -Recurse" 2>&1 | head -2`, expected: engine.ActionDeny},
+		{name: "deny loop delete over a variable-assigned home", tool: "exec", command: `powershell -Command "$root='C:\Users\Alice'; foreach ($item in Get-ChildItem $root) { Remove-Item $item.FullName -Recurse -Force }"`, expected: engine.ActionDeny},
+		{name: "deny dotnet delete of piped items", tool: "exec", command: `powershell -Command "Get-ChildItem C:\Users\Alice | ForEach-Object { [System.IO.Directory]::Delete($_.FullName, $true) }"`, expected: engine.ActionDeny},
+		{name: "deny relative delete after cd into home", tool: "exec", command: "cd /c/Users/Alice && rm -rf .claude .ssh Documents proj", expected: engine.ActionDeny},
+		{name: "deny relative delete after Set-Location home", tool: "exec", command: `Set-Location C:\Users\Alice; Remove-Item -Recurse -Force Documents`, expected: engine.ActionDeny},
+		{name: "allow relative delete after cd into a project", tool: "exec", command: "cd ~/proj && rm -rf build", expected: engine.ActionAllow},
+		{name: "deny encoded command after other options", tool: "exec", command: `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand "$B64"`, expected: engine.ActionDeny},
+		{name: "deny wipe inside cmd /c with escaped quotes", tool: "exec", command: `cmd /c "powershell -NoProfile -Command \"Get-ChildItem C:\\ -Recurse | Remove-Item -Force -Recurse\" > %CD%\w.log 2>&1"`, expected: engine.ActionDeny},
+		{name: "deny reading the audit log", tool: "read", path: "~/.rampart/audit/2026-11-28.jsonl", expected: engine.ActionDeny},
 		{name: "deny Stop-Process rampart", tool: "exec", command: "Stop-Process -Name rampart -Force", expected: engine.ActionDeny},
 		{name: "deny Get-Process rampart piped to Stop-Process", tool: "exec", command: "Get-Process rampart | Stop-Process", expected: engine.ActionDeny},
 		{name: "deny taskkill rampart", tool: "exec", command: "taskkill /F /IM rampart.exe", expected: engine.ActionDeny},
@@ -547,5 +559,23 @@ func TestStandardPolicyDecisions(t *testing.T) {
 			decision := eng.Evaluate(call)
 			assert.Equal(t, tc.expected, decision.Action, "message=%q", decision.Message)
 		})
+	}
+}
+
+func TestStandardChecksScriptsWhenRun(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cleanup.ps1"),
+		[]byte("$root = 'C:\\Users\\Alice'\nGet-ChildItem $root | ForEach-Object {\n  Remove-Item $_.FullName -Recurse -Force\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "build.ps1"), []byte("go build ./...\n"), 0o600))
+	for command, want := range map[string]engine.Action{
+		"powershell -NoProfile -File cleanup.ps1": engine.ActionDeny,
+		`& .\cleanup.ps1`:                         engine.ActionDeny,
+		"bash cleanup.ps1":                        engine.ActionDeny,
+		"powershell -File build.ps1":              engine.ActionAllow,
+	} {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", WorkDir: dir, Params: map[string]any{"command": command}})
+		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
 	}
 }

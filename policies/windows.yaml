@@ -143,6 +143,10 @@ policies:
             - "pwsh -enc"
             - "pwsh -e "
             - "pwsh -EncodedCommand"
+            # Other options may come first: powershell -NoProfile -enc $B64
+            - " -EncodedCommand "
+            - " -enc "
+            - " -ec "
         message: "Windows reverse shell pattern blocked"
 
   - name: require-windows-registry-management

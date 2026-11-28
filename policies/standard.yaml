@@ -688,6 +688,9 @@ policies:
             - "**/.netrc"
             - "**/.rampart/token"
             - "**/.rampart/tokens.json"
+            # The audit log shows an agent which of its commands were blocked.
+            - "**/.rampart/audit/**"
+            - "**\\.rampart\\audit\\**"
             - "**/.rampart/signing.key"
             - "**/.rampart/*.identity-key"
             - "**/token.json"
