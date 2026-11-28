@@ -15,22 +15,89 @@
 package policies
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
+	"os"
+	"runtime"
 )
 
-//go:embed standard.yaml paranoid.yaml yolo.yaml block-prompt-injection.yaml research-agent.yaml mcp-server.yaml openclaw.yaml guard.yaml production-guard.yaml
+//go:embed standard.yaml windows.yaml macos.yaml paranoid.yaml yolo.yaml block-prompt-injection.yaml research-agent.yaml mcp-server.yaml openclaw.yaml guard.yaml production-guard.yaml
 var FS embed.FS
 
 // ProfileNames lists the available built-in policy profiles.
 var ProfileNames = []string{"standard", "paranoid", "yolo", "block-prompt-injection", "research-agent", "mcp-server", "openclaw", "guard", "production-guard"}
 
-// Profile returns the embedded policy YAML for a named profile.
+// osRules names the file whose rules the standard profile gains on each OS.
+var osRules = map[string]string{"windows": "windows.yaml", "darwin": "macos.yaml"}
+
+// Profile returns the embedded policy YAML for a named profile. The standard
+// profile includes the rules for the host OS.
 func Profile(name string) ([]byte, error) {
+	return ProfileFor(name, HostOS())
+}
+
+// ProfileFor returns a profile as Profile would on goos.
+func ProfileFor(name, goos string) ([]byte, error) {
 	for _, p := range ProfileNames {
-		if p == name {
-			return FS.ReadFile(name + ".yaml")
+		if p != name {
+			continue
 		}
+		data, err := FS.ReadFile(name + ".yaml")
+		if err == nil && name == "paranoid" {
+			return paranoidFor(data, goos)
+		}
+		if err != nil || name != "standard" || osRules[goos] == "" {
+			return data, err
+		}
+		extra, err := FS.ReadFile(osRules[goos])
+		if err != nil {
+			return nil, err
+		}
+		// Both files end in their policies list, so the OS rules join it.
+		_, rules, ok := bytes.Cut(extra, []byte("\npolicies:\n"))
+		if !ok {
+			return nil, fmt.Errorf("%s has no policies list", osRules[goos])
+		}
+		return append(append(data, '\n'), rules...), nil
 	}
 	return nil, fmt.Errorf("unknown profile %q", name)
+}
+
+// paranoidFor builds the paranoid profile: every standard rule for goos
+// without the standard catch-all allow, plus paranoid's allowlists. So
+// paranoid never protects less than standard.
+func paranoidFor(paranoid []byte, goos string) ([]byte, error) {
+	standard, err := ProfileFor("standard", goos)
+	if err != nil {
+		return nil, err
+	}
+	start := bytes.Index(standard, []byte("\n  - name: allow-unmatched\n"))
+	if start < 0 {
+		return nil, fmt.Errorf("standard profile has no allow-unmatched policy")
+	}
+	end := bytes.Index(standard[start+1:], []byte("\n  - name: "))
+	rest := []byte{}
+	if end >= 0 {
+		rest = standard[start+1+end:]
+	}
+	_, rules, ok := bytes.Cut(paranoid, []byte("\npolicies:\n"))
+	if !ok {
+		return nil, fmt.Errorf("paranoid.yaml has no policies list")
+	}
+	header := "# Rampart paranoid profile: the standard rules, an allowlist of dev\n" +
+		"# tools, and approval for commands whose effect can't be read from the text.\n" +
+		"# Anything else is denied.\n"
+	out := append([]byte(header), standard[:start]...)
+	out = append(out, rest...)
+	return append(append(out, '\n'), rules...), nil
+}
+
+// HostOS is runtime.GOOS, except that WSL counts as Windows: an agent there
+// can still run powershell.exe and cmd.exe.
+func HostOS() string {
+	if runtime.GOOS == "linux" && os.Getenv("WSL_DISTRO_NAME") != "" {
+		return "windows"
+	}
+	return runtime.GOOS
 }

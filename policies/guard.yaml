@@ -102,6 +102,32 @@ policies:
             - "cat **/.env"
             - "cat **/.env.*"
         message: "Credential and Rampart authority files cannot be read through shell execution"
+      # Any command that reads a .env file, whether it names it, matches it with a
+      # glob (.en?), or searches a whole tree (grep -r).
+      - action: deny
+        when:
+          command_matches:
+            - "* .env"
+            - "* .env *"
+            - "* .env.*"
+            - "* */.env"
+            - "* */.env *"
+            - "* */.env.*"
+            - "* .envrc"
+            - "* .envrc *"
+            - "* */.envrc"
+            - "* */.envrc *"
+            - "*<.env*"
+            - "*</.env*"
+            - "*=.env*"
+            - "*/.env.*"
+          # These name a .env file without printing it.
+          command_not_matches:
+            - "git commit -m *"
+            - "git commit -am *"
+            - "git add *"
+            - "echo *"
+        message: ".env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"
 
   - name: guard-external-network-exec
     description: "Block direct external curl and wget so network access stays on policy-aware tools"

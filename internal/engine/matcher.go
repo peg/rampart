@@ -533,6 +533,12 @@ func foldCommandHead(command string) string {
 // filesystem or mixed-case spellings can bypass a lowercase deny pattern.
 // Case-sensitive macOS volumes may consequently over-match, which is the safe
 // failure mode for an enforcement boundary.
+// isDrivePath reports a Windows drive path (C:\ or C:/), whose names are
+// case-insensitive on whatever host Rampart runs.
+func isDrivePath(path string) bool {
+	return len(path) >= 3 && path[1] == ':' && isASCIILetter(path[0]) && (path[2] == '/' || path[2] == '\\')
+}
+
 func platformUsesCaseInsensitiveNames(goos string) bool {
 	return goos == "windows" || goos == "darwin"
 }
@@ -561,7 +567,7 @@ func matchCommandFirstForActionOS(patterns []string, command, goos string, actio
 		// conservatively on hosts whose command lookup is case-insensitive.
 		return matchFirstFold(patterns, command)
 	}
-	// Allow/watch/webhook matches can grant execution. Normalize only the
+	// Allow/watch matches can grant execution. Normalize only the
 	// executable or cmdlet and preserve potentially case-sensitive arguments.
 	return matchCommandHeadFoldFirst(patterns, command)
 }
@@ -640,6 +646,9 @@ func matchRestrictiveCommandCandidateFirst(patterns []string, command string, ac
 		}
 	}
 	if matched := matchRestrictiveAlternateCommandFirst(patterns, command, action); matched != "" {
+		return matched
+	}
+	if matched := matchGlobOperandFirst(patterns, command, action); matched != "" {
 		return matched
 	}
 	return matchPerOperandReaderFirst(patterns, command, action)
@@ -1032,7 +1041,8 @@ func containsFold(value, substring string) bool {
 }
 
 func mayNeedCanonicalCommandAliases(command string) bool {
-	if strings.Contains(command, "rm") || strings.Contains(command, "find") || strings.ContainsAny(command, "'\"\\") {
+	if strings.Contains(command, "rm") || strings.Contains(command, "find") || strings.ContainsAny(command, "'\"\\") ||
+		mayBeWindowsDelete(command) {
 		return true
 	}
 	return platformUsesCaseInsensitiveNames(runtime.GOOS) && strings.IndexFunc(command, unicode.IsUpper) >= 0 &&
@@ -1622,8 +1632,27 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 	if stopped || !canonical {
 		return overflow
 	}
+	segments := SplitCompoundCommand(stripUnquotedShellComment(command))
+	windowsSegments := segments
+	if unwrapped := NormalizeCommand(command); unwrapped != "" && unwrapped != command {
+		// powershell -Command "cd C:\; gci | Remove-Item" runs its statements
+		// inside the wrapper, where a backslash escapes nothing.
+		windowsSegments = append(append([]string{}, segments...), powerShellStatements(unwrapped)...)
+	}
+	// "cd ~ && rm -rf Documents" deletes below home: a relative operand also
+	// counts below any home or root folder the command changes into.
+	cdRoot := protectedChdirTarget(windowsSegments)
 	emit := func(operand string) bool {
-		return emitAlias("rm -rf " + cleanRestrictivePOSIXPath(operand))
+		if !emitAlias("rm -rf " + cleanRestrictivePOSIXPath(operand)) {
+			return false
+		}
+		if mapped := windowsPathAsPOSIX(operand); mapped != "" {
+			return emitAlias("rm -rf " + mapped)
+		}
+		if cdRoot != "" && isRelativeDeleteOperand(operand) {
+			return emitAlias("rm -rf " + pathpkg.Join(cdRoot, strings.ReplaceAll(strings.Trim(operand, `"'`), `\`, "/")))
+		}
+		return true
 	}
 	visitRM := func(tokens, targets []string) bool {
 		for _, operand := range restrictiveRMOperands(tokens) {
@@ -1639,7 +1668,17 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 		}
 		return true
 	}
-	for _, segment := range SplitCompoundCommand(stripUnquotedShellComment(command)) {
+	targets := append(pipedDeleteTargets(windowsSegments), indirectDeleteTargets(command)...)
+	for _, segment := range windowsSegments {
+		targets = append(targets, windowsDeleteOperands(segment)...)
+		targets = append(targets, dotNetDeleteTargets(segment)...)
+	}
+	for _, operand := range targets {
+		if !emit(operand) {
+			return overflow
+		}
+	}
+	for _, segment := range segments {
 		tokens := unwrapRestrictiveExecutor(shellWords(segment))
 		if len(tokens) == 0 {
 			continue
@@ -1747,7 +1786,12 @@ func cleanRestrictivePOSIXPath(value string) string {
 
 func matchRestrictiveCommandDialectFirst(patterns []string, command string, action Action, dialect string) string {
 	match := func(candidate string) string {
-		return matchCommandFirstForActionOS(patterns, candidate, "windows", action)
+		if matched := matchCommandFirstForActionOS(patterns, candidate, "windows", action); matched != "" {
+			return matched
+		}
+		// The unwrapped body of cmd /c or powershell -c gets the same glob and
+		// recursive-read analysis as a top-level command.
+		return matchGlobOperandFirst(patterns, candidate, action)
 	}
 
 	norm := normalizeCommandForOS(command, dialect)
@@ -2074,7 +2118,7 @@ func matchExplicitCompositeGrant(patterns []string, command, normalized, goos st
 }
 
 // matchGrantCommandField evaluates command_matches and command_contains for
-// allow/watch/webhook rules. Composite calls are granted only when the policy
+// allow/watch rules. Composite calls are granted only when the policy
 // explicitly matches the complete composite expression or every executed
 // component is independently covered.
 func matchGrantCommandField(cond Condition, command string, action Action) (bool, string) {
@@ -2173,7 +2217,7 @@ func matchPathFirstForActionOS(patterns []string, path, workDir, goos string, ac
 				// A case-folded path match can only make enforcement stricter. Granting
 				// actions preserve exact spelling because macOS can use case-sensitive
 				// volumes and remote paths may not share the host filesystem semantics.
-				if actionRestrictsExecution(action) && platformUsesCaseInsensitiveNames(goos) &&
+				if actionRestrictsExecution(action) && (platformUsesCaseInsensitiveNames(goos) || isDrivePath(candidatePath)) &&
 					matchPathGlob(strings.ToLower(candidatePattern), strings.ToLower(candidatePath)) {
 					return pattern
 				}
@@ -2883,6 +2927,15 @@ func matchResponseCondition(
 // splitting on "*" and checking that all non-empty segments appear in order.
 func matchWildcardSegments(pattern, name string) bool {
 	parts := strings.Split(pattern, "*")
+	// Text after the last "*" is anchored at the end, as in any glob:
+	// "* .env" matches "cat .env", not "cat .environment".
+	if last := parts[len(parts)-1]; last != "" {
+		if !strings.HasSuffix(name, last) {
+			return false
+		}
+		name = name[:len(name)-len(last)]
+		parts = parts[:len(parts)-1]
+	}
 	remaining := name
 	for _, part := range parts {
 		if part == "" {

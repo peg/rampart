@@ -8,11 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -135,7 +135,8 @@ func readBoundedHookInput(reader io.Reader) ([]byte, error) {
 	if len(data) > maxHookInputBytes {
 		return nil, fmt.Errorf("hook: stdin exceeds %d-byte limit", maxHookInputBytes)
 	}
-	return data, nil
+	// Windows PowerShell 5.1 prefixes piped text with a UTF-8 byte order mark.
+	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), nil
 }
 
 // normalizeHookStringAliases validates every representation of a
@@ -274,58 +275,69 @@ func deriveGitContext() gitContext {
 }
 
 func deriveGitContextAt(workDir string) gitContext {
+	root, branch := gitRepoAt(workDir)
 	if s := strings.TrimSpace(os.Getenv("RAMPART_SESSION")); s != "" {
-		root, _ := gitRevParseTopLevelAt(workDir)
 		return gitContext{session: s, root: root}
 	}
-	root, branch, err := gitRevParseContextAt(workDir)
-	if err != nil {
-		// An initialized repository can have a root before HEAD resolves (for
-		// example, before its first commit). Preserve project-policy discovery in
-		// that case; ordinary repositories stay on the single-process fast path.
-		root, err = gitRevParseTopLevelAt(workDir)
-		branch = ""
-	}
-	if err != nil || root == "" {
+	if root == "" {
 		return gitContext{}
 	}
-	repo := filepath.Base(root)
-	if branch == "" || branch == "HEAD" {
+	if branch == "" {
 		branch = "detached"
 	}
-	return gitContext{session: repo + "/" + branch, root: root}
+	return gitContext{session: filepath.Base(root) + "/" + branch, root: root}
 }
 
-func gitRevParseContextAt(workDir string) (string, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	args := []string{"rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"}
-	if strings.TrimSpace(workDir) != "" {
-		args = append([]string{"-C", workDir}, args...)
+// gitRepoAt finds the repository containing workDir (default: the current
+// directory) and its checked-out branch by reading .git and HEAD, the way
+// `git rev-parse --show-toplevel --abbrev-ref HEAD` would. A hook runs on
+// every tool call, and starting git costs more than the rest of the hook,
+// especially on Windows. The branch is "" for a detached HEAD.
+func gitRepoAt(workDir string) (root, branch string) {
+	dir := workDir
+	if strings.TrimSpace(dir) == "" {
+		dir, _ = os.Getwd()
 	}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return "", "", err
+		return "", ""
 	}
-	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != 2 {
-		return "", "", fmt.Errorf("git context returned %d lines", len(lines))
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
 	}
-	return lines[0], strings.TrimSpace(lines[1]), nil
-}
-
-func gitRevParseTopLevelAt(workDir string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	args := []string{"rev-parse", "--show-toplevel"}
-	if strings.TrimSpace(workDir) != "" {
-		args = append([]string{"-C", workDir}, args...)
+	for {
+		dotGit := filepath.Join(dir, ".git")
+		if info, err := os.Stat(dotGit); err == nil {
+			gitDir := dotGit
+			if !info.IsDir() {
+				// Worktrees and submodules: ".git" holds "gitdir: <path>".
+				data, err := os.ReadFile(dotGit)
+				target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+				if err != nil || !ok {
+					return "", ""
+				}
+				gitDir = strings.TrimSpace(target)
+				if !filepath.IsAbs(gitDir) {
+					gitDir = filepath.Join(dir, gitDir)
+				}
+			}
+			head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+			if err != nil {
+				return "", ""
+			}
+			ref, _ := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
+			branch, _ = strings.CutPrefix(ref, "refs/heads/")
+			if branch == ref {
+				branch = "" // detached HEAD holds a commit hash
+			}
+			return dir, branch
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", ""
+		}
+		dir = parent
 	}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
-	if err != nil || len(out) == 0 {
-		return "", err
-	}
-	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 // sessionStateDir returns the directory used for per-session state files.
@@ -619,52 +631,17 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 			// Load policies only after parsing the host context, so a project policy
 			// is selected from the tool call's repository rather than Rampart's
 			// process working directory.
-			policyPath, repoPolicyPath, cleanupPolicy, err := resolveHookPolicyPath(cmd, opts.configPath)
+			store, cleanupPolicy, err := hookPolicyStore(cmd, opts.configPath, configDir, gitCtx.root, logger)
 			if err != nil {
 				if mode == "enforce" {
+					if errors.Is(err, errProjectPolicyUnreadable) {
+						return outputEnforceFailure("Rampart cannot inspect the repository policy; refusing host data")
+					}
 					return outputEnforceFailure("Rampart policy configuration is unavailable; refusing host data")
 				}
 				return err
 			}
 			defer cleanupPolicy()
-
-			var store engine.PolicyStore
-			effectiveDir := configDir
-			if effectiveDir == "" {
-				if home, hErr := os.UserHomeDir(); hErr == nil {
-					defaultDir := filepath.Join(home, ".rampart", "policies")
-					if _, sErr := os.Stat(defaultDir); sErr == nil {
-						effectiveDir = defaultDir
-					}
-				}
-			}
-			if effectiveDir != "" {
-				store = engine.NewMultiStore(policyPath, effectiveDir, logger)
-			} else {
-				store = engine.NewFileStore(policyPath)
-			}
-
-			// A repository-local rampart.yaml that Rampart discovered itself is
-			// layered as a project policy rather than used as the baseline, so the
-			// engine's "a project policy cannot weaken a global default" invariant
-			// applies to it and it can only tighten the shipped standard.
-			if repoPolicyPath != "" && os.Getenv("RAMPART_NO_PROJECT_POLICY") == "" {
-				logger.Debug("hook: layering repository policy", "path", repoPolicyPath)
-				store = engine.NewLayeredStore(store, repoPolicyPath, logger)
-			}
-
-			if gitCtx.root != "" && os.Getenv("RAMPART_NO_PROJECT_POLICY") == "" {
-				candidate := filepath.Join(gitCtx.root, ".rampart", "policy.yaml")
-				if _, statErr := os.Stat(candidate); statErr == nil {
-					logger.Debug("hook: loading project policy", "path", candidate)
-					store = engine.NewLayeredStore(store, candidate, logger)
-				} else if !os.IsNotExist(statErr) {
-					if mode == "enforce" {
-						return outputEnforceFailure("Rampart cannot inspect the repository policy; refusing host data")
-					}
-					return fmt.Errorf("hook: inspect project policy %s: %w", candidate, statErr)
-				}
-			}
 
 			eng, err := engine.New(store, logger)
 			if err != nil {
@@ -1043,9 +1020,6 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				return outputHookResult(cmd, format, hookAsk, false, reasonMsg, cmdStr)
 			case engine.ActionAllow, engine.ActionWatch:
 				return outputHookResult(cmd, format, hookDefer, isPostToolUse, reasonMsg, cmdStr)
-			case engine.ActionWebhook:
-				// Defensive fallback: webhook is normalized to deny before audit.
-				return outputHookResult(cmd, format, hookDeny, isPostToolUse, "Rampart native hook cannot safely enforce webhook; refusing tool call", cmdStr)
 			default:
 				return outputHookResult(cmd, format, hookDeny, isPostToolUse, "Rampart received an unsupported policy action; refusing tool call", cmdStr)
 			}
@@ -1804,10 +1778,6 @@ func failClosedUnsupportedNativeHookAction(decision engine.Decision) engine.Deci
 	switch decision.Action {
 	case engine.ActionAllow, engine.ActionWatch, engine.ActionDeny, engine.ActionAsk, engine.ActionRequireApproval:
 		return decision
-	case engine.ActionWebhook:
-		decision.Action = engine.ActionDeny
-		decision.Message = "Rampart native hooks do not execute webhook policy actions; refusing tool call"
-		return decision
 	default:
 		action := decision.Action.String()
 		decision.Action = engine.ActionDeny
@@ -2039,6 +2009,53 @@ const defaultConfigPath = "rampart.yaml"
 // An explicit --config, or a non-default path set programmatically, is an
 // operator decision about their own machine and is still honored as the
 // baseline.
+var errProjectPolicyUnreadable = errors.New("project policy unreadable")
+
+// hookPolicyStore builds the policy the hook enforces: the built-in standard
+// profile (or an explicit --config) with ~/.rampart/policies, then any
+// repository policy layered on top. rampart test uses it too, so a dry run
+// gives the decision the hook would.
+func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, logger *slog.Logger) (engine.PolicyStore, func(), error) {
+	policyPath, repoPolicyPath, cleanup, err := resolveHookPolicyPath(cmd, configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if configDir == "" {
+		if home, hErr := os.UserHomeDir(); hErr == nil {
+			defaultDir := filepath.Join(home, ".rampart", "policies")
+			if _, sErr := os.Stat(defaultDir); sErr == nil {
+				configDir = defaultDir
+			}
+		}
+	}
+	var store engine.PolicyStore = engine.NewFileStore(policyPath)
+	if configDir != "" {
+		store = engine.NewMultiStore(policyPath, configDir, logger)
+	}
+	if os.Getenv("RAMPART_NO_PROJECT_POLICY") != "" {
+		return store, cleanup, nil
+	}
+	// A repository-local rampart.yaml that Rampart discovered itself is
+	// layered as a project policy rather than used as the baseline, so the
+	// engine's "a project policy cannot weaken a global default" invariant
+	// applies to it and it can only tighten the shipped standard.
+	if repoPolicyPath != "" {
+		logger.Debug("hook: layering repository policy", "path", repoPolicyPath)
+		store = engine.NewLayeredStore(store, repoPolicyPath, logger)
+	}
+	if gitRoot != "" {
+		candidate := filepath.Join(gitRoot, ".rampart", "policy.yaml")
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			logger.Debug("hook: loading project policy", "path", candidate)
+			store = engine.NewLayeredStore(store, candidate, logger)
+		} else if !os.IsNotExist(statErr) {
+			cleanup()
+			return nil, nil, fmt.Errorf("hook: inspect project policy %s: %w: %w", candidate, errProjectPolicyUnreadable, statErr)
+		}
+	}
+	return store, cleanup, nil
+}
+
 func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, repoPolicyPath string, cleanup func(), err error) {
 	candidate := strings.TrimSpace(configPath)
 

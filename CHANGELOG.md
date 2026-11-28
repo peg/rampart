@@ -9,19 +9,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rampart launch --base-url <url>` starts Claude Code or Codex against any
+  local model server, such as llama.cpp's `llama-server` or LM Studio, after
+  the same fail-closed verification. Before, launch needed Ollama, or
+  `codex --oss` for Codex.
+
+### Performance
+
+- The hook reads the repository root and branch from `.git` instead of
+  starting `git` on every tool call. A hook call on Linux dropped from about
+  29 ms to 21 ms; process starts cost more on Windows.
+
+### Fixed
+
+- A policy pattern that starts with `*` now matches only names that end
+  with its last literal part, as globs do. `* .env` matched any command
+  containing ` .env`, so `cat .environment` and `git commit -m 'add
+  .env.example'` were denied. Check custom rules that relied on the old
+  substring behavior; end them with `*` to keep it.
+- Commit messages, `git add` and `echo` that name a `.env` file are no longer
+  denied. Reads inside them (`echo $(cat .env)`) still are.
+- `type ENV~1` and other reads of the Windows 8.3 short name of `.env` are
+  denied.
+- `rampart verify codex` and `rampart doctor` now read Codex's hook trust
+  records in `config.toml` and fail when Codex has not trusted Rampart's
+  hooks, because Codex skips untrusted hooks. Before, verify reported the
+  hooks as configured.
+- `rampart test "<command>"` now judges a call with the same policy the
+  installed hook enforces: the built-in standard profile, `~/.rampart/policies`,
+  and a `rampart.yaml` or `.rampart/policy.yaml` layered as a project policy.
+  Before, a `rampart.yaml` in the working folder replaced the standard policy
+  in `rampart test` only.
+- Windows recursive deletes through a pipeline (`Get-ChildItem C:\ -Recurse |
+  Remove-Item`) and `[IO.Directory]::Delete` are judged like `rm -rf` of the
+  same folder.
+- PowerShell recursive searches (`gci -r | sls KEY`) are denied like
+  `grep -r` unless the listing has `-Include` or `-Filter`, and `cmd /c` or
+  `powershell -c` bodies get the same glob and recursive-search checks as a
+  top-level command.
+- `rm -rf ./build` and other deletes of a named subfolder are no longer
+  denied; only `rm -rf ./*` is.
+- The standard, OpenClaw and Guard profiles now treat any shell command that
+  names a `.env` file the same way they already treated `cat .env`: denied.
+  This includes `.env.example` and `source .env`; use the file read tool to
+  view examples.
+- Deny rules now also catch a file reached through a shell glob or brace
+  (`cat .en?`, `cat .{env,x}`) and recursive search that would read it
+  (`grep -r`, `rgrep`, `rg --hidden` or `-uu`).
+
+- Windows recursive deletes in their native spellings are judged like
+  `rm -rf` of the same folder: `Remove-Item -Recurse C:\`, `rm -r -fo`,
+  `rd /s`, `del /s /q D:\*`, Git Bash `rm -rf /c/`, `format C:`, and a
+  trailing wildcard such as `Remove-Item 'C:\*'` even without `-Recurse`.
+- A delete whose target comes from a pipeline, loop, `$_`, `xargs` or a
+  variable (`gci ~ | % { ri $_ -r }`, `for d in ~/*; do rm -rf "$d"; done`)
+  treats every path the command names as a target, so the home, root and
+  system rules apply whatever the spelling. A relative delete after `cd` or
+  `Set-Location` into home or a drive root counts as a delete there.
+  Redirections such as `2>&1 | head` no longer hide a wrapped delete.
+- Shell scripts are checked as commands when an agent writes one (`.ps1`,
+  `.bat`, `.sh`, or a `#!` file) and when it runs one (`powershell -File`,
+  `bash x.sh`, `& .\x.ps1`), so a blocked delete cannot be put in a script
+  and run.
+- Agents cannot stop Rampart on Windows (`Stop-Process`, `taskkill`) or
+  delete its folder through `$env:USERPROFILE`, and cannot read
+  `~/.rampart/audit`.
+- `-EncodedCommand`, `-enc` and `-ec` are denied after other PowerShell
+  options, not only directly after `powershell`.
+- Windows reads of `.env` through .NET, `for /f`, `findstr /s`,
+  `Select-String -Path *` and `gc *` are denied.
+- The paranoid profile no longer lets allowlisted `cat`, `grep` or `tail`
+  read `.env`, SSH private keys, AWS credentials, `.netrc` or
+  `.git-credentials`.
+- The hook accepts a UTF-8 byte order mark on stdin, which PowerShell 5.1
+  adds when piping.
+- `rampart setup claude-code --hook-failure=block` waits up to 20 seconds
+  for `claude --version`. On a cold Windows start it took longer than the
+  old 3 seconds, and setup installed no hook.
+- `rampart launch` installs the Guard policy even when the agent's hooks
+  already exist. After `rampart setup claude-code`, launch refused to start
+  because its exfiltration check failed under the standard policy.
+
+### Changed
+
+- The Read, Grep and Glob tools are denied on `.env` files in the standard
+  profile (they were only logged). `.env.example`, `.env.sample` and
+  `.env.template` stay readable.
+- Windows-only rules moved from `standard.yaml` to `policies/windows.yaml`
+  and macOS-only rules to `policies/macos.yaml`. The standard profile adds
+  them on their OS (Windows rules also under WSL), so macOS and Linux no
+  longer load Windows patterns.
+- A recursive `grep` without `--include` is denied in the standard, OpenClaw
+  and Guard profiles, because it reads `.env` files under its root. Use `rg`,
+  which skips hidden files, or `grep -r --include=<glob>`.
+
+## [1.12.0] - 2026-11-27
+
+### Added
+
 - **Experimental OpenCode integration is back** — `rampart setup opencode`
   installs a dependency-free plugin that checks OpenCode's shell, file, patch,
   and web-fetch tool calls against local Rampart policy before they run, for
   any model provider, including local models through Ollama, LM Studio, or
   llama.cpp. It needs no `rampart serve`. Linux and macOS with a POSIX shell
-  only. A missing or failing `rampart`, a malformed reply, or a ten-second
+  only. The plugin loads in OpenCode 1.x and 2.x, and `rampart verify opencode`
+  fails for any other release. A missing or failing `rampart`, a malformed reply, or a ten-second
   timeout refuses the call, as do `ask`, `require_approval`, and unmapped
   tools such as MCP and `task`. `glob`, `grep`, and `list` are checked as
-  reads of the directory they search. `rampart doctor` checks the
+  reads of the directory they search, and `grep` must stay inside the project. `rampart doctor` checks the
   installed file and warns when `OPENCODE_PURE` would skip plugins; it does not
   prove OpenCode loaded the plugin. `rampart verify opencode` checks the
   plugin and sends a deny canary through the OpenCode adapter;
-  `rampart launch opencode` runs it before starting OpenCode. Bare
+  `rampart launch opencode` runs it before starting OpenCode, retrying for a
+  few seconds while a running `rampart serve` reloads policy. Bare
   `rampart protect` does not enroll OpenCode. The integration was
   parked before 1.10.0; this restores it on the current hook, which now
   answers `allow` for OpenCode where it defers for Claude Code.
@@ -61,13 +161,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a policy, copy its YAML into `~/.rampart/policies/` (for example
   `rampart policy show production-guard > ~/.rampart/policies/production-guard.yaml`,
   or a file from `policies/community/`), or use project policies.
+- **The `webhook` policy action and semantic verification** — rules can no
+  longer hand a decision to an external HTTP service, so the rampart-verify
+  sidecar no longer plugs into Rampart. A policy with `action: webhook` or a
+  rule-level `webhook:` block now fails to load and `rampart policy lint`
+  reports it; replace the rule with `ask` or `deny`. `notify:` webhook
+  notifications are unchanged.
 
 ### Security
 
 - **Privilege wrappers no longer soften deny rules** — deny and ask rules now
-  judge the command that `sudo`, `doas` or `pkexec` runs, so a command denied
-  on its own stays denied behind a privilege wrapper instead of becoming an
-  approval prompt. Allow rules still do not look through a wrapper.
+  judge the command that `sudo`, `doas` or `pkexec` runs, including after
+  combined options such as `sudo -nu root` and `sudo -R <dir>`, so a command
+  that a deny rule matches on its own stays denied behind a privilege wrapper
+  instead of becoming an approval prompt. Allow rules still do not look
+  through a wrapper.
+- **OpenCode `grep` stays inside the project** — OpenCode's grep returns file
+  contents and searches hidden files, so a grep rooted outside the project
+  directory, or at or above the home directory, is refused.
 - **Rampart's approval keys are protected like its tokens** — the standard,
   guard and OpenClaw profiles deny direct reads of the files that back
   approvals. The threat model now states that approvals are advisory when the

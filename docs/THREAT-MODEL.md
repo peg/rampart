@@ -1,6 +1,6 @@
 # Threat Model
 
-> Last reviewed: 2026-11-26 | Applies to: v1.11.1+
+> Last reviewed: 2026-11-27 | Applies to: v1.12.0+
 
 Rampart is a policy engine for AI agents — not a sandbox, not a hypervisor, not a full isolation boundary. This document describes what Rampart protects against, what it doesn't, and why.
 
@@ -42,7 +42,6 @@ Rampart does **not** claim to stop a skilled human who has already compromised y
 │  • AI agent tool calls (all input)           │
 │  • Agent-generated commands                  │
 │  • MCP tool call parameters                  │
-│  • Webhook response payloads (validated)     │
 │  • Project-local .rampart/policy.yaml files  │
 └─────────────────────────────────────────────┘
 ```
@@ -67,7 +66,6 @@ Rampart sees and evaluates `python3 script.py` — but cannot inspect what
 **Mitigations:**
 - **LD_PRELOAD cascade** (v0.1.9+): `rampart preload` intercepts supported child-process calls made by compatible dynamically linked programs. `rampart wrap` is a separate cooperative boundary: it covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
 - **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/paranoid policies.
-- The optional [rampart-verify](https://github.com/peg/rampart-verify) sidecar uses LLM classification to assess intent of ambiguous commands via `action: webhook`.
 
 **Remaining surface:** LD_PRELOAD cascade applies only to preload mode, not wrap or native hooks (Claude Code, Codex, Cline, Gemini CLI, GitHub Copilot). Programs that use native file I/O without shelling out, or setuid binaries that drop LD_PRELOAD, are not covered.
 
@@ -134,9 +132,8 @@ An agent could encode commands to bypass pattern matching:
 - Null bytes and control characters are removed
 - Subcommand extraction: `$(cmd)` and backticks — inner commands are matched independently
 - Decoded payloads piped into a shell (`base64 -d | bash`, `xxd -r | bash`) trigger deny rules in standard policy
-- The optional semantic verification sidecar can classify ambiguous commands
 
-**Coverage:** Pattern matching catches the encodings and shell forms it knows. The optional semantic verification layer can classify ambiguous or obfuscated commands, but it is probabilistic and does not cover every encoding. Treat both layers as reducing the obfuscation surface, not closing it.
+**Coverage:** Pattern matching catches the encodings and shell forms it knows and does not cover every encoding. Treat it as reducing the obfuscation surface, not closing it.
 
 ### 5. OpenClaw Integration Boundaries
 
@@ -195,7 +192,7 @@ Rampart imposes limits on regex patterns used for response matching to prevent R
 - **Execution timeout**: 100ms per regex match
 - **Response cap**: 1MB maximum for response-side evaluation; an oversized response fails closed when an applicable response rule exists
 
-These limits protect against both accidental performance degradation and malicious patterns. They prevent policy authors from creating DoS conditions, and prevent attackers from injecting malicious regex patterns via webhook-driven policy updates. Patterns exceeding these limits are rejected at policy load time with clear error messages.
+These limits protect against both accidental performance degradation and malicious patterns. They prevent policy authors, or a malicious project policy, from creating DoS conditions. Patterns exceeding these limits are rejected at policy load time with clear error messages.
 
 Glob matching is bounded separately: values used by glob conditions are limited to 8 KiB, ordinary patterns to 8 KiB, double-star patterns to 256 bytes, and each pattern to two `**` occurrences. Oversized match inputs are denied as whole values; Rampart never checks a truncated prefix. Codex and Cline `apply_patch` text is file content rather than a command: each target path is held to the 8 KiB bound and evaluated separately, a patch may name at most 100 targets, the hook input is capped at 4 MiB, and the patch text is held to the 8 KiB bound only when a policy matches it through the `patch` tool parameter. The policy loader and linter reject patterns outside these limits.
 
@@ -232,8 +229,7 @@ One-time (`once: true`) allow rules are claimed synchronously before an allow de
 Project-local `.rampart/policy.yaml` files are loaded automatically when present. A malicious repository could include a permissive project policy.
 
 **Mitigations (v0.6.9+):**
-- Project policies cannot weaken global policies or restrictive global defaults;
-  repository webhook actions are rejected
+- Project policies cannot weaken global policies or restrictive global defaults
 - Set `RAMPART_NO_PROJECT_POLICY=1` to skip project policy loading in untrusted repos
 - Project policy denials are prefixed with `[Project Policy]` for visibility
 
@@ -282,7 +278,7 @@ v0.6.6 added Windows policy parity. Key differences from Linux/macOS:
 |-------|-------------------|----------------------|--------------------------------|----------|
 | Same user (default) | ✅ Yes | ✅ Yes | ⚠️ Only policy stands in the way | Development, testing |
 | Separate user | ❌ No | ❌ No | ❌ No | Production, unsupervised agents |
-| Separate user + SIEM | ❌ No | ❌ No | ❌ No | Enterprise, compliance |
+| Separate user + forwarded audit log | ❌ No | ❌ No | ❌ No | Shared or long-running machines |
 
 In the same-user setup, Rampart's signing key, tokens and approval state live in
 files the agent's OS user can read and write. The standard policies deny the

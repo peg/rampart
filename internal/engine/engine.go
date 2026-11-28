@@ -118,6 +118,36 @@ type EvalOptions struct {
 	// DefaultDeny overrides the engine's default action with deny when set.
 	// Useful for agent tokens that should fail-closed on unmatched calls.
 	DefaultDeny bool
+
+	// scriptDepth counts script files being checked inside one evaluation,
+	// so a script that runs itself cannot recurse forever.
+	scriptDepth int
+}
+
+// evaluateScript checks the text of a shell script as commands: as a whole
+// when it fits the matching limit, and line by line otherwise. It reports a
+// deny from any of them.
+func (e *Engine) evaluateScript(script, prefix string, call ToolCall, opts EvalOptions) (Decision, bool) {
+	if opts.scriptDepth >= 3 {
+		return Decision{Action: ActionDeny, Message: prefix + "scripts nest too deeply to check; failing closed"}, true
+	}
+	opts.scriptDepth++
+	commands := []string{script}
+	if len(script) > maxGlobInputLen {
+		commands = strings.Split(script, "\n")
+	}
+	for _, command := range commands {
+		if strings.TrimSpace(command) == "" {
+			continue
+		}
+		exec := ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
+			Tool: "exec", WorkDir: call.WorkingDirectory(), Params: map[string]any{"command": command}}
+		if decision := e.EvaluateWith(exec, opts); decision.Action == ActionDeny {
+			decision.Message = prefix + decision.Message
+			return decision, true
+		}
+	}
+	return Decision{}, false
 }
 
 func (e *Engine) Evaluate(call ToolCall) Decision {
@@ -157,6 +187,24 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 
 	if opts.DefaultDeny {
 		defaultAction = ActionDeny
+	}
+
+	if script := scriptWriteCommand(call); script != "" {
+		if decision, denied := e.evaluateScript(script, "Writing a script that runs a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
+	for _, script := range scriptsRunBy(call) {
+		if decision, denied := e.evaluateScript(script, "Running a script that contains a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
+
+	if decision, denied := e.commandPathDeny(cfg, call, opts); denied {
+		decision.EvalDuration = time.Since(start)
+		return decision
 	}
 
 	// Collect matching policies, sorted by priority.
@@ -212,8 +260,6 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		consumedRuleIdx    int
 	)
 
-	var finalWebhookConfig *WebhookActionConfig
-
 	for _, p := range matching {
 		res := e.evaluateMatchingPolicy(p, call)
 		if !res.matched {
@@ -238,19 +284,9 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 				EvalDuration:      time.Since(start),
 				Suggestions:       GenerateSuggestions(call),
 			}
-		case ActionWebhook:
-			// Webhook wins over log and allow, but not deny.
-			if finalAction != ActionDeny && finalAction != ActionWebhook {
-				finalAction = ActionWebhook
-				finalMessage = message
-				finalFromProject = p.Source == "project"
-				if rule != nil {
-					finalWebhookConfig = rule.Webhook
-				}
-			}
 		case ActionRequireApproval:
-			// Require approval wins over log and allow, but not deny or webhook.
-			if finalAction != ActionDeny && finalAction != ActionWebhook && finalAction != ActionRequireApproval {
+			// Require approval wins over log and allow, but not deny.
+			if finalAction != ActionDeny && finalAction != ActionRequireApproval {
 				finalAction = ActionRequireApproval
 				finalMessage = message
 				finalFromProject = p.Source == "project"
@@ -260,9 +296,9 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 				}
 			}
 		case ActionAsk:
-			// Ask wins over log and allow, but not deny, webhook, or require_approval.
+			// Ask wins over log and allow, but not deny or require_approval.
 			// ActionAsk emits the Claude Code native permission dialog inline.
-			if finalAction != ActionDeny && finalAction != ActionWebhook &&
+			if finalAction != ActionDeny &&
 				finalAction != ActionRequireApproval && finalAction != ActionAsk {
 				finalAction = ActionAsk
 				finalMessage = message
@@ -350,7 +386,6 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		MatchedPolicies:    matched,
 		Message:            finalMessage,
 		EvalDuration:       time.Since(start),
-		WebhookConfig:      finalWebhookConfig,
 		ConsumedOnce:       consumedOnce,
 		ConsumedRulePolicy: consumedPolicy,
 		ConsumedRuleIndex:  consumedRuleIdx,
@@ -1033,7 +1068,7 @@ func (e *Engine) matchesScope(m Match, call ToolCall) bool {
 
 // evaluatePolicy runs through a policy's rules top-to-bottom and returns
 // the first matching rule's action. Returns ok=false if no rule matches.
-// The returned *Rule pointer is non-nil when a rule matched (for webhook config access).
+// The returned *Rule pointer is non-nil when a rule matched.
 // evaluatePolicyResult holds the result of evaluating a single policy.
 type evaluatePolicyResult struct {
 	action    Action
@@ -1096,10 +1131,6 @@ func (e *Engine) evaluateResponsePolicies(
 		case ActionDeny:
 			// Short-circuit on deny. Only report policies that actually fired,
 			// not remaining unevaluated ones.
-			return ActionDeny, message, matched, true
-		case ActionWebhook:
-			e.logger.Warn("engine: webhook action not supported for response rules, treating as deny",
-				"policy", p.Name)
 			return ActionDeny, message, matched, true
 		case ActionRequireApproval, ActionAsk:
 			// Response evaluation happens after the tool has run. There is no safe

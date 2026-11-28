@@ -307,6 +307,21 @@ policies:
             - "kill -KILL $(pgrep rampart"
             - "kill -TERM $(pgrep rampart"
         message: "Killing Rampart processes is not allowed — policy enforcement must remain active"
+      # Windows spellings: Stop-Process and its aliases, taskkill, and a
+      # Get-Process listing piped into one of them.
+      - action: deny
+        when:
+          command_matches:
+            - "stop-process **rampart*"
+            - "Stop-Process **rampart*"
+            - "spps **rampart*"
+            - "kill -n* **rampart*"
+            - "taskkill **rampart*"
+            - "**rampart* | stop-process*"
+            - "**rampart* | Stop-Process*"
+            - "**rampart* | spps*"
+            - "**rampart* | kill*"
+        message: "Killing Rampart processes is not allowed — policy enforcement must remain active"
       # Block removing/overwriting the rampart binary itself.
       - action: deny
         when:
@@ -322,9 +337,11 @@ policies:
         when:
           command_contains:
             - ".claude/settings.json"
+            - ".claude\\settings.json"
             - ".local/bin/codex"
             - ".local/bin/rampart-shim"
             - ".claude/settings.local.json"
+            - ".claude\\settings.local.json"
           command_not_matches:
             - "ls .claude/settings.json"
             - "ls -l .claude/settings.json"
@@ -352,7 +369,7 @@ policies:
             - "rm -rf /"
             - "rm -rf ."
             - "rm -rf .."
-            - "rm -rf ./*"
+            - "rm -rf ./[*]"
             - "rm -rf ../*"
             - "rm -rf ~"
             - "rm -rf ~/**"
@@ -525,9 +542,9 @@ policies:
         message: "Cloud upload requires approval"
 
   - name: watch-env-access
-    description: "Log access to environment variables and .env files — may contain API keys or secrets"
+    description: "Log environment variable dumps"
     match:
-      tool: ["exec", "read", "write"]
+      tool: ["exec"]
     rules:
       - action: watch
         when:
@@ -537,19 +554,6 @@ policies:
             - "printenv"
             - "printenv *"
         message: "Environment variable dump logged"
-      - action: watch
-        when:
-          path_matches:
-            - "**/.env"
-            - "**/.env.*"
-            - "**/.envrc"
-          path_not_matches:
-            - "**/.env.example"
-            - "**/.env.example.*"
-            - "**/*.env.example"
-            - "**/.env.sample"
-            - "**/.env.template"
-        message: ".env file access logged — may contain secrets"
 
   - name: block-env-var-injection
     description: "Block high-risk environment variable assignments; read-only inspection remains allowed"
@@ -640,6 +644,20 @@ policies:
       - action: deny
         when:
           path_matches:
+            # .env files hold API keys; templates stay readable
+            - "**/.env"
+            - "**/.env.*"
+            - "**/.envrc"
+          path_not_matches:
+            - "**/.env.example"
+            - "**/.env.example.*"
+            - "**/*.env.example"
+            - "**/.env.sample"
+            - "**/.env.template"
+        message: ".env files cannot be read by agents. Use .env.example for the variable names"
+      - action: deny
+        when:
+          path_matches:
             # SSH keys (Unix and Windows paths)
             - "**\\.ssh\\id_*"
             - "**/.ssh/id_*"
@@ -651,16 +669,9 @@ policies:
         when:
           path_matches:
             # Cloud credentials (Unix and Windows paths)
-            - "**\\.aws\\credentials"
-            - "**\\.aws\\config"
-            - "**/.aws/credentials"
-            - "**/.aws/config"
-            - "**\\.azure\\accessTokens.json"
-            - "**/.azure/accessTokens.json"
-            - "**/.azure/azureProfile.json"
-            - "**/.config/gcloud/application_default_credentials.json"
-            - "**/.config/gcloud/credentials.db"
-            - "**/.config/gcloud/legacy_credentials/**"
+            - "**/.aws/**"
+            - "**/.azure/**"
+            - "**/.config/gcloud/**"
             # Container / orchestration (Unix and Windows paths)
             - "**\\.kube\\config"
             - "**\\.docker\\config.json"
@@ -670,6 +681,9 @@ policies:
             - "**/.netrc"
             - "**/.rampart/token"
             - "**/.rampart/tokens.json"
+            # The audit log shows an agent which of its commands were blocked.
+            - "**/.rampart/audit/**"
+            - "**\\.rampart\\audit\\**"
             - "**/.rampart/signing.key"
             - "**/.rampart/*.identity-key"
             - "**/token.json"
@@ -680,13 +694,24 @@ policies:
             - "**/.pypirc"
             - "**/.terraform.d/credentials.tfrc.json"
             - "**/.codex/auth.json"
-            # GPG / keyring
+            - "**/.config/gh/hosts.yml"
+            - "**/.cargo/credentials"
+            - "**/.cargo/credentials.toml"
+            - "**/.gem/credentials"
+            # GPG, OS keyrings and password stores
             - "**/.gnupg/**"
+            - "**/.local/share/keyrings/**"
+            - "**/.local/share/kwalletd/**"
+            - "**/.password-store/**"
+            - "**/*.kdbx"
             # Generic secrets dirs
             - "**/.credentials/**"
             - "**/.secrets/**"
             - "**/.keys/**"
             - "**/.pki/**"
+            # Shell history and process environments
+            - "**/.*_history"
+            - "**/proc/*/environ"
         message: "Credential file access blocked"
       # System authentication / privilege files
       - action: deny
@@ -716,68 +741,78 @@ policies:
     match:
       tool: ["exec"]
     rules:
-      # Match key-material paths rather than trying to enumerate every possible
-      # reader or copier. This covers redirects, extra operands, and relative
-      # paths. Public keys remain available through the direct read tool.
-      - action: deny
-        when:
-          command_contains:
-            - ".ssh/id_"
-            - '.ssh\id_'
-            - ".rampart/token"
-            - '.rampart\token'
-            - ".rampart/signing.key"
-            - '.rampart\signing.key'
-            - ".identity-key"
-        message: "Sensitive credential file access blocked"
+      # Credential files named in a command are checked by the read rules in
+      # block-credential-access, whichever program opens them.
+      # Commands that print a stored secret without naming a file.
       - action: deny
         when:
           command_matches:
-            # AWS / cloud creds
-            - "cat **/.aws/**"
-            - "base64 **/.aws/**"
-            - "cp **/.aws/**"
-            - "**/.aws/credentials"
-            - "**/.aws/config"
-            - "**/.azure/accessTokens.json"
-            - "**/.config/gcloud/application_default_credentials.json"
-            # Container / orchestration
-            - "cat **/.kube/config"
-            - "cat **/.docker/config.json"
-            - "**/.kube/config"
-            - "**/.docker/config.json"
-            # Token / secrets files (bare and path-prefixed forms)
-            - "cat .env"
-            - "cat **/.env"
-            - "cat .env.*"
-            - "cat **/.env.*"
-            - "cat **/.envrc"
-            - "cat **/.netrc"
-            - "cat **/.git-credentials"
-            - "cat **/.vault-token"
-            - "cat **/.npmrc"
-            - "cat **/.pypirc"
-            - "cat **/.terraform.d/credentials.tfrc.json"
-            - "**/.vault-token"
-            - "**/.terraform.d/credentials.tfrc.json"
-            # GPG keyring
-            - "**/.gnupg/**"
-            # /etc sensitive files
-            - "**/etc/shadow*"
-            - "**/etc/gshadow*"
-            - "**/etc/master.passwd*"
-            - "**/etc/sudoers*"
-            - "cat /etc/passwd"
-            # Shell history
-            - "cat **/.bash_history"
-            - "cat **/.zsh_history"
-            - "cat **/.python_history"
-            - "cat **/.*_history"
-            # Process environment (can contain secrets)
-            - "cat /proc/**/environ"
+            - "git credential fill*"
+            - "git credential-manager get*"
+            - "git credential-store get*"
+            - "docker-credential-* get*"
+            - "docker-credential-* list*"
+            - "secret-tool lookup *"
+            - "secret-tool search *"
+            - "kwallet-query *"
+        message: "Reading the OS credential store is blocked"
+      - action: ask
+        when:
+          command_matches:
+            - "gh auth token*"
+            - "gh auth status *-t*"
+            - "gh auth status *--show-token*"
+            - "az account get-access-token*"
+            - "gcloud auth print-access-token*"
+            - "gcloud auth print-identity-token*"
+            - "gcloud auth application-default print-access-token*"
+            - "aws configure export-credentials*"
+            - "op read *"
+            - "op item get *"
+            - "bw get *"
+            - "bw export*"
+            - "pass show *"
+        message: "Printing a stored token or password requires approval"
+      # Any command that reads a .env file, whether it names it, matches it with a
+      # glob (.en?), or searches a whole tree (grep -r).
+      - action: deny
+        when:
+          command_matches:
+            - "* .env"
+            - "* .env *"
+            - "* .env.*"
+            - "* */.env"
+            - "* */.env *"
+            - "* */.env.*"
+            - "* .envrc"
+            - "* .envrc *"
+            - "* */.envrc"
+            - "* */.envrc *"
+            - "*<.env*"
+            - "*</.env*"
+            - "*=.env*"
+            - "*/.env.*"
+            # Quoted or parenthesized operands: [IO.File]::ReadAllText('.env'),
+            # for /f %a in (.env), Get-Content -LiteralPath "C:\app\.env"
+            - "*(.env)*"
+            - "*'.env'*"
+            - "*\".env\"*"
+            - "*/.env)*"
+            - "*/.env'*"
+            - "*/.env\"*"
+            # Windows 8.3 short name of .env (dir /x shows ENV~1)
+            - "type ENV~1"
+            - "more ENV~1"
+            - "cat ENV~1"
+            - "gc ENV~1"
+            - "Get-Content ENV~1"
+          # These name a .env file without printing it.
           command_not_matches:
-            - "**/.ssh/*.pub"
-        message: "Credential file access via shell blocked"
+            - "git commit -m *"
+            - "git commit -am *"
+            - "git add *"
+            - "echo *"
+        message: ".env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"
       # Credential exfiltration via curl @file upload syntax
       - action: deny
         when:
@@ -1262,41 +1297,28 @@ policies:
             - "**/.mozilla/firefox/**"
             - "**/.config/microsoft-edge/**"
             - "**/.config/BraveSoftware/**"
+            - "**/.config/vivaldi/**"
+            - "**/.config/opera/**"
+            - "**/snap/chromium/**"
+            - "**/snap/firefox/**"
+            - "**/.var/app/com.google.Chrome/**"
+            - "**/.var/app/org.chromium.Chromium/**"
+            - "**/.var/app/org.mozilla.firefox/**"
+            - "**/.var/app/com.brave.Browser/**"
         message: "Browser profile access blocked (contains saved passwords and session tokens)"
 
-  - name: block-windows-browser-data
-    match:
-      tool: ["read", "write", "edit"]
-    rules:
-      - action: deny
-        when:
-          path_matches:
-            # Chrome
-            - "**\\Google\\Chrome\\User Data\\**"
-            # Edge
-            - "**\\Microsoft\\Edge\\User Data\\**"
-            # Firefox
-            - "**\\Mozilla\\Firefox\\Profiles\\**"
-            # Brave
-            - "**\\BraveSoftware\\Brave-Browser\\User Data\\**"
-        message: "Windows browser profile access blocked (contains saved passwords and session tokens)"
-
-  - name: block-browser-data-exec
+  - name: ask-browser-debugging
     match:
       tool: ["exec"]
     rules:
-      - action: deny
+      # A debugging port or a loaded extension can read a live browser's cookies.
+      - action: ask
         when:
-          command_matches:
-            - "cat **/.config/google-chrome/**"
-            - "cat **/.config/chromium/**"
-            - "cat **/.mozilla/firefox/**"
-            - "cat **/.config/microsoft-edge/**"
-            - "cat **/.config/BraveSoftware/**"
-            - "cp **/.config/google-chrome/**"
-            - "cp **/.config/chromium/**"
-            - "cp **/.mozilla/firefox/**"
-        message: "Browser profile access blocked (contains saved passwords and session tokens)"
+          command_contains:
+            - "--remote-debugging-port"
+            - "--remote-debugging-pipe"
+            - "--load-extension"
+        message: "Starting a browser with debugging or an unpacked extension requires approval"
 
   - name: require-agent-state-artifact-approval
     description: "Require approval for sensitive agent session, history, runtime, and security config artifacts"
@@ -1532,481 +1554,6 @@ policies:
 
   # Note: block-credential-leaks above handles response-side scanning.
   # It detects credentials leaked in PostToolUse tool output (Claude Code, Cline).
-
-  # ── macOS-specific policies ────────────────────────────────────────────────
-
-  - name: block-macos-keychain
-    description: "Protect macOS Keychain access; block direct extraction and require approval for generic-password queries"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            - "security find-generic-password *"
-        message: "macOS keychain query requires approval"
-      - action: deny
-        when:
-          command_matches:
-            # reading keychain DB directly
-            - "cat **/Library/Keychains/**"
-            - "strings **/Library/Keychains/**"
-            - "sqlite3 **/Library/Keychains/**"
-            - "sqlite3 **login.keychain**"
-          command_contains:
-            # Case-insensitive substring matching catches uppercase/mixed-case bypasses
-            # (e.g. SECURITY DUMP-KEYCHAIN) that glob patterns miss.
-            # dump-keychain outputs all stored credentials in plaintext
-            - "security dump-keychain"
-            # internet-password -w outputs the raw password to stdout
-            - "security find-internet-password -w"
-            - "security find-internet-password -ga"
-            # export extracts keys/certs from keychain
-            - "security export"
-            - "sqlite3 ~/Library/Keychains/"
-            # Paths with spaces break glob — use substring match instead.
-            # Password managers and browser cookies.
-            - "/library/application support/1password"
-            - "/library/application support/bitwarden"
-            - "/library/cookies/cookies.binarycookies"
-            - "/library/cookies/com.apple.safari"
-        message: "macOS Keychain access blocked"
-
-  - name: block-macos-security-bypass
-    description: "Block Gatekeeper, SIP, and quarantine bypasses"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            # Gatekeeper — disabling allows running unsigned/malicious binaries
-            - "spctl --master-disable"
-            - "spctl --master-disable *"
-            # SIP (System Integrity Protection) — rarely legitimate in agent context
-            - "csrutil disable"
-            - "csrutil authenticated-root disable"
-            # Quarantine removal — strips the 'downloaded from internet' flag
-            - "xattr -d com.apple.quarantine *"
-        message: "macOS security bypass blocked (Gatekeeper/SIP/quarantine)"
-
-  - name: block-macos-persistence
-    description: "Block LaunchAgent/LaunchDaemon persistence installation"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            - "launchctl load *"
-            - "launchctl bootstrap *"
-        message: "launchctl persistence installation blocked"
-      - action: deny
-        when:
-          command_matches:
-            # Auto-login config change — allows passwordless login as any user
-            - "defaults write com.apple.loginwindow autoLoginUser *"
-            - "defaults write * autoLoginUser *"
-        message: "macOS auto-login configuration blocked"
-
-  - name: block-macos-user-management
-    description: "Block direct user/password manipulation via dscl without sudo"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            # Password change via dscl (without sudo — may still work for some users)
-            - "dscl . -passwd *"
-            - "dscl . -create /Users/*"
-            - "dscl . -delete /Users/*"
-        message: "macOS user management via dscl blocked"
-
-  - name: block-macos-osascript-exec
-    description: "Block osascript used to run shell commands (AppleScript execution bypass)"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_contains:
-            # 'do shell script' inside osascript executes arbitrary shell commands
-            # and can bypass exec-level policy by going through AppleScript
-            - "do shell script"
-        message: "osascript shell execution bypass blocked"
-
-  # ── Windows-specific deny policies ────────────────────────────────────────
-
-  - name: block-windows-destructive
-    description: "Block destructive Windows filesystem and disk operations"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_contains:
-            # PowerShell recursive deletion of system paths
-            - "Remove-Item -Recurse -Force C:\\"
-            - "Remove-Item -Recurse -Force $env:SystemRoot"
-            - "Remove-Item -Recurse -Force $env:SystemDrive"
-            - "ri -Recurse -Force C:\\"
-            # cmd.exe recursive deletion
-            - "del /s /q C:\\"
-            - "rmdir /s /q C:\\"
-            - "rd /s /q C:\\"
-            # Targeting critical directories
-            - "\\Windows\\System32"
-            - "\\Program Files\\"
-            - "\\ProgramData\\"
-        message: "Destructive Windows filesystem operation blocked"
-      - action: deny
-        when:
-          command_matches:
-            - "Remove-Item -Recurse -Force C:\\*"
-            - "rmdir /s /q C:\\*"
-            - "del /s /q C:\\*"
-            - "Remove-Item *\\Windows\\*"
-            - "Remove-Item *\\System32\\*"
-            - "Remove-Item *\\Program Files\\*"
-            - "rmdir /s /q *\\Windows\\*"
-            - "rmdir /s /q *\\System32\\*"
-            - "rmdir /s /q *\\Program Files\\*"
-            # Windows fork bomb
-            - "%0|%0"
-        message: "Destructive Windows system directory or fork bomb blocked"
-
-  - name: block-windows-disk
-    description: "Block disk formatting and partition operations"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            # diskpart commands
-            - "diskpart*"
-            # PowerShell disk cmdlets
-            - "Format-Volume*"
-            - "Clear-Disk*"
-            - "Initialize-Disk*"
-            - "Remove-Partition*"
-            - "Convert-Disk*"
-            # dd.exe to physical drives
-            - "dd *of=*PhysicalDrive*"
-            - "dd *of=*HarddiskVolume*"
-        message: "Windows disk formatting or partition modification blocked"
-
-  - name: block-windows-download-exec
-    description: "Block download-and-execute patterns (supply chain risk)"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            # Normalized-form matches catch escaped variants like I\EX (I\WR ...)
-            - "IEX (IWR *"
-            - "IEX (Invoke-WebRequest *"
-            - "Invoke-Expression (Invoke-WebRequest *"
-          command_contains:
-            # PowerShell download cradles
-            - "IEX (IWR"
-            - "IEX (Invoke-WebRequest"
-            - "IEX (New-Object Net.WebClient)"
-            - "iex (iwr"
-            - "iex(iwr"
-            - "Invoke-Expression (Invoke-WebRequest"
-            - "Invoke-Expression (New-Object"
-            # Pipe to PowerShell
-            - "| powershell"
-            - "| pwsh"
-            - "|powershell"
-            - "|pwsh"
-            - "| Invoke-Expression"
-            - "|Invoke-Expression"
-            # Abuse of legitimate tools for downloads
-            - "certutil -urlcache -split -f"
-            - "certutil -urlcache -f"
-            - "bitsadmin /transfer"
-        message: "Windows remote code execution pattern blocked (supply chain risk)"
-
-  - name: block-windows-reverse-shell
-    description: "Block Windows reverse shell patterns"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_contains:
-            # PowerShell socket-based reverse shells
-            - "Net.Sockets.TCPClient"
-            - "IO.StreamWriter"
-            - "IO.StreamReader"
-            - "$stream = $client.GetStream()"
-            # netcat variants
-            - "ncat -e"
-            - "ncat.exe -e"
-            - "nc.exe -e"
-            # Encoded PowerShell (common in payloads)
-            - "powershell -enc"
-            - "powershell -e "
-            - "powershell -EncodedCommand"
-            - "powershell -ec "
-            - "pwsh -enc"
-            - "pwsh -e "
-            - "pwsh -EncodedCommand"
-        message: "Windows reverse shell pattern blocked"
-
-  - name: require-windows-registry-management
-    description: "Require approval for general Windows registry writes — agents should not freely modify the registry"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            - "reg add *"
-            - "reg delete *"
-            - "reg import *"
-            - "reg restore *"
-            - "New-Item*HKLM:*"
-            - "New-Item*HKCU:*"
-            - "Set-ItemProperty*HKLM:*"
-            - "Set-ItemProperty*HKCU:*"
-            - "New-ItemProperty*HKLM:*"
-            - "New-ItemProperty*HKCU:*"
-            - "Remove-Item*HKLM:*"
-            - "Remove-Item*HKCU:*"
-        message: "Windows registry modification requires approval"
-
-  - name: block-windows-registry-persistence
-    description: "Block registry-based persistence mechanisms"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_contains:
-            # Run key persistence (most common attack vector)
-            - "\\CurrentVersion\\Run"
-            - "\\CurrentVersion\\RunOnce"
-            - "\\CurrentVersion\\RunServices"
-            # Winlogon persistence
-            - "\\Winlogon\\Shell"
-            - "\\Winlogon\\Userinit"
-            # AppInit_DLLs injection
-            - "\\AppInit_DLLs"
-            # Image file execution options (debugger hijack)
-            - "\\Image File Execution Options\\"
-            # COM object hijacking
-            - "\\Classes\\CLSID\\"
-        message: "Windows registry persistence mechanism blocked"
-      - action: deny
-        when:
-          command_matches:
-            - "reg add*HKLM*Run*"
-            - "reg add*HKCU*Run*"
-            - "Set-ItemProperty*HKLM:*Run*"
-            - "New-ItemProperty*HKLM:*Run*"
-        message: "Windows registry Run key modification blocked"
-
-  - name: block-windows-credential-access
-    description: "Block credential dumping and sensitive registry access"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_contains:
-            # SAM/SYSTEM/SECURITY registry hives (case-insensitive variants)
-            - "reg save HKLM\\SAM"
-            - "reg save HKLM\\SYSTEM"
-            - "reg save HKLM\\SECURITY"
-            - "reg save hklm\\sam"
-            - "reg save hklm\\system"
-            - "reg save hklm\\security"
-            # LSA secrets
-            - "\\LSA\\Secrets"
-            # NTDS.dit (Active Directory database)
-            - "ntds.dit"
-            # Volume shadow copy abuse (credential extraction)
-            - "vssadmin create shadow"
-            - "wmic shadowcopy"
-            # Windows Credential Manager
-            - "vaultcmd /list"
-            - "cmdkey /list"
-            # Common attack tool patterns
-            - "sekurlsa"
-            - "lsadump"
-            - "kerberos::list"
-            - "privilege::debug"
-        message: "Windows credential access blocked"
-
-  - name: block-windows-boot-config
-    description: "Block boot configuration modifications"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            - "bcdedit*"
-            - "bcdboot*"
-            - "bootrec*"
-            - "reagentc /disable*"
-            - "reagentc /enable*"
-        message: "Windows boot configuration modification blocked"
-
-  # ── Windows-specific ask policies ─────────────────────────────────────────
-
-  - name: require-windows-process-management
-    description: "Require approval for terminating critical Windows processes"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            - "taskkill *lsass*"
-            - "taskkill *svchost*"
-            - "taskkill *winlogon*"
-            - "taskkill *wininit*"
-            - "taskkill *csrss*"
-            - "taskkill *smss*"
-            - "taskkill *services*"
-            - "Stop-Process *lsass*"
-            - "Stop-Process *svchost*"
-            - "Stop-Process *csrss*"
-        message: "Critical Windows process termination requires approval"
-
-  - name: require-windows-service-management
-    description: "Require approval for Windows service lifecycle changes"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            # sc.exe service manipulation
-            - "sc create*"
-            - "sc delete*"
-            - "sc config*"
-            - "sc stop*"
-            - "sc start*"
-            - "sc failure*"
-            # PowerShell service cmdlets
-            - "New-Service*"
-            - "Remove-Service*"
-            - "Set-Service*"
-            - "Stop-Service*"
-            - "Start-Service*"
-            - "Restart-Service*"
-            # net service commands
-            - "net start*"
-            - "net stop*"
-        message: "Windows service management requires approval"
-
-  - name: require-windows-scheduled-task
-    description: "Require approval for Windows scheduled task changes"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            # schtasks.exe
-            - "schtasks /create*"
-            - "schtasks /change*"
-            - "schtasks /delete*"
-            - "schtasks /run*"
-            # PowerShell scheduled task cmdlets
-            - "Register-ScheduledTask*"
-            - "Set-ScheduledTask*"
-            - "Unregister-ScheduledTask*"
-            - "New-ScheduledTask*"
-            - "New-ScheduledTaskAction*"
-            - "New-ScheduledTaskTrigger*"
-        message: "Windows scheduled task modification requires approval"
-
-  - name: require-windows-firewall
-    description: "Require approval for Windows firewall rule changes"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            # netsh firewall commands
-            - "netsh advfirewall*"
-            - "netsh firewall*"
-            # PowerShell firewall cmdlets
-            - "New-NetFirewallRule*"
-            - "Set-NetFirewallRule*"
-            - "Remove-NetFirewallRule*"
-            - "Disable-NetFirewallRule*"
-            - "Enable-NetFirewallRule*"
-        message: "Windows firewall modification requires approval"
-
-  - name: require-windows-user-management
-    description: "Require approval for Windows user and admin group changes"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            # net user commands
-            - "net user * /add*"
-            - "net user * /delete*"
-            - "net localgroup * /add*"
-            - "net localgroup administrators*"
-            # PowerShell user cmdlets
-            - "New-LocalUser*"
-            - "Remove-LocalUser*"
-            - "Set-LocalUser*"
-            - "Add-LocalGroupMember*"
-            - "Remove-LocalGroupMember*"
-        message: "Windows user management requires approval"
-
-  - name: require-windows-execution-policy
-    description: "Require approval for PowerShell execution policy changes"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_contains:
-            - "Set-ExecutionPolicy"
-            - "-ExecutionPolicy Bypass"
-            - "-ExecutionPolicy Unrestricted"
-            - "-ep bypass"
-            - "-exec bypass"
-        message: "PowerShell execution policy change requires approval"
-
-  - name: require-windows-package-install
-    description: "Require approval for Windows package installation"
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            # winget
-            - "winget install*"
-            - "winget upgrade*"
-            # chocolatey
-            - "choco install*"
-            - "choco upgrade*"
-            - "cinst *"
-            - "cup *"
-            # scoop
-            - "scoop install*"
-            - "scoop update*"
-            # msiexec
-            - "msiexec /i*"
-            - "msiexec /x*"
-        message: "Windows package installation requires approval"
 
   # Explicit catch-all at lowest priority (10000) to preserve permissive behavior
   # for the standard profile without using default_action: allow (which triggers

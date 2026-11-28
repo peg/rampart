@@ -77,6 +77,7 @@ func TestRunAllBehavioralVerificationsWritesAggregateEvidence(t *testing.T) {
 	if err := installCodexHooks(filepath.Join(home, ".codex", "hooks.json"), command, commandWindows, false); err != nil {
 		t.Fatal(err)
 	}
+	trustCodexHooksForTest(t, home)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer verification-token" {
 			t.Fatalf("authorization = %q", r.Header.Get("Authorization"))
@@ -104,7 +105,7 @@ func TestRunAllBehavioralVerificationsWritesAggregateEvidence(t *testing.T) {
 	if report.SchemaVersion != verifyAllJSONSchemaVersion || !report.SafeCanaries {
 		t.Fatalf("unexpected aggregate metadata: %#v", report)
 	}
-	if report.Summary.Targets != 2 || report.Summary.PassedTargets != 2 || report.Summary.Checks != 12 {
+	if report.Summary.Targets != 2 || report.Summary.PassedTargets != 2 || report.Summary.Checks != 13 {
 		t.Fatalf("unexpected aggregate summary: %#v", report.Summary)
 	}
 	if len(report.Results) != 2 || report.Results[0].Target != "policy" || report.Results[1].Target != "codex" {
@@ -305,6 +306,24 @@ func TestVerifyOpenCodePluginInstalled(t *testing.T) {
 	t.Setenv("OPENCODE_PURE", "1")
 	if check := verifyOpenCodePluginInstalled(); check.Status != verificationFail {
 		t.Fatalf("OPENCODE_PURE set: %#v", check)
+	}
+}
+
+func TestVerifyOpenCodeVersion(t *testing.T) {
+	original := openCodeVersion
+	t.Cleanup(func() { openCodeVersion = original })
+	for version, want := range map[string]verificationStatus{
+		"1.19.6": verificationPass, "2.4.1": verificationPass, "v2.4.1": verificationPass, "opencode 2.4.1": verificationPass,
+		"3.0.0": verificationFail, "local": verificationFail, "": verificationFail,
+	} {
+		openCodeVersion = func(context.Context) (string, error) { return version, nil }
+		if got := verifyOpenCodeVersion(context.Background()).Status; got != want {
+			t.Fatalf("%q: status %v, want %v", version, got, want)
+		}
+	}
+	openCodeVersion = func(context.Context) (string, error) { return "", errors.New("not found") }
+	if got := verifyOpenCodeVersion(context.Background()).Status; got != verificationFail {
+		t.Fatalf("missing opencode: %v", got)
 	}
 }
 

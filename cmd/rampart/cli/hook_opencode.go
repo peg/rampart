@@ -7,14 +7,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/peg/rampart/internal/notify"
 )
 
-// The managed plugin sends the original V1 dispatch identity and arguments.
-// This is a before-only protocol; it does not report execution or scan results.
+// The managed plugin sends the dispatch identity and arguments from OpenCode
+// 1.x or 2.x. This is a before-only protocol; it does not report execution or
+// scan results.
 type openCodeHookInput struct {
 	Tool      string         `json:"tool"`
 	SessionID string         `json:"sessionID"`
@@ -53,8 +55,10 @@ func parseOpenCodeInput(reader io.Reader) (*hookParseResult, error) {
 		}
 		return value, nil // Presence checks never change the action's bytes.
 	}
+	// OpenCode 2.x renamed bash to shell, apply_patch to patch, and filePath to
+	// path; the arguments are otherwise the same.
 	switch input.Tool {
-	case "bash":
+	case "bash", "shell":
 		result.Tool = "exec"
 		command, err := required("command")
 		if err != nil {
@@ -77,12 +81,21 @@ func parseOpenCodeInput(reader io.Reader) (*hookParseResult, error) {
 		if input.Tool == "read" {
 			result.Tool = "read"
 		}
-		target, err := required("filePath")
+		field := "filePath"
+		if _, v1 := input.Args[field]; !v1 {
+			field = "path"
+		} else if _, both := input.Args["path"]; both {
+			return nil, fmt.Errorf("hook: ambiguous OpenCode file path")
+		}
+		target, err := required(field)
 		if err != nil {
 			return nil, err
 		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(input.Directory, target)
+		}
 		params["path"] = target
-	case "apply_patch":
+	case "apply_patch", "patch":
 		result.Tool = "write"
 		patch, err := required("patchText")
 		if err != nil {
@@ -111,6 +124,12 @@ func parseOpenCodeInput(reader io.Reader) (*hookParseResult, error) {
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(input.Directory, root)
 		}
+		// grep returns file contents and searches hidden files, so a search
+		// rooted above a protected directory would read it unchecked. Keep
+		// content searches inside the project and away from the home directory.
+		if input.Tool == "grep" && !openCodeGrepRootAllowed(root, input.Directory) {
+			return nil, fmt.Errorf("hook: OpenCode grep outside the project directory is refused")
+		}
 		params["path"] = root
 	case "webfetch":
 		result.Tool = "fetch"
@@ -129,6 +148,22 @@ func parseOpenCodeInput(reader io.Reader) (*hookParseResult, error) {
 		return nil, fmt.Errorf("hook: unsupported OpenCode tool; execution refused")
 	}
 	return result, nil
+}
+
+// openCodeGrepRootAllowed reports whether root is inside the project
+// directory and does not contain the user's home directory.
+func openCodeGrepRootAllowed(root, project string) bool {
+	if !pathWithin(root, project) {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	return err != nil || !pathWithin(home, root)
+}
+
+// pathWithin reports whether path is base or below it, lexically.
+func pathWithin(path, base string) bool {
+	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func extractOpenCodePatchPaths(patch string) ([]string, error) {
