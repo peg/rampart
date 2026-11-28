@@ -701,8 +701,17 @@ policies:
             - "**/.pypirc"
             - "**/.terraform.d/credentials.tfrc.json"
             - "**/.codex/auth.json"
-            # GPG / keyring
+            - "**/.config/gh/hosts.yml"
+            - "**/.cargo/credentials"
+            - "**/.cargo/credentials.toml"
+            - "**/.gem/credentials"
+            - "**/.azure/msal_token_cache.*"
+            # GPG, OS keyrings and password stores
             - "**/.gnupg/**"
+            - "**/.local/share/keyrings/**"
+            - "**/.local/share/kwalletd/**"
+            - "**/.password-store/**"
+            - "**/*.kdbx"
             # Generic secrets dirs
             - "**/.credentials/**"
             - "**/.secrets/**"
@@ -750,7 +759,45 @@ policies:
             - ".rampart/signing.key"
             - '.rampart\signing.key'
             - ".identity-key"
+            - ".config/gh/hosts.yml"
+            - ".cargo/credentials"
+            - ".gem/credentials"
+            - "msal_token_cache"
+            - ".local/share/keyrings"
+            - ".local/share/kwalletd"
+            - ".password-store"
+            - ".kdbx"
         message: "Sensitive credential file access blocked"
+      # Commands that print a stored secret without naming a file.
+      - action: deny
+        when:
+          command_matches:
+            - "git credential fill*"
+            - "git credential-manager get*"
+            - "git credential-store get*"
+            - "docker-credential-* get*"
+            - "docker-credential-* list*"
+            - "secret-tool lookup *"
+            - "secret-tool search *"
+            - "kwallet-query *"
+        message: "Reading the OS credential store is blocked"
+      - action: ask
+        when:
+          command_matches:
+            - "gh auth token*"
+            - "gh auth status *-t*"
+            - "gh auth status *--show-token*"
+            - "az account get-access-token*"
+            - "gcloud auth print-access-token*"
+            - "gcloud auth print-identity-token*"
+            - "gcloud auth application-default print-access-token*"
+            - "aws configure export-credentials*"
+            - "op read *"
+            - "op item get *"
+            - "bw get *"
+            - "bw export*"
+            - "pass show *"
+        message: "Printing a stored token or password requires approval"
       - action: deny
         when:
           command_matches:
@@ -1323,24 +1370,46 @@ policies:
             - "**/.mozilla/firefox/**"
             - "**/.config/microsoft-edge/**"
             - "**/.config/BraveSoftware/**"
+            - "**/.config/vivaldi/**"
+            - "**/.config/opera/**"
+            - "**/snap/chromium/**"
+            - "**/snap/firefox/**"
+            - "**/.var/app/com.google.Chrome/**"
+            - "**/.var/app/org.chromium.Chromium/**"
+            - "**/.var/app/org.mozilla.firefox/**"
+            - "**/.var/app/com.brave.Browser/**"
         message: "Browser profile access blocked (contains saved passwords and session tokens)"
 
   - name: block-browser-data-exec
     match:
       tool: ["exec"]
     rules:
+      # Any command that names a browser profile, whatever program reads it.
       - action: deny
         when:
-          command_matches:
-            - "cat **/.config/google-chrome/**"
-            - "cat **/.config/chromium/**"
-            - "cat **/.mozilla/firefox/**"
-            - "cat **/.config/microsoft-edge/**"
-            - "cat **/.config/BraveSoftware/**"
-            - "cp **/.config/google-chrome/**"
-            - "cp **/.config/chromium/**"
-            - "cp **/.mozilla/firefox/**"
+          command_contains:
+            - ".config/google-chrome"
+            - ".config/chromium"
+            - ".mozilla/firefox"
+            - ".config/microsoft-edge"
+            - ".config/BraveSoftware"
+            - ".config/vivaldi"
+            - ".config/opera"
+            - "snap/chromium"
+            - "snap/firefox"
+            - ".var/app/com.google.Chrome"
+            - ".var/app/org.chromium.Chromium"
+            - ".var/app/org.mozilla.firefox"
+            - ".var/app/com.brave.Browser"
         message: "Browser profile access blocked (contains saved passwords and session tokens)"
+      # A debugging port or a loaded extension can read a live browser's cookies.
+      - action: ask
+        when:
+          command_contains:
+            - "--remote-debugging-port"
+            - "--remote-debugging-pipe"
+            - "--load-extension"
+        message: "Starting a browser with debugging or an unpacked extension requires approval"
 
   - name: require-agent-state-artifact-approval
     description: "Require approval for sensitive agent session, history, runtime, and security config artifacts"

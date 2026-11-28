@@ -21,6 +21,40 @@ policies:
             - "**\\Mozilla\\Firefox\\Profiles\\**"
             # Brave
             - "**\\BraveSoftware\\Brave-Browser\\User Data\\**"
+            # Opera and Vivaldi
+            - "**\\Opera Software\\**"
+            - "**\\Vivaldi\\User Data\\**"
+        message: "Windows browser profile access blocked (contains saved passwords and session tokens)"
+      - action: deny
+        when:
+          path_matches:
+            # Credential Manager files and the DPAPI keys that decrypt them
+            - "**\\Microsoft\\Credentials\\**"
+            - "**\\Microsoft\\Protect\\**"
+            - "**\\Microsoft\\Vault\\**"
+        message: "Windows credential store access blocked"
+
+  - name: block-windows-browser-data-exec
+    match:
+      tool: ["exec"]
+    rules:
+      # Any command that names a browser profile, whatever program reads it.
+      # Each path is listed with both separators; matching ignores case.
+      - action: deny
+        when:
+          command_contains:
+            - "\\Google\\Chrome\\User Data"
+            - "/Google/Chrome/User Data"
+            - "\\Microsoft\\Edge\\User Data"
+            - "/Microsoft/Edge/User Data"
+            - "\\Brave-Browser\\User Data"
+            - "/Brave-Browser/User Data"
+            - "\\Vivaldi\\User Data"
+            - "/Vivaldi/User Data"
+            - "\\Opera Software\\"
+            - "/Opera Software/"
+            - "\\Mozilla\\Firefox\\Profiles"
+            - "/Mozilla/Firefox/Profiles"
         message: "Windows browser profile access blocked (contains saved passwords and session tokens)"
 
   - name: block-windows-destructive
@@ -224,9 +258,22 @@ policies:
             # Volume shadow copy abuse (credential extraction)
             - "vssadmin create shadow"
             - "wmic shadowcopy"
-            # Windows Credential Manager
+            # Windows Credential Manager, its files and the DPAPI calls that decrypt them
             - "vaultcmd /list"
             - "cmdkey /list"
+            - "\\Microsoft\\Credentials"
+            - "/Microsoft/Credentials"
+            - "\\Microsoft\\Protect\\"
+            - "/Microsoft/Protect/"
+            - "\\Microsoft\\Vault"
+            - "/Microsoft/Vault"
+            - "ProtectedData]::Unprotect"
+            - "CryptUnprotectData"
+            - "CredRead"
+            - "CredEnumerate"
+            - "PasswordVault"
+            - "Get-StoredCredential"
+            - "keymgr.dll"
             # Common attack tool patterns
             - "sekurlsa"
             - "lsadump"
