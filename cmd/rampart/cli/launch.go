@@ -197,7 +197,11 @@ Supported agents: ` + launchTargetNames() + `.`,
 			}
 			extra := args[1:]
 			if !noSandbox {
-				extra = append(sandboxArgs(cmd, driver, target, runtime.GOOS, extra), extra...)
+				sandbox, err := sandboxArgs(cmd, driver, target, runtime.GOOS, extra, deps.lookPath)
+				if err != nil {
+					return err
+				}
+				extra = append(sandbox, extra...)
 			}
 			bin, argv, env, err := launchCommand(target, model, strings.TrimRight(strings.TrimSpace(baseURL), "/"), extra, deps.lookPath)
 			if err != nil {
@@ -222,20 +226,30 @@ Supported agents: ` + launchTargetNames() + `.`,
 }
 
 // sandboxArgs returns the arguments that turn on the agent's own sandbox, and
-// says so, or says why there is none.
-func sandboxArgs(cmd *cobra.Command, driver integrationDriver, target launchTarget, goos string, extra []string) []string {
+// says so, or says why there is none. Claude Code's Linux sandbox needs
+// bubblewrap and socat; without them it would exit at startup, so say so first.
+func sandboxArgs(cmd *cobra.Command, driver integrationDriver, target launchTarget, goos string, extra []string, lookPath func(string) (string, error)) ([]string, error) {
 	var args []string
 	if target.sandbox != nil {
 		args = target.sandbox(goos, extra)
+	}
+	if len(args) > 0 && goos == "linux" && driver.ID == "claude-code" {
+		for _, tool := range []string{"bwrap", "socat"} {
+			if _, err := lookPath(tool); err != nil {
+				return nil, fmt.Errorf("launch: Claude Code's sandbox needs bubblewrap and socat (for example `sudo apt install bubblewrap socat`); install them or pass --no-sandbox")
+			}
+		}
 	}
 	switch {
 	case len(args) > 0:
 		fmt.Fprintf(cmd.OutOrStdout(), "Turning on %s's own sandbox as a second wall (--no-sandbox to skip).\n", driver.DisplayName)
 	case target.sandbox == nil || goos == "windows":
-		fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s has no sandbox here, so only Rampart's checks apply. "+
-			"On Windows, running the agent as a separate local user keeps it away from your saved passwords and browser data.\n", driver.DisplayName)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s has no sandbox here, so only Rampart's checks apply.\n", driver.DisplayName)
+		if goos == "windows" {
+			fmt.Fprintln(cmd.ErrOrStderr(), "Running the agent as a separate local user keeps it away from your saved passwords and browser data.")
+		}
 	}
-	return args
+	return args, nil
 }
 
 func resolveLaunchTarget(agent string) (integrationDriver, launchTarget, error) {

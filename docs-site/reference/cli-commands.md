@@ -54,7 +54,9 @@ rampart launch codex --no-sandbox           # skip the agent's own sandbox
 
 Launch also turns on the agent's own sandbox as a second wall. Claude Code
 gets its Bash sandbox (macOS, Linux and WSL2, not native Windows) with
-credential and browser folders unreadable, and it exits if the sandbox can't
+credential and browser folders unreadable. On Linux it needs `bubblewrap` and
+`socat`; launch stops and says so if they are missing. Claude Code exits if the
+sandbox can't
 start. Codex gets `--sandbox workspace-write`. Your own `--settings` (Claude
 Code) or `--sandbox` (Codex) after `--` takes precedence. On native Windows,
 running the agent as a separate local user is the way to keep it away from
