@@ -57,8 +57,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`cat .en?`, `cat .{env,x}`) and recursive search that would read it
   (`grep -r`, `rgrep`, `rg --hidden` or `-uu`).
 
+- Windows recursive deletes in their native spellings are judged like
+  `rm -rf` of the same folder: `Remove-Item -Recurse C:\`, `rm -r -fo`,
+  `rd /s`, `del /s /q D:\*`, Git Bash `rm -rf /c/`, `format C:`, and a
+  trailing wildcard such as `Remove-Item 'C:\*'` even without `-Recurse`.
+- A delete whose target comes from a pipeline, loop, `$_`, `xargs` or a
+  variable (`gci ~ | % { ri $_ -r }`, `for d in ~/*; do rm -rf "$d"; done`)
+  treats every path the command names as a target, so the home, root and
+  system rules apply whatever the spelling. A relative delete after `cd` or
+  `Set-Location` into home or a drive root counts as a delete there.
+  Redirections such as `2>&1 | head` no longer hide a wrapped delete.
+- Shell scripts are checked as commands when an agent writes one (`.ps1`,
+  `.bat`, `.sh`, or a `#!` file) and when it runs one (`powershell -File`,
+  `bash x.sh`, `& .\x.ps1`), so a blocked delete cannot be put in a script
+  and run.
+- Agents cannot stop Rampart on Windows (`Stop-Process`, `taskkill`) or
+  delete its folder through `$env:USERPROFILE`, and cannot read
+  `~/.rampart/audit`.
+- `-EncodedCommand`, `-enc` and `-ec` are denied after other PowerShell
+  options, not only directly after `powershell`.
+- Windows reads of `.env` through .NET, `for /f`, `findstr /s`,
+  `Select-String -Path *` and `gc *` are denied.
+- The paranoid profile no longer lets allowlisted `cat`, `grep` or `tail`
+  read `.env`, SSH private keys, AWS credentials, `.netrc` or
+  `.git-credentials`.
+- The hook accepts a UTF-8 byte order mark on stdin, which PowerShell 5.1
+  adds when piping.
+- `rampart setup claude-code --hook-failure=block` waits up to 20 seconds
+  for `claude --version`. On a cold Windows start it took longer than the
+  old 3 seconds, and setup installed no hook.
+- `rampart launch` installs the Guard policy even when the agent's hooks
+  already exist. After `rampart setup claude-code`, launch refused to start
+  because its exfiltration check failed under the standard policy.
+
 ### Changed
 
+- The Read, Grep and Glob tools are denied on `.env` files in the standard
+  profile (they were only logged). `.env.example`, `.env.sample` and
+  `.env.template` stay readable.
 - Windows-only rules moved from `standard.yaml` to `policies/windows.yaml`
   and macOS-only rules to `policies/macos.yaml`. The standard profile adds
   them on their OS (Windows rules also under WSL), so macOS and Linux no
