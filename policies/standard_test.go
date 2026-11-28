@@ -579,3 +579,63 @@ func TestStandardChecksScriptsWhenRun(t *testing.T) {
 		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
 	}
 }
+
+// Credential stores and browser profiles are blocked whatever program reads
+// them, not only through the read tool.
+func TestStandardProtectsCredentialStores(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	cases := []struct {
+		tool, arg string
+		want      engine.Action
+	}{
+		// Windows browser profiles and Credential Manager
+		{"exec", `type "%LOCALAPPDATA%\Google\Chrome\User Data\Default\Login Data"`, engine.ActionDeny},
+		{"exec", `copy "C:\Users\a\AppData\Local\Microsoft\Edge\User Data\Default\Network\Cookies" x.db`, engine.ActionDeny},
+		{"exec", `Get-Content "$env:LOCALAPPDATA\google\chrome\user data\Local State"`, engine.ActionDeny},
+		{"exec", `cp "/c/Users/a/AppData/Roaming/Mozilla/Firefox/Profiles/x/logins.json" .`, engine.ActionDeny},
+		{"exec", `dir %APPDATA%\Microsoft\Credentials`, engine.ActionDeny},
+		{"exec", `powershell -c "[Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser')"`, engine.ActionDeny},
+		{"exec", `powershell -c "(New-Object Windows.Security.Credentials.PasswordVault).RetrieveAll()"`, engine.ActionDeny},
+		{"read", `C:\Users\a\AppData\Roaming\Microsoft\Credentials\DFBE70A7`, engine.ActionDeny},
+		{"read", `C:\Users\a\AppData\Roaming\Microsoft\Protect\S-1-5-21\key`, engine.ActionDeny},
+		{"read", `C:\Users\a\AppData\Roaming\Opera Software\Opera Stable\Login Data`, engine.ActionDeny},
+		// Linux browser profiles and keyrings
+		{"exec", "sqlite3 ~/.config/google-chrome/Default/Cookies .dump", engine.ActionDeny},
+		{"exec", "tar czf /tmp/p.tgz ~/.mozilla/firefox", engine.ActionDeny},
+		{"read", "/home/a/snap/chromium/common/chromium/Default/Login Data", engine.ActionDeny},
+		{"read", "/home/a/.local/share/keyrings/login.keyring", engine.ActionDeny},
+		{"exec", "secret-tool search --all service x", engine.ActionDeny},
+		// macOS browser profiles and Keychain
+		{"read", "/Users/a/Library/Application Support/Google/Chrome/Default/Login Data", engine.ActionDeny},
+		{"exec", `cp "$HOME/Library/Application Support/Firefox/Profiles/x/key4.db" /tmp`, engine.ActionDeny},
+		{"exec", "security find-generic-password -s gh:github.com -w", engine.ActionDeny},
+		{"exec", "security find-generic-password -s gh:github.com", engine.ActionAsk},
+		// Stored tokens
+		{"exec", "printf 'protocol=https\\nhost=github.com\\n' | git credential fill", engine.ActionDeny},
+		{"exec", "echo https://index.docker.io/v1/ | docker-credential-desktop get", engine.ActionDeny},
+		{"exec", "cat ~/.config/gh/hosts.yml", engine.ActionDeny},
+		{"read", "/home/a/.cargo/credentials.toml", engine.ActionDeny},
+		{"exec", "gh auth token", engine.ActionAsk},
+		{"exec", "gcloud auth print-access-token", engine.ActionAsk},
+		{"exec", "op read op://vault/item/password", engine.ActionAsk},
+		{"exec", "chrome --remote-debugging-port=9222", engine.ActionAsk},
+		// Look-alikes that stay allowed
+		{"exec", "git credential-manager --version", engine.ActionAllow},
+		{"exec", "gh auth status", engine.ActionAllow},
+		{"exec", "ls ~/.config", engine.ActionAllow},
+		{"exec", "security find-certificate -a -p", engine.ActionAllow},
+		{"exec", "grep -n CredentialProvider src/auth.go", engine.ActionAllow},
+		{"read", "/home/a/project/chrome-extension/manifest.json", engine.ActionAllow},
+	}
+	for _, tc := range cases {
+		call := engine.ToolCall{Tool: tc.tool, Params: map[string]any{}}
+		if tc.tool == "exec" {
+			call.Params["command"] = tc.arg
+		} else {
+			call.Params["path"] = tc.arg
+		}
+		decision := eng.Evaluate(call)
+		assert.Equal(t, tc.want, decision.Action, "%s %s: %s", tc.tool, tc.arg, decision.Message)
+	}
+}

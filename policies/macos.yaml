@@ -8,6 +8,15 @@ policies:
     match:
       tool: ["exec"]
     rules:
+      - action: deny
+        when:
+          command_matches:
+            # -w and -g print the stored secret itself
+            - "security find-generic-password -w*"
+            - "security find-generic-password -g*"
+            - "security find-generic-password * -w*"
+            - "security find-generic-password * -g*"
+        message: "Printing a macOS Keychain password is blocked"
       - action: ask
         when:
           command_matches:
@@ -39,6 +48,35 @@ policies:
             - "/library/cookies/cookies.binarycookies"
             - "/library/cookies/com.apple.safari"
         message: "macOS Keychain access blocked"
+
+  - name: block-macos-browser-data
+    match:
+      tool: ["read", "write", "edit", "exec"]
+    rules:
+      - action: deny
+        when:
+          path_matches:
+            - "**/Library/Application Support/Google/Chrome/**"
+            - "**/Library/Application Support/Microsoft Edge/**"
+            - "**/Library/Application Support/BraveSoftware/**"
+            - "**/Library/Application Support/Arc/User Data/**"
+            - "**/Library/Application Support/Vivaldi/**"
+            - "**/Library/Application Support/com.operasoftware.Opera/**"
+            - "**/Library/Application Support/Firefox/Profiles/**"
+            - "**/Library/Safari/**"
+        message: "Browser profile access blocked (contains saved passwords and session tokens)"
+      - action: deny
+        when:
+          command_contains:
+            - "/Application Support/Google/Chrome"
+            - "/Application Support/Microsoft Edge"
+            - "/Application Support/BraveSoftware"
+            - "/Application Support/Arc/User Data"
+            - "/Application Support/Vivaldi"
+            - "/Application Support/com.operasoftware.Opera"
+            - "/Application Support/Firefox/Profiles"
+            - "/Library/Safari/"
+        message: "Browser profile access blocked (contains saved passwords and session tokens)"
 
   - name: block-macos-security-bypass
     description: "Block Gatekeeper, SIP, and quarantine bypasses"
