@@ -222,11 +222,13 @@ func protectForLaunch(cmd *cobra.Command, opts *rootOptions, driver integrationD
 	if err != nil {
 		return fmt.Errorf("resolve serve URL: %w", err)
 	}
+	// The Guard policy is what makes the canaries pass, so it is (re)installed
+	// even when hooks already exist, such as after rampart setup claude-code.
+	if _, err := installManagedGuardPolicy(); err != nil {
+		return fmt.Errorf("install managed Guard policy: %w", err)
+	}
 	if !integrationConfiguredForAssurance(driver, home) {
 		fmt.Fprintf(cmd.OutOrStdout(), "%s is not protected yet; installing Rampart %s...\n", driver.DisplayName, driver.Boundary)
-		if _, err := installManagedGuardPolicy(); err != nil {
-			return fmt.Errorf("install managed Guard policy: %w", err)
-		}
 		if err := runIntegrationSetup(cmd, opts, driver); err != nil {
 			return fmt.Errorf("configure native integration: %w", err)
 		}
