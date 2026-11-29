@@ -62,13 +62,13 @@ func (r *launchRecorder) deps(onPath ...string) launchDeps {
 
 func runLaunch(t *testing.T, deps launchDeps, args ...string) (string, error) {
 	t.Helper()
-	out, err, _ := runLaunchWithServer(t, nil, deps, args...)
+	out, _, err := runLaunchWithServer(t, nil, deps, args...)
 	return out, err
 }
 
 // runLaunchWithServer runs launch with the model server check answering
 // serverErr, and returns the URL that was checked.
-func runLaunchWithServer(t *testing.T, serverErr error, deps launchDeps, args ...string) (string, error, string) {
+func runLaunchWithServer(t *testing.T, serverErr error, deps launchDeps, args ...string) (string, string, error) {
 	t.Helper()
 	var probed string
 	orig := modelServerReachable
@@ -80,7 +80,7 @@ func runLaunchWithServer(t *testing.T, serverErr error, deps launchDeps, args ..
 	cmd.SetErr(&errOut)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
-	return out.String() + errOut.String(), err, probed
+	return out.String() + errOut.String(), probed, err
 }
 
 func TestLaunchArgumentMapping(t *testing.T) {
@@ -361,12 +361,12 @@ func TestLaunchChecksModelServer(t *testing.T) {
 			t.Setenv("OLLAMA_HOST", tt.ollamaHost)
 			args := append([]string{"--no-sandbox"}, tt.args...)
 			rec := &launchRecorder{}
-			out, err, probed := runLaunchWithServer(t, nil, rec.deps(tt.onPath...), args...)
+			out, probed, err := runLaunchWithServer(t, nil, rec.deps(tt.onPath...), args...)
 			if err != nil || !rec.ran || probed != tt.wantURL || !strings.HasSuffix(out, tt.wantOK) {
 				t.Fatalf("up: err = %v ran = %v probed = %q output:\n%s", err, rec.ran, probed, out)
 			}
 			rec = &launchRecorder{}
-			_, err, _ = runLaunchWithServer(t, errors.New("connection refused"), rec.deps(tt.onPath...), args...)
+			_, _, err = runLaunchWithServer(t, errors.New("connection refused"), rec.deps(tt.onPath...), args...)
 			if err == nil || !strings.Contains(err.Error(), tt.wantDown) || rec.protected != "" || rec.ran {
 				t.Fatalf("down: err = %v protected = %q ran = %v, want %q before protecting", err, rec.protected, rec.ran, tt.wantDown)
 			}
