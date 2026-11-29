@@ -137,6 +137,12 @@ func builtInProfileNames(sel policySelection) ([]string, error) {
 	}
 	for _, pack := range sel.Packs {
 		pack = strings.ToLower(strings.TrimSpace(pack))
+		if to, notice := policies.Alias(pack); notice != "" && pack != "yolo" {
+			if to == "standard" {
+				continue // a retired pack whose rules standard now has
+			}
+			pack = to
+		}
 		if pack == "" || containsString(names, pack) {
 			continue
 		}

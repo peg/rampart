@@ -101,9 +101,9 @@ func TestInitProfileRecordsModeAndPacks(t *testing.T) {
 	stdout, _, err := runCLI(t, "--config", configPath, "init", "--profile", "paranoid")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Policy: built-in strict (embedded)")
-	stdout, _, err = runCLI(t, "--config", configPath, "init", "--profile", "research-agent")
+	stdout, _, err = runCLI(t, "--config", configPath, "init", "--profile", "guard")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "Policy: built-in strict + research-agent (embedded)")
+	assert.Contains(t, stdout, "Policy: built-in strict + guard (embedded)")
 	entries, _ := os.ReadDir(filepath.Join(dir, ".rampart", "policies"))
 	assert.Empty(t, entries)
 }
@@ -119,6 +119,19 @@ func TestInitProfileMonitor(t *testing.T) {
 	data, readErr := os.ReadFile(configPath)
 	require.NoError(t, readErr)
 	assert.Contains(t, string(data), "name: log-everything")
+}
+
+func TestInitProfileYoloIsDeprecatedAliasForMonitor(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, stderr, err := runCLI(t, "--config", configPath, "init", "--profile", "yolo")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `profile "yolo" is deprecated`)
+	sel, err := loadPolicySelection()
+	require.NoError(t, err)
+	assert.Equal(t, "monitor", sel.Mode)
 }
 
 func TestPolicyCheckValid(t *testing.T) {

@@ -129,6 +129,10 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 
 			// Use selected built-in profile.
 			selectedProfile := strings.TrimSpace(strings.ToLower(profile))
+			if to, notice := policies.Alias(selectedProfile); notice != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), notice)
+				selectedProfile = to
+			}
 			if !isSupportedProfile(selectedProfile) {
 				return fmt.Errorf("cli: unknown profile %q — not a built-in profile. Run 'rampart policy list' to see available profiles", selectedProfile)
 			}

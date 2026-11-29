@@ -435,3 +435,15 @@ func TestMonitorModeKeepsSelfProtection(t *testing.T) {
 		}
 	}
 }
+
+// Packs recorded under a retired profile name keep loading: production-guard
+// becomes guard, and the ones standard covers are dropped.
+func TestRetiredPackNamesStillLoad(t *testing.T) {
+	names, err := builtInProfileNames(policySelection{Packs: []string{"research-agent", "mcp-server", "block-prompt-injection", "production-guard", "guard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(names, ",") != "standard,guard" {
+		t.Fatalf("names = %v, want [standard guard]", names)
+	}
+}

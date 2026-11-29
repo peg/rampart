@@ -727,7 +727,7 @@ rampart policy show paranoid
 
 ### `rampart policy remove <name>`
 
-Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `paranoid`, `yolo`, etc.) cannot be removed.
+Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `paranoid`, `monitor`, etc.) cannot be removed.
 
 ```bash
 rampart policy remove my-policy
