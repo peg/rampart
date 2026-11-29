@@ -97,17 +97,10 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				return runInitProject(cmd, dryRun)
 			}
 			// Always ensure directories exist first (except in dry-run, which writes nothing).
-			var rampartHome string
-			var err error
-			if dryRun {
-				var home string
-				home, err = os.UserHomeDir()
-				rampartHome = filepath.Join(home, ".rampart")
-			} else {
-				rampartHome, err = ensureRampartDirs()
-			}
-			if err != nil {
-				return err
+			if !dryRun {
+				if _, err := ensureRampartDirs(); err != nil {
+					return err
+				}
 			}
 			writeFile := func(p string, data []byte) error {
 				if dryRun {
@@ -153,51 +146,35 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				configWritten = true
 			}
 
-			// Always write policies (unless they exist and no --force)
-			policyWritten := false
-			profilePath := filepath.Join(rampartHome, "policies", selectedProfile+".yaml")
-			policyExists := false
-			if _, err := os.Stat(profilePath); err == nil {
-				policyExists = true
-			} else if !os.IsNotExist(err) {
-				return fmt.Errorf("cli: check profile file %s: %w", profilePath, err)
+			// Built-in profiles load from the binary; policy-mode.yaml records
+			// which one is the mode, or which pack is added.
+			mode, isMode := modeForProfile(selectedProfile)
+			var packs []string
+			if !isMode {
+				packs = []string{selectedProfile}
+			}
+			if dryRun {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Dry run: would enable built-in profile %s in %s\n", selectedProfile, policySelectionDisplayPath()); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+			} else {
+				if err := moveAsideBuiltInCopies(cmd.OutOrStdout(), false); err != nil {
+					return fmt.Errorf("cli: %w", err)
+				}
+				if err := recordBuiltInPolicy(mode, packs...); err != nil {
+					return fmt.Errorf("cli: record profile %s: %w", selectedProfile, err)
+				}
 			}
 
-			if !policyExists || force {
-				// Stamp installed profiles with version and content provenance so upgrades can
-				// distinguish Rampart-managed content from local edits.
-				stamped := versionStampedPolicyContent(content)
-				if err := writeFile(profilePath, stamped); err != nil {
-					return fmt.Errorf("cli: write profile file %s: %w", profilePath, err)
+			if configWritten {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", created, path); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
 				}
-				policyWritten = true
+			} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s already exists (use --force to overwrite it)\n", path); err != nil {
+				return fmt.Errorf("cli: write init output: %w", err)
 			}
-
-			// Print summary of what was done
-			switch {
-			case configWritten && policyWritten:
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s and ~/.rampart/policies/%s.yaml\n", created, path, selectedProfile); err != nil {
-					return fmt.Errorf("cli: write init output: %w", err)
-				}
-			case configWritten:
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s (policy already exists — use --force to overwrite)\n", created, path); err != nil {
-					return fmt.Errorf("cli: write init output: %w", err)
-				}
-			case policyWritten:
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s ~/.rampart/policies/%s.yaml (config already exists at %s — use --force to overwrite)\n", created, selectedProfile, path); err != nil {
-					return fmt.Errorf("cli: write init output: %w", err)
-				}
-			default:
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Config and policies already exist."); err != nil {
-					return fmt.Errorf("cli: write init output: %w", err)
-				}
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "--force overwrites %s and ~/.rampart/policies/%s.yaml.\n", path, selectedProfile); err != nil {
-					return fmt.Errorf("cli: write init output: %w", err)
-				}
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "It preserves ~/.rampart/token and does not touch custom policy files (including ~/.rampart/policies/custom.yaml)."); err != nil {
-					return fmt.Errorf("cli: write init output: %w", err)
-				}
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "To reset everything: rampart init --force"); err != nil {
+			if !dryRun {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Policy: %s\n", describeBuiltInPolicy()); err != nil {
 					return fmt.Errorf("cli: write init output: %w", err)
 				}
 			}
@@ -211,7 +188,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing config/profile files")
+	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing config file")
 	cmd.Flags().BoolVar(&force, "defaults", false, "Use default settings and overwrite existing files (alias for --force)")
 	cmd.Flags().StringVar(&profile, "profile", "standard", "Policy profile (built-in: standard, paranoid, yolo, block-prompt-injection, research-agent, mcp-server, openclaw, guard, production-guard)")
 	cmd.Flags().BoolVar(&project, "project", false, "Create .rampart/policy.yaml in the current directory for team-shared project rules")

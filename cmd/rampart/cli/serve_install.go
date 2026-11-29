@@ -21,6 +21,7 @@ import (
 	"fmt"
 	htmltemplate "html/template"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -930,11 +931,12 @@ func printSuccess(cmd *cobra.Command, token string, generated bool, port int, pa
 		interactive = isTerminal(file)
 	}
 	fmt.Fprintf(w, "\n✅ Rampart service installed: %s\n", path)
-	fmt.Fprintf(w, "   Dashboard: http://localhost:%d/dashboard/\n", port)
 	if interactive {
+		fmt.Fprintf(w, "   Approvals: http://localhost:%d/approvals#token=%s\n", port, url.QueryEscape(token))
 		fmt.Fprintf(w, "   Token:     %s\n", token)
 		fmt.Fprintf(w, "   (token also saved to ~/.rampart/token — hooks read it automatically)\n")
 	} else {
+		fmt.Fprintf(w, "   Approvals: http://localhost:%d/approvals\n", port)
 		fmt.Fprintln(w, "   Token:     saved to ~/.rampart/token")
 	}
 	if generated && interactive {

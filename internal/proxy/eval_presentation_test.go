@@ -30,7 +30,7 @@ policies:
 `
 	srv, token, _ := setupTestServer(t, policy, "enforce")
 	t.Cleanup(srv.approvals.Close)
-	for _, path := range []string{"/v1/tool/exec", "/v1/preflight/exec", "/v1/test"} {
+	for _, path := range []string{"/v1/tool/exec", "/v1/preflight/exec"} {
 		t.Run(path, func(t *testing.T) {
 			body := `{"agent":"test","command":"echo note --token=synthetic-action","params":{"command":"echo note --token=synthetic-action"}}`
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))

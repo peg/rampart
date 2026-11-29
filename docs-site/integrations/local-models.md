@@ -1,80 +1,53 @@
 ---
-title: Local Models
-description: Start Claude Code, Codex or OpenCode on a local model (Ollama, llama.cpp, LM Studio) with Rampart protection verified first.
+title: Local models
+description: "Start Claude Code, Codex or OpenCode on a local model with Ollama, llama.cpp or LM Studio, with Rampart's checks passing first."
 ---
 
-# Local Models
+# Local models
 
-Local models are more easily steered by prompt injection and more likely to
-emit surprising tool calls than hosted models with built-in safety
-classifiers. `rampart launch` gives you one command to a protected local-model
-agent:
+`rampart launch` starts a coding agent on a local model with Rampart in front
+of its tools:
 
 ```bash
-rampart launch claude --model qwen3-coder
-rampart launch codex --model gpt-oss:20b
-rampart launch opencode --model qwen3-coder
-rampart launch claude --model qwen3-coder -- -p "explain this repo"   # args after -- go to the agent
+rampart launch <agent> [--model <name>] [--base-url <url>] [-- agent args...]
 ```
 
-Supported agents: `claude` (Claude Code), `codex`, and `opencode` (Linux and
-macOS; see [OpenCode](opencode.md) for its limits).
+| Model server | Command | Agents |
+|---|---|---|
+| [Ollama](../local-models/ollama.md) | `rampart launch claude --model qwen3-coder` | claude, codex, opencode |
+| [llama.cpp](../local-models/llama-cpp.md) | `rampart launch claude --base-url http://127.0.0.1:8080 --model local` | claude, codex |
+| [LM Studio](../local-models/lm-studio.md) | `rampart launch codex --base-url http://127.0.0.1:1234 --model <model>` | claude, codex |
 
-## llama.cpp, LM Studio, and other servers
+## What launch does
 
-Pass the server's URL with `--base-url` to skip Ollama:
+1. **Checks the model server answers.** Without `--base-url` that is Ollama,
+   at `OLLAMA_HOST` or `127.0.0.1:11434`. Any HTTP reply counts. If nothing
+   answers, launch stops: `no model server answered at <url>`.
+2. **Protects the agent.** If Rampart's hooks are missing it installs them,
+   the same as `rampart protect <agent>`, and starts the local policy service.
+3. **Tests the hooks.** It runs the same safe test calls as
+   `rampart verify <agent>`. Nothing is executed and no model is called. If
+   any check fails, the agent is not started and launch exits with status 1.
+4. **Turns on the agent's sandbox** where it has one (Claude Code on macOS,
+   Linux and WSL2; Codex). `--no-sandbox` skips this. On Linux, Claude Code's
+   sandbox needs `bubblewrap` and `socat`.
+5. **Starts the agent.** With Ollama on `PATH` this is
+   `ollama launch <agent> --model <name>`. Without Ollama, Codex falls back to
+   `codex --oss`. With `--base-url`, launch points the agent at that server
+   itself.
 
-```bash
-# llama.cpp: llama-server --jinja -m model.gguf --port 8080
-rampart launch claude --base-url http://127.0.0.1:8080 --model local
-rampart launch codex --base-url http://127.0.0.1:8080 --model local
+The agent's exit status becomes launch's exit status.
 
-# LM Studio's local server
-rampart launch codex --base-url http://127.0.0.1:1234 --model qwen3-coder
-```
+## Choosing a model
 
-- Claude Code needs a server that speaks the Anthropic Messages API
-  (`/v1/messages`), as llama.cpp's `llama-server` does. Check that your
-  server offers it.
-  Launch sets `ANTHROPIC_BASE_URL` and a placeholder token, and clears
-  `ANTHROPIC_API_KEY` for the agent so a real key is never sent to the
-  local server.
-- Codex needs the OpenAI Responses API (`/v1/responses`). Launch adds a
-  `local` model provider for this run only, with `-c` flags, and leaves your
-  `config.toml` unchanged.
-- llama.cpp needs `--jinja` for tool calls. Some models' chat templates reject
-  Codex's second system message; use the model's tool-calling template if you
-  see an HTTP 500.
-- OpenCode reads its provider from `opencode.json`, so `--base-url` is not
-  supported there. Add an OpenAI-compatible provider in OpenCode, then run
-  `opencode` as usual.
-
-## What it does
-
-1. **Protects the agent.** If Rampart's hooks are not installed for the agent,
-   launch installs the managed Guard policy and the agent's native hooks, the
-   same as `rampart protect <agent>`.
-2. **Verifies, fail closed.** It starts the local policy service if needed and
-   runs the same safe canaries as `rampart verify <agent>`. No action is
-   executed and no model is invoked. If any check fails or cannot be verified,
-   the agent is **not** started and launch exits with status 1.
-3. **Starts the agent.** With [Ollama](https://ollama.com) on `PATH`, launch
-   runs `ollama launch <agent> [--model <name>] [-- args]`, which points the
-   agent at your local Ollama server. Without Ollama, Codex falls back to
-   `codex --oss [-m <name>]`. With `--base-url`, launch starts the agent
-   directly against that server.
-
-The agent's exit status becomes `rampart launch`'s exit status.
+Use a model trained for tool calling, such as `qwen3-coder` or `gpt-oss:20b`.
+Small models often call tools badly; that is a model problem, not a Rampart
+one. Models with a `:cloud` suffix in Ollama run on Ollama's servers, not on
+your machine.
 
 ## Limits
 
-- Verification proves the hooks are configured and the Rampart adapter
-  answers correctly. It cannot see whether the running agent loaded them.
-  Codex additionally requires you to trust the hook once in `/hooks`; see
-  [Codex](codex-cli.md).
-- Rampart enforces policy on tool calls; it does not inspect model output or
-  filter prompts.
-- Models with a `:cloud` suffix run on Ollama's servers, not locally.
-
-Try the canary after starting: ask the agent to run `echo rampart-canary`.
-Rampart denies it. If it just prints `rampart-canary`, the hook is not active.
+- The checks prove the hooks are installed and Rampart answers them
+  correctly. They cannot see whether the running agent loaded them. Codex
+  also needs you to trust the hook once in `/hooks`; see [Codex](codex-cli.md).
+- Rampart checks tool calls. It does not inspect prompts or model output.

@@ -252,6 +252,16 @@ curl -X POST http://localhost:9090/v1/tool/exec \
 
 The `standard.yaml` policy ships with a `block-credential-leakage` policy that detects common credential patterns including AWS keys, private keys, GitHub PATs, OpenAI API keys, and Slack tokens.
 
+### Prompt injection
+
+The standard policy also includes `watch-prompt-injection`, which checks tool
+responses (fetched pages, file reads, command output, MCP results) for
+high-confidence instruction-hijack text such as "ignore previous instructions"
+or fake system-role markers. Where the host's post-tool hook can replace a
+result, a match is blocked before the model sees it; elsewhere it is logged.
+The tool itself has already run. Use `response_not_matches` to exempt sources
+that discuss prompt injection legitimately.
+
 ## MCP Tool Matching
 
 For MCP servers, Rampart auto-categorizes tools:
@@ -386,6 +396,12 @@ rampart block "npm publish*" --project   # repository restriction
 ```
 
 Project rules travel with the repo (commit `.rampart/policy.yaml`). Global rules apply everywhere.
+
+### Project policies
+
+`rampart init --project` creates `.rampart/policy.yaml` in a repository.
+Project rules can only tighten: they add denies and asks but cannot override a
+global deny. See [Project policies](../guides/project-policies.md).
 
 ### Listing and managing rules
 

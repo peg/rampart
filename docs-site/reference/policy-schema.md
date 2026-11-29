@@ -148,7 +148,7 @@ Shared wget outputs and stdout streams retain each contributing HTTP(S) source.
 Intervening effects inside programs remain unobserved.
 
 Restrictive rules also recognize the explicitly supported infrastructure and
-migration CLI forms described in [Production Guard](../guides/production-guard.md).
+migration CLI forms.
 Those aliases consume known option operands and retain literal target identity;
 they do not authorize commands or resolve an environment from configuration.
 

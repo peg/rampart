@@ -65,18 +65,18 @@ func TestInitSkipsExistingConfig(t *testing.T) {
 	configPath := filepath.Join(dir, "rampart.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte("existing: true\n"), 0o644))
 
-	// Should succeed - creates policies even if config exists
+	// Should succeed - records the profile even if config exists
 	stdout, _, err := runCLI(t, "--config", configPath, "init")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "config already exists")
+	assert.Contains(t, stdout, "already exists")
+	assert.Contains(t, stdout, "Policy: built-in standard (embedded)")
 
 	// Config should be unchanged
 	data, _ := os.ReadFile(configPath)
 	assert.Contains(t, string(data), "existing: true")
 
-	// But policies should be created
-	policyPath := filepath.Join(dir, ".rampart", "policies", "standard.yaml")
-	assert.FileExists(t, policyPath)
+	// No copy of the built-in profile is written
+	assert.NoFileExists(t, filepath.Join(dir, ".rampart", "policies", "standard.yaml"))
 }
 
 func TestInitForceOverwrite(t *testing.T) {
@@ -93,21 +93,19 @@ func TestInitForceOverwrite(t *testing.T) {
 	assert.Contains(t, string(data), "version: \"1\"")
 }
 
-func TestInitExistingFilesHelpfulGuidance(t *testing.T) {
+func TestInitProfileRecordsModeAndPacks(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	configPath := filepath.Join(dir, "rampart.yaml")
-	require.NoError(t, os.WriteFile(configPath, []byte("version: \"1\"\n"), 0o644))
-	policyDir := filepath.Join(dir, ".rampart", "policies")
-	require.NoError(t, os.MkdirAll(policyDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte("version: \"1\"\npolicies: []\n"), 0o644))
 
-	stdout, _, err := runCLI(t, "--config", configPath, "init")
+	stdout, _, err := runCLI(t, "--config", configPath, "init", "--profile", "paranoid")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "Config and policies already exist.")
-	assert.Contains(t, stdout, "--force overwrites")
-	assert.Contains(t, stdout, "custom.yaml")
-	assert.Contains(t, stdout, "rampart init --force")
+	assert.Contains(t, stdout, "Policy: built-in strict (embedded)")
+	stdout, _, err = runCLI(t, "--config", configPath, "init", "--profile", "research-agent")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "Policy: built-in strict + research-agent (embedded)")
+	entries, _ := os.ReadDir(filepath.Join(dir, ".rampart", "policies"))
+	assert.Empty(t, entries)
 }
 
 func TestInitProfileYolo(t *testing.T) {

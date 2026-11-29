@@ -32,14 +32,16 @@ Notes:
 - `GET /healthz` does not require authentication.
 - `POST /v1/tool/*` and `POST /v1/preflight/*` require either the local admin
   token or a per-agent token carrying `eval` scope.
-- Approval, rule, audit, policy/status/test, and SSE endpoints require
+- Approval, rule, audit, and policy/status endpoints require
   a credential carrying `admin` scope. A valid eval-only credential receives
   `403 Forbidden`.
-- `GET /v1/events/stream` accepts an admin-scoped bearer credential either in
-  the header or as a `?token=<token>` query parameter.
-- `POST /v1/approvals/{id}/resolve` may also be authorized by signed URL query params (`sig`, `exp`) when server-side signing is enabled.
-- `GET /v1/approvals/{id}/resolve` requires a valid signed URL and only renders
-  an HTML confirmation page; it never resolves the approval.
+- `GET /v1/approvals/{id}` and `POST /v1/approvals/{id}/resolve` may also be
+  authorized by signed URL query params (`sig`, `exp`) when server-side signing
+  is enabled.
+- `GET /v1/approvals/{id}/resolve` redirects a signed link to the approvals
+  page; it never resolves the approval.
+- Every route answers only when the `Host` header is `localhost`, `127.0.0.1`,
+  `::1`, or the `--public-url` host. Other hosts get `421 Misdirected Request`.
 
 ## API Conventions
 
@@ -524,7 +526,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 Returns one approval by ID.
 
 ### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
+- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected),
+  or the `sig` and `exp` query parameters of a signed link for this ID
 
 ### Response Body Schema
 
@@ -643,28 +646,14 @@ curl -X POST "http://127.0.0.1:9090/v1/approvals/01J.../resolve" \
 ```
 
 ## GET /v1/approvals/{id}/resolve
-Renders the HTML confirmation page that a signed approval link opens. It is
-for people following a notification link and never changes approval state, so
-link previews and prefetchers cannot approve a request. The page shows the
-redacted tool, action, agent, reason, and expiry, and posts the chosen decision
-back to `POST /v1/approvals/{id}/resolve` with the same `sig` and `exp`.
+The URL a signed approval link points at. It never changes approval state, so
+link previews and prefetchers cannot approve a request. It redirects to
+`/approvals?id=…&sig=…&exp=…`, where the page shows the redacted request and
+posts the chosen decision to `POST /v1/approvals/{id}/resolve` with the same
+`sig` and `exp`.
 
-### Request Parameters
-- `sig`, `exp` query parameters from a server-generated signed URL. Bearer
-  tokens are not accepted here.
-
-### Responses
-All responses are `text/html` with `Cache-Control: no-store`,
-`Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
-`X-Content-Type-Options: nosniff`, and a `Content-Security-Policy` that allows
-no scripts and only same-origin form submission.
-
-- `200 OK` pending approval; confirmation page with Approve and Deny buttons
-- `403 Forbidden` missing, invalid, or expired signature, or signing disabled
-- `404 Not Found` valid signature for an approval the server no longer holds
-- `410 Gone` approval already approved, denied, or expired
-
-The `403` and `404` pages are identical and contain no approval details.
+### Status Codes
+- `302 Found` with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`
 
 ## POST /v1/approvals/bulk-resolve
 Bulk approves or denies pending approvals for one exact
@@ -809,49 +798,6 @@ curl -X POST "http://127.0.0.1:9090/v1/approvals/bulk-resolve" \
 Get the IDs and their `credential_owner` grouping from `GET /v1/approvals`
 immediately before presenting the decision to the operator.
 
-## GET /v1/rules/auto-allowed
-Returns user auto-allow rules persisted in `~/.rampart/policies/auto-allowed.yaml`.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-
-### Response Body Schema
-
-```json
-{
-  "type": "object",
-  "required": ["rules"],
-  "properties": {
-    "rules": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "index": { "type": "integer" },
-          "tool": { "type": "string" },
-          "command_pattern": { "type": "string" },
-          "path_pattern": { "type": "string" },
-          "name": { "type": "string" },
-          "created": { "type": "string", "format": "date-time" }
-        }
-      }
-    }
-  }
-}
-```
-
-### Status Codes
-- `200 OK`
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `500 Internal Server Error`
-
-### curl
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/v1/rules/auto-allowed"
-```
-
 ## POST /v1/rules/learn
 Writes an administrator-requested permanent allow rule to
 `~/.rampart/policies/user-overrides.yaml`. The rule matches the literal command
@@ -910,39 +856,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"tool":"exec","args":"sudo apt-get install nmap","decision":"allow","source":"manual"}' \
   "http://127.0.0.1:9090/v1/rules/learn"
-```
-
-## DELETE /v1/rules/auto-allowed/{name}
-Deletes one auto-allowed rule by its exact URL-encoded rule name and reloads
-the policy engine.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-
-### Response Body Schema
-
-```json
-{
-  "type": "object",
-  "required": ["deleted"],
-  "properties": {
-    "deleted": { "type": "boolean" }
-  }
-}
-```
-
-### Status Codes
-- `200 OK`
-- `400 Bad Request` empty rule name
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `404 Not Found` file missing or rule name not found
-- `500 Internal Server Error`
-
-### curl
-```bash
-curl -X DELETE -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/v1/rules/auto-allowed/user-allow-a3f2b1c4"
 ```
 
 ## GET /v1/audit/events
@@ -1012,155 +925,6 @@ Queries audit events for a date, with filtering and pagination.
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
   "http://127.0.0.1:9090/v1/audit/events?date=2026-03-03&tool=exec&limit=100"
-```
-
-## GET /v1/audit/dates
-Lists available audit dates.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-
-### Response Body Schema
-
-```json
-{
-  "type": "object",
-  "required": ["dates", "configured"],
-  "properties": {
-    "dates": { "type": "array", "items": { "type": "string" } },
-    "configured": { "type": "boolean" }
-  }
-}
-```
-
-### Status Codes
-- `200 OK`
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `500 Internal Server Error`
-- `503 Service Unavailable` audit directory not configured
-
-### curl
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/v1/audit/dates"
-```
-
-## GET /v1/audit/export
-Downloads a day of audit logs as JSONL.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-
-### Query Parameters
-- `date` (required, `YYYY-MM-DD`)
-
-### Response
-- `Content-Type: application/jsonl`
-- Body: raw JSONL stream
-
-### Status Codes
-- `200 OK`
-- `400 Bad Request` missing/invalid `date`
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `404 Not Found` no log for requested date
-- `503 Service Unavailable` audit directory not configured
-
-### curl
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/v1/audit/export?date=2026-03-03" \
-  -o rampart-audit-2026-03-03.jsonl
-```
-
-## GET /v1/audit/stats
-Aggregated audit statistics for a date range.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-
-### Query Parameters
-- `from` (`YYYY-MM-DD`, optional, default current UTC date)
-- `to` (`YYYY-MM-DD`, optional, default current UTC date)
-
-### Response Body Schema
-
-```json
-{
-  "type": "object",
-  "required": ["total_events", "by_action", "by_tool", "by_agent", "by_session"],
-  "properties": {
-    "total_events": { "type": "integer" },
-    "by_action": { "type": "object", "additionalProperties": { "type": "integer" } },
-    "by_tool": { "type": "object", "additionalProperties": { "type": "integer" } },
-    "by_agent": { "type": "object", "additionalProperties": { "type": "integer" } },
-    "by_session": { "type": "object", "additionalProperties": { "type": "integer" } }
-  }
-}
-```
-
-### Status Codes
-- `200 OK`
-- `400 Bad Request` invalid dates or `to < from`
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `503 Service Unavailable` audit directory not configured
-
-### curl
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/v1/audit/stats?from=2026-03-01&to=2026-03-03"
-```
-
-## GET /v1/events/stream
-Server-Sent Events stream for live updates.
-
-Note: the route is `/v1/events/stream` (not `/v1/events`).
-
-### Authentication
-Either:
-- `Authorization: Bearer <admin-scoped-token>` header, or
-- `?token=<admin-scoped-token>` query parameter
-
-### Response Headers
-- `Content-Type: text/event-stream`
-- `Cache-Control: no-cache`
-- `X-Accel-Buffering: no`
-
-### Event Format
-Each message is sent as SSE `data:` JSON.
-
-Initial connect event:
-
-```text
-data: {"type":"connected"}
-
-```
-
-Observed server-emitted event types:
-
-- `{"type":"connected"}`
-- `{"type":"approvals"}`
-- `{"type":"audit","event":{...audit event...}}`
-- `{"type":"audit_batch","run_id":"..."}`
-
-### Status Codes
-- `200 OK` stream established
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `500 Internal Server Error` streaming unsupported by writer
-
-### curl
-```bash
-curl -N -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/v1/events/stream"
-```
-
-Query-token variant:
-
-```bash
-curl -N "http://127.0.0.1:9090/v1/events/stream?token=$TOKEN"
 ```
 
 ## GET /v1/status
@@ -1286,59 +1050,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   "http://127.0.0.1:9090/v1/policy/reload"
 ```
 
-## POST /v1/test
-Policy REPL endpoint for evaluating a hypothetical command.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-- `Content-Type: application/json`
-
-### Request Body Schema
-
-```json
-{
-  "type": "object",
-  "required": ["command"],
-  "properties": {
-    "command": { "type": "string" },
-    "tool": { "type": "string", "default": "exec" },
-    "agent": { "type": "string" },
-    "session": { "type": "string" }
-  }
-}
-```
-
-### Response Body Schema
-
-```json
-{
-  "type": "object",
-  "required": ["command", "tool", "action", "message", "matched_policies", "policy_scope"],
-  "properties": {
-    "command": { "type": "string" },
-    "tool": { "type": "string" },
-    "action": { "type": "string" },
-    "message": { "type": "string" },
-    "matched_policies": { "type": "array", "items": { "type": "string" } },
-    "policy_scope": { "type": "string" }
-  }
-}
-```
-
-### Status Codes
-- `200 OK`
-- `400 Bad Request` invalid JSON or missing `command`
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `503 Service Unavailable` policy engine not initialized
-
-### curl
-```bash
-curl -X POST "http://127.0.0.1:9090/v1/test" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"command":"git status","tool":"exec"}'
-```
 
 ## GET /healthz
 Unauthenticated health check.
@@ -1369,29 +1080,19 @@ Unauthenticated health check.
 curl "http://127.0.0.1:9090/healthz"
 ```
 
-## Dashboard and Other Routes
+## Approvals Page and Other Routes
 
-## GET /dashboard
-Redirects to `/dashboard/`.
-
-### Status Codes
-- `301 Moved Permanently`
-
-### curl
-```bash
-curl -i "http://127.0.0.1:9090/dashboard"
-```
-
-## GET /dashboard/
-Serves Rampart dashboard UI assets.
+## GET /approvals
+Serves the approvals page (also at `GET /`). The page holds no data and needs
+no authentication to load. It reads the admin token from the URL fragment
+(`#token=…`), keeps it in `localStorage`, and calls the `/v1` APIs with an
+`Authorization` header. With `?id=&sig=&exp=` it shows one signed request
+instead. Responses carry `Cache-Control: no-store`, `Referrer-Policy:
+no-referrer`, and a nonce-based `Content-Security-Policy`. `/dashboard` and
+`/dashboard/` redirect here with `301`.
 
 ### Status Codes
 - `200 OK`
-
-### curl
-```bash
-curl -i "http://127.0.0.1:9090/dashboard/"
-```
 
 ## Any unmatched route
 Returns JSON 404.
@@ -1407,13 +1108,8 @@ Returns JSON 404.
 ### Status Codes
 - `404 Not Found`
 
-## SSE Operational Notes
-- Keep SSE clients long-lived (`curl -N`, EventSource, or equivalent).
-- Treat events as notifications and re-query authoritative endpoints (`/v1/approvals`, `/v1/audit/events`) when needed.
-- `audit_batch` indicates multiple audit updates (used after bulk approval resolve).
-
 ## Security Notes
 - Keep `~/.rampart/token` permissions restrictive (owner read/write).
-- Prefer header-based bearer auth over query parameters; use `?token=` only where header injection is not possible (for SSE clients).
+- Send tokens only in the `Authorization` header; query-string tokens are not accepted.
 - Signed resolve URLs (`sig`/`exp`) should be considered sensitive and short-lived.
   Anyone holding one can approve or deny that request until it expires.

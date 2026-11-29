@@ -1,6 +1,6 @@
 site_name: Rampart
 site_url: https://docs.rampart.sh
-site_description: Open-source policy, approval, and audit for AI agents. Evaluates shell commands, file access, and MCP tool calls before they run. Not a sandbox.
+site_description: A policy gate for AI coding agents on local models. Checks shell commands, file access, and fetches before they run. Not a sandbox.
 site_author: peg
 repo_url: https://github.com/peg/rampart
 repo_name: peg/rampart
@@ -112,60 +112,36 @@ extra:
 copyright: Copyright &copy; 2026 Rampart Contributors — Apache 2.0
 
 nav:
-  - Get Started:
+  - Getting started:
     - Overview: index.md
-    - Installation: getting-started/installation.md
-    - Quick Start: getting-started/quickstart.md
-    - Check Your First Agent: getting-started/tutorial.md
-    - How It Works: getting-started/how-it-works.md
-    - Support Matrix: getting-started/support-matrix.md
-    - FAQ: getting-started/faq.md
-    - Install via an AI Agent: guides/agent-install.md
-  - Integrations:
-    - Choose an Integration: integrations/index.md
-    - Local Models: integrations/local-models.md
+    - Install: getting-started/installation.md
+    - Quickstart: getting-started/quickstart.md
+    - How it works: getting-started/how-it-works.md
+  - Local models:
+    - Overview: integrations/local-models.md
+    - Ollama: local-models/ollama.md
+    - llama.cpp: local-models/llama-cpp.md
+    - LM Studio: local-models/lm-studio.md
+  - Agents:
     - Claude Code: integrations/claude-code.md
     - Codex: integrations/codex-cli.md
-    - OpenCode (Experimental): integrations/opencode.md
-    - OpenClaw: integrations/openclaw.md
-    - Cursor: integrations/cursor.md
-    - Cline: integrations/cline.md
-    - Antigravity: integrations/antigravity.md
-    - GitHub Copilot: integrations/github-copilot.md
-    - Gemini CLI (Experimental): integrations/gemini-cli.md
-    - Hermes (Experimental): integrations/hermes.md
-    - Claude Desktop: integrations/claude-desktop.md
-    - MCP Proxy: features/mcp-proxy.md
-    - Any CLI Agent: integrations/any-cli-agent.md
-    - Windows Setup: guides/windows.md
-  - Policies:
-    - Policy Engine: features/policy-engine.md
-    - Customizing Policy: guides/customizing-policy.md
-    - Project Policies: guides/project-policies.md
-    - Testing Policies: guides/testing-policies.md
-    - Native Ask: guides/native-ask.md
-    - OpenClaw Approvals: guides/openclaw-approval.md
-    - Securing Claude Code: guides/securing-claude-code.md
-    - Prompt Injection: guides/prompt-injection.md
-    - Production Guard: guides/production-guard.md
-    - CI/Headless Agents: guides/ci-headless.md
-  - Operate:
-    - Configuration: getting-started/configuration.md
-    - Approval Dashboard: features/dashboard.md
-    - Audit Trail: features/audit-trail.md
-    - User Separation: deployment/user-separation.md
-    - Production Checklist: deployment/production-checklist.md
-    - Upgrade: getting-started/upgrade.md
-    - Troubleshooting: getting-started/troubleshooting.md
-    - Uninstall: getting-started/uninstall.md
-  - Advanced:
-    - Agent Teams: features/agent-teams.md
-    - Webhooks: features/webhooks.md
+    - OpenCode: integrations/opencode.md
+    - Other agents:
+      - Overview: integrations/index.md
+      - OpenClaw: integrations/openclaw.md
+      - MCP proxy: features/mcp-proxy.md
+  - Policy:
+    - How policy works: features/policy-engine.md
+    - Customizing policy: guides/customizing-policy.md
+    - Project policies: guides/project-policies.md
+    - Testing policies: guides/testing-policies.md
+  - Approvals and audit:
+    - Approvals: features/approvals.md
+    - Audit trail: features/audit-trail.md
   - Reference:
-    - CLI Commands: reference/cli-commands.md
-    - API Reference: reference/api-reference.md
-    - Policy Schema: reference/policy-schema.md
-    - Threat Model: reference/threat-model.md
-    - Architecture: reference/architecture.md
-    - OWASP Mapping: reference/owasp-mapping.md
-    - Contributing: contributing.md
+    - CLI commands: reference/cli-commands.md
+    - Policy schema: reference/policy-schema.md
+    - HTTP API: reference/api-reference.md
+    - Threat model: reference/threat-model.md
+  - Troubleshooting: getting-started/troubleshooting.md
+  - Windows: guides/windows.md
