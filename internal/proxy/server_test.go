@@ -2858,3 +2858,35 @@ func TestHostAllowlist(t *testing.T) {
 	noPublic.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusMisdirectedRequest, rec.Code)
 }
+
+// A token created for the retired "paranoid" profile scopes to strict.
+func TestToolCall_TokenForRetiredProfileUsesReplacement(t *testing.T) {
+	home := t.TempDir()
+	policyDir := filepath.Join(home, ".rampart", "policies")
+	require.NoError(t, os.MkdirAll(policyDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "strict.yaml"), []byte(`version: "1"
+policies:
+  - name: strict-allow-status
+    match:
+      tool: exec
+    rules:
+      - action: allow
+        when:
+          command_matches: ["git status"]
+`), 0o600))
+	srv, _, _ := setupTestServerWithHome(t, "version: \"1\"\ndefault_action: allow\n", "enforce", home)
+	tokenStore, err := token.NewStore(filepath.Join(t.TempDir(), "tokens.json"))
+	require.NoError(t, err)
+	legacy, _, err := tokenStore.Create("codex", "paranoid", "", []string{token.ScopeEval}, nil)
+	require.NoError(t, err)
+	srv.tokenStore = tokenStore
+	req := httptest.NewRequest(http.MethodPost, "/v1/tool/exec", strings.NewReader(`{"agent":"codex","session":"s1","params":{"command":"git status"}}`))
+	req.Header.Set("Authorization", "Bearer "+legacy)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	srv.handler().ServeHTTP(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	result := map[string]any{}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+	assert.Equal(t, true, result["allowed"])
+}

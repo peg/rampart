@@ -11,6 +11,7 @@ import (
 var builtInProfiles = map[string]bool{
 	"standard.yaml": true,
 	"paranoid.yaml": true,
+	"strict.yaml":   true,
 	"monitor.yaml":  true,
 	"yolo.yaml":     true,
 	"openclaw.yaml": true,

@@ -31,7 +31,7 @@ import (
 // in the policy list output.
 var builtInProfileDescriptions = map[string]string{
 	"standard": "Balanced default policy for everyday use",
-	"paranoid": "Maximum restriction — blocks all unrecognized commands",
+	"strict":   "Maximum restriction — blocks all unrecognized commands",
 	"monitor":  "Watch only — logs every action, blocks nothing",
 }
 

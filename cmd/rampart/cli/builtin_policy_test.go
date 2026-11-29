@@ -239,6 +239,10 @@ func TestHookPolicyStoreLoadsBuiltInPacks(t *testing.T) {
 	if got := evaluateExec(t, load(), "frobnicate --x"); got != engine.ActionDeny {
 		t.Fatalf("unmatched exec in strict mode = %s, want deny", got)
 	}
+	// strict allowlists cat, but standard's credential rules still apply.
+	if got := evaluateExec(t, load(), "cat ~/.aws/credentials"); got != engine.ActionDeny {
+		t.Fatalf("standard rules missing in strict mode: cat ~/.aws/credentials = %s", got)
+	}
 	if entries, _ := os.ReadDir(filepath.Join(home, ".rampart", "policies")); len(entries) > 0 {
 		t.Fatalf("policy files written: %v", entries)
 	}

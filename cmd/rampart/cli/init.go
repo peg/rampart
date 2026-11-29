@@ -194,7 +194,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing config file")
 	cmd.Flags().BoolVar(&force, "defaults", false, "Use default settings and overwrite existing files (alias for --force)")
-	cmd.Flags().StringVar(&profile, "profile", "standard", "Policy profile (built-in: standard, paranoid, monitor, openclaw, guard)")
+	cmd.Flags().StringVar(&profile, "profile", "standard", "Policy profile (built-in: standard, strict, monitor, openclaw, guard)")
 	cmd.Flags().BoolVar(&project, "project", false, "Create .rampart/policy.yaml in the current directory for team-shared project rules")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print what would be written without writing any files")
 

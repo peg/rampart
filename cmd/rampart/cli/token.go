@@ -144,7 +144,7 @@ tool calls but cannot approve requests or reload policies).
 
 Examples:
   rampart token create --agent codex
-  rampart token create --agent codex --policy paranoid --note "CI restricted"
+  rampart token create --agent codex --policy strict --note "CI restricted"
   rampart token create --agent claude-code --expires 30d
   rampart token create --agent admin-bot --scope eval --scope admin`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -224,7 +224,7 @@ Examples:
 	}
 
 	cmd.Flags().StringVar(&agent, "agent", "", "Agent name (required, e.g., codex, claude-code, openclaw)")
-	cmd.Flags().StringVar(&policy, "policy", "", "Policy profile to apply (e.g., paranoid, standard); empty = global policies")
+	cmd.Flags().StringVar(&policy, "policy", "", "Policy profile to apply (e.g., strict, standard); empty = global policies")
 	cmd.Flags().StringVar(&note, "note", "", "Human-readable note")
 	cmd.Flags().StringSliceVar(&scopes, "scope", nil, "Token scopes (eval, admin); default: eval only")
 	cmd.Flags().StringVar(&expires, "expires", "", "Token expiry (e.g., 24h, 7d, 30d)")

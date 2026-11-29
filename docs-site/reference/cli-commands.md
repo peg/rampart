@@ -373,7 +373,7 @@ Initialize a policy file.
 
 ```bash
 rampart init                          # Standard profile
-rampart init --profile paranoid       # Paranoid profile
+rampart init --profile strict         # Strict profile
 rampart init --profile monitor        # Log everything, block nothing
 ```
 
@@ -722,12 +722,12 @@ Print the full YAML of a built-in profile without installing it.
 
 ```bash
 rampart policy show standard
-rampart policy show paranoid
+rampart policy show strict
 ```
 
 ### `rampart policy remove <name>`
 
-Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `paranoid`, `monitor`, etc.) cannot be removed.
+Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `strict`, `monitor`, etc.) cannot be removed.
 
 ```bash
 rampart policy remove my-policy
@@ -790,7 +790,7 @@ Create a new per-agent token. The full token is printed once at creation — sav
 
 ```bash
 rampart token create --agent codex
-rampart token create --agent codex --policy paranoid --note "CI pipeline"
+rampart token create --agent codex --policy strict --note "CI pipeline"
 rampart token create --agent claude-code --expires 30d
 rampart token create --agent admin-bot --scope eval --scope admin
 rampart token create --agent codex --json
@@ -799,7 +799,7 @@ rampart token create --agent codex --json
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--agent` | _(required)_ | Agent name (e.g., `codex`, `claude-code`, `openclaw`) |
-| `--policy` | _(global)_ | Policy profile to apply (e.g., `paranoid`, `standard`) |
+| `--policy` | _(global)_ | Policy profile to apply (e.g., `strict`, `standard`) |
 | `--note` | _(none)_ | Human-readable note |
 | `--scope` | `eval` | Token scopes: `eval`, `admin` (repeatable) |
 | `--expires` | _(never)_ | Token expiry duration (e.g., `24h`, `7d`, `30d`) |
