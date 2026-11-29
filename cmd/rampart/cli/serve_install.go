@@ -19,12 +19,14 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	texttemplate "text/template"
+	"unicode/utf16"
 
 	"github.com/peg/rampart/internal/filetxn"
 	"github.com/spf13/cobra"
@@ -412,6 +414,142 @@ func generateSystemdUnit(cfg serviceConfig) (string, error) {
 	return b.String(), nil
 }
 
+const windowsTaskName = `Rampart\Serve`
+
+// windowsTaskTmpl registers a logon task for the current user only. A
+// per-user LogonTrigger needs no elevation, unlike `schtasks /SC ONLOGON`,
+// which defaults to an all-users trigger. The XML also lifts the schtasks
+// defaults that would skip the task on battery power or kill it after 72h.
+var windowsTaskTmpl = htmltemplate.Must(htmltemplate.New("task").Parse(`<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Rampart approval server</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{{.User}}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{{.User}}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{{.Binary}}</Command><Arguments>{{.Arguments}}</Arguments><WorkingDirectory>{{.HomeDir}}</WorkingDirectory></Exec></Actions>
+</Task>
+`))
+
+// windowsCommandLine joins args with the quoting rules Go's Windows argv
+// parser reverses, so paths with spaces survive Task Scheduler.
+func windowsCommandLine(args []string) string {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		if arg != "" && !strings.ContainsAny(arg, " \t\"") {
+			quoted[i] = arg
+			continue
+		}
+		var b strings.Builder
+		b.WriteByte('"')
+		slashes := 0
+		for _, r := range arg {
+			switch r {
+			case '\\':
+				slashes++
+				continue
+			case '"':
+				b.WriteString(strings.Repeat(`\`, 2*slashes+1))
+			default:
+				b.WriteString(strings.Repeat(`\`, slashes))
+			}
+			slashes = 0
+			b.WriteRune(r)
+		}
+		b.WriteString(strings.Repeat(`\`, 2*slashes))
+		b.WriteByte('"')
+		quoted[i] = b.String()
+	}
+	return strings.Join(quoted, " ")
+}
+
+// generateWindowsTask returns the task XML as UTF-16LE with a BOM, the
+// encoding schtasks /XML reliably accepts. The task runs `serve --background`
+// so the long-lived server is detached (no console window); the short-lived
+// launcher may flash a console briefly at logon.
+func generateWindowsTask(cfg serviceConfig, user string) ([]byte, error) {
+	var b strings.Builder
+	err := windowsTaskTmpl.Execute(&b, map[string]string{
+		"User":      user,
+		"Binary":    cfg.Binary,
+		"Arguments": windowsCommandLine(append([]string{"serve", "--background"}, cfg.Args...)),
+		"HomeDir":   cfg.HomeDir,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(b.String())) {
+		out = append(out, byte(u), byte(u>>8))
+	}
+	return out, nil
+}
+
+func installWindows(cmd *cobra.Command, cfg serviceConfig, force, generated bool, port int, runner commandRunner) error {
+	if runner("schtasks.exe", "/Query", "/TN", windowsTaskName).Run() == nil && !force {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Service already installed as scheduled task %s\nUse --force to overwrite.\n", windowsTaskName)
+		return nil
+	}
+	user := os.Getenv("USERNAME")
+	if domain := os.Getenv("USERDOMAIN"); domain != "" && user != "" {
+		user = domain + `\` + user
+	}
+	if user == "" {
+		return fmt.Errorf("resolve current Windows user: USERNAME is not set")
+	}
+	content, err := generateWindowsTask(cfg, user)
+	if err != nil {
+		return fmt.Errorf("generate scheduled task: %w", err)
+	}
+	dir := filepath.Join(cfg.HomeDir, ".rampart")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	xmlFile, err := os.CreateTemp(dir, "serve-task-*.xml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(xmlFile.Name())
+	_, err = xmlFile.Write(content)
+	if closeErr := xmlFile.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("write scheduled task: %w", err)
+	}
+	// serve reads the persisted token at startup; the task carries no secret.
+	if err := persistToken(cfg.Token); err != nil {
+		return fmt.Errorf("persist service token: %w", err)
+	}
+	if out, err := runner("schtasks.exe", "/Create", "/TN", windowsTaskName, "/XML", xmlFile.Name(), "/F").CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks /Create: %w\n%s", err, out)
+	}
+	// Replace any running fallback so the new server uses the persisted token.
+	if err := stopBackgroundServe(io.Discard, true); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Could not stop background Rampart fallback: %v\n", err)
+	}
+	if out, err := runner("schtasks.exe", "/Run", "/TN", windowsTaskName).CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks /Run: %w\n%s", err, out)
+	}
+	printSuccess(cmd, cfg.Token, generated, port, "Task Scheduler "+windowsTaskName)
+	return nil
+}
+
+// removeWindowsServeTask deletes the logon task if it exists.
+func removeWindowsServeTask(runner commandRunner) (bool, error) {
+	if runner("schtasks.exe", "/Query", "/TN", windowsTaskName).Run() != nil {
+		return false, nil
+	}
+	if out, err := runner("schtasks.exe", "/Delete", "/TN", windowsTaskName, "/F").CombinedOutput(); err != nil {
+		return false, fmt.Errorf("schtasks /Delete: %w\n%s", err, out)
+	}
+	return true, nil
+}
+
 func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command {
 	var (
 		port            int
@@ -431,12 +569,6 @@ func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command 
 		Use:   "install",
 		Short: "Install rampart serve as a system service",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS == "windows" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Windows service installation is not supported.")
-				fmt.Fprintln(cmd.ErrOrStderr(), "Use 'rampart serve --background' for this login, or Task Scheduler/NSSM for automatic startup.")
-				return nil
-			}
-
 			binary, err := os.Executable()
 			if err != nil {
 				return fmt.Errorf("find rampart binary: %w", err)
@@ -480,6 +612,8 @@ func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command 
 				return installDarwin(cmd, cfg, force, generated, port, runner)
 			case "linux":
 				return installLinux(cmd, cfg, force, generated, port, runner)
+			case "windows":
+				return installWindows(cmd, cfg, force, generated, port, runner)
 			default:
 				fmt.Fprintf(cmd.ErrOrStderr(), "Unsupported platform: %s. Run `rampart serve` manually.\n", runtime.GOOS)
 				return nil

@@ -764,7 +764,7 @@ func doctorServer(emit emitFn, protected []string) (int, string) {
 		if hookOnly || runtime.GOOS == "windows" {
 			emit("Server", "info",
 				fmt.Sprintf("not reachable at %s (optional — hooks evaluate policies locally)", serveURL)+hintSep+
-					"rampart serve  # for dashboard + approvals")
+					"rampart serve install  # for dashboard + approvals")
 			return 0, ""
 		}
 

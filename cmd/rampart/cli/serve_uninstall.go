@@ -30,11 +30,6 @@ func newServeUninstallCmd(runner commandRunner) *cobra.Command {
 		Use:   "uninstall",
 		Short: "Remove the rampart serve system service and background fallback",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS == "windows" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Windows service uninstallation is not supported.")
-				fmt.Fprintln(cmd.ErrOrStderr(), "Remove any Task Scheduler entries or NSSM services manually.")
-				return nil
-			}
 			if err := stopBackgroundServe(cmd.OutOrStdout(), true); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Could not stop background Rampart fallback: %v\n", err)
 			}
@@ -44,6 +39,17 @@ func newServeUninstallCmd(runner commandRunner) *cobra.Command {
 				return uninstallDarwin(cmd, runner)
 			case "linux":
 				return uninstallLinux(cmd, runner)
+			case "windows":
+				removed, err := removeWindowsServeTask(runner)
+				if err != nil {
+					return err
+				}
+				if !removed {
+					fmt.Fprintln(cmd.ErrOrStderr(), "Service is not installed.")
+					return nil
+				}
+				fmt.Fprintln(cmd.ErrOrStderr(), "✅ Rampart service uninstalled.")
+				return nil
 			default:
 				fmt.Fprintf(cmd.ErrOrStderr(), "Unsupported platform: %s\n", runtime.GOOS)
 				return nil
