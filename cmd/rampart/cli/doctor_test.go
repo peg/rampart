@@ -31,6 +31,10 @@ import (
 )
 
 func TestRunDoctor(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	if _, err := installManagedGuardPolicy(); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
 	err := runDoctor(&buf, false)
 	if err != nil && err.Error() != "exit status 1" {
@@ -1298,5 +1302,50 @@ func requireNoErr(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunDoctorBeforeSetupSaysRunProtect(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	var buf bytes.Buffer
+	err := runDoctor(&buf, false)
+	var exitErr exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.code != 1 {
+		t.Fatalf("runDoctor error = %v, want exit code 1", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "Rampart is not set up yet — run `rampart protect`.") {
+		t.Fatalf("missing not-set-up message:\n%s", out)
+	}
+	for _, unwanted := range []string{"Token:", "Audit:", "Server:", "issues found"} {
+		if strings.Contains(out, unwanted) {
+			t.Fatalf("not-set-up doctor still prints %q:\n%s", unwanted, out)
+		}
+	}
+}
+
+func TestRunDoctorAfterProtectRunsFullChecks(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	if _, err := installManagedGuardPolicy(); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	_ = runDoctor(&buf, false)
+	if strings.Contains(buf.String(), "not set up yet") || !strings.Contains(buf.String(), "Server:") {
+		t.Fatalf("doctor after protect skipped its checks:\n%s", buf.String())
+	}
+}
+
+func TestDoctorPathHintUsesExecutableFolder(t *testing.T) {
+	unix := doctorPathHint("linux", "/home/u/.local/bin/rampart")
+	if !strings.HasPrefix(unix, `export PATH="/home/u/.local/bin:$PATH"`) || strings.Contains(unix, "GOPATH") {
+		t.Fatalf("unix hint = %q", unix)
+	}
+	dir := filepath.Join("C:", "Users", "u", ".rampart", "bin")
+	win := doctorPathHint("windows", filepath.Join(dir, "rampart.exe"))
+	if !strings.Contains(win, `$env:PATH += ";`+dir+`"`) {
+		t.Fatalf("windows hint = %q", win)
 	}
 }
