@@ -233,6 +233,34 @@ policies:
 	}
 }
 
+func TestNewPolicyLintCmd_ErrorsReturnExitCode(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(p, []byte(`version: "1"
+default_action: deny
+policies:
+  - name: bad-action
+    rules:
+      - action: denny
+        when:
+          command_matches: ["rm *"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	cmd := newPolicyLintCmd()
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{p})
+	err := cmd.Execute()
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("ExitCode(%v) = %d, want 1; output:\n%s", err, got, out.String())
+	}
+	if !strings.Contains(out.String(), "denny") {
+		t.Fatalf("expected the finding to be printed before exiting, got:\n%s", out.String())
+	}
+}
+
 // --- newLogCmd paths (log.go) ---
 
 func TestNewLogCmd(t *testing.T) {
