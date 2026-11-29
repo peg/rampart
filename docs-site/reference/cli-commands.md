@@ -236,19 +236,6 @@ hook with `failClosed: true`. The setup command does not write Cursor's project,
 team, enterprise, or Cloud Agent configuration. Use `rampart protect cursor`
 for the managed service, Guard policy, setup, and verification journey.
 
-### `rampart setup` (deprecated interactive wizard)
-
-Auto-detects installed agents and guides you through setup. The bare wizard
-remains available throughout Rampart 1.x for compatibility, but is deprecated
-and planned for removal in 2.0. Use `rampart protect` for managed onboarding,
-service startup, and verification. Integration-specific `setup` subcommands
-remain supported for advanced operations.
-
-```bash
-rampart setup                # Deprecated compatibility wizard
-rampart setup --force        # Deprecated unattended compatibility path
-```
-
 ### `rampart upgrade`
 
 Print the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
@@ -391,21 +378,7 @@ rampart init                          # Standard profile
 rampart init --profile paranoid       # Paranoid profile
 rampart init --profile yolo           # Yolo profile
 rampart init --profile mcp-server     # Static MCP starter policy
-rampart init --detect                 # Auto-detect environment
 ```
-
-### `rampart init --from-audit`
-
-Generate policy YAML from audit logs. Observe what your agent does in monitor mode, then generate allow rules to match the observed behavior.
-
-```bash
-rampart init --from-audit ~/.rampart/audit/audit.jsonl          # Generate from audit log
-rampart init --from-audit ~/.rampart/audit/ --since 24h         # Last 24 hours only
-rampart init --from-audit ~/.rampart/audit/ --dry-run           # Preview without writing
-rampart init --from-audit ~/.rampart/audit/ --output policy.yaml  # Custom output path
-```
-
-Only allowed events are used for rule generation — denied events represent behavior you don't want to codify. The history must pass hash verification first; `--allow-unverified` skips that and marks the generated policy.
 
 ## Service Management
 
@@ -703,26 +676,6 @@ rampart rules --json                           # JSON output for scripting
 rampart rules remove 1                         # Remove rule by index
 rampart rules reset                            # Remove all override rules
 ```
-
-### `rampart policy generate preset`
-
-Generate a policy from a preset template.
-
-```bash
-rampart policy generate preset                         # Interactive wizard
-rampart policy generate preset --preset coding-agent   # Select preset
-rampart policy generate preset --preset ci-agent --dest .rampart/policy.yaml
-rampart policy generate preset --preset devops-agent --print   # Print to stdout
-```
-
-Available presets:
-
-| Preset | Description |
-|--------|-------------|
-| `coding-agent` | File edits, git, build tools, block credentials |
-| `research-agent` | Web fetch, file read, no writes |
-| `ci-agent` | Build/test only, no network, no secrets |
-| `devops-agent` | Docker, kubectl, ssh (with approval) |
 
 ## Policy Inspection
 

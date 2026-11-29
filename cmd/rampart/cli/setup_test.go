@@ -14,6 +14,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -335,5 +337,18 @@ func TestToGitBashPath(t *testing.T) {
 				t.Errorf("toGitBashPath(%q) = %q, want %q", tc.input, result, tc.expected)
 			}
 		})
+	}
+}
+
+func TestBareSetupPointsToProtect(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	var out bytes.Buffer
+	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
+	root.SetArgs([]string{"setup"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("bare setup: %v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != setupBarePointer {
+		t.Fatalf("bare setup output = %q, want %q", got, setupBarePointer)
 	}
 }

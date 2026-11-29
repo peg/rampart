@@ -611,7 +611,7 @@ func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command 
 			// standard policy automatically — no warning needed.
 			if opts.configPath != "" && opts.configPath != "rampart.yaml" {
 				if _, err := os.Stat(opts.configPath); os.IsNotExist(err) {
-					fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Warning: policy file not found: %s\n   The service may fail to start. Run `rampart init --detect` to create one.\n\n", opts.configPath)
+					fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Warning: policy file not found: %s\n   The service may fail to start. Run `rampart protect` to set up the default policy.\n\n", opts.configPath)
 				}
 			}
 

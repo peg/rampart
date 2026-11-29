@@ -54,7 +54,6 @@ func newPolicyCmd(opts *rootOptions) *cobra.Command {
 	cmd.AddCommand(newPolicyCheckCmd(opts))
 	cmd.AddCommand(newPolicyExplainCmd(opts))
 	cmd.AddCommand(newPolicyLintCmd())
-	cmd.AddCommand(newPolicyGenerateCmd(opts))
 	cmd.AddCommand(newPolicyListCmd(opts))
 	cmd.AddCommand(newPolicyRulesCmd(opts))
 	cmd.AddCommand(newPolicyShowCmd(opts))
