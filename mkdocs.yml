@@ -119,7 +119,6 @@ nav:
     - Check Your First Agent: getting-started/tutorial.md
     - How It Works: getting-started/how-it-works.md
     - Support Matrix: getting-started/support-matrix.md
-    - Security Assurance: getting-started/security-assurance.md
     - FAQ: getting-started/faq.md
     - Install via an AI Agent: guides/agent-install.md
   - Integrations:
@@ -169,5 +168,4 @@ nav:
     - Threat Model: reference/threat-model.md
     - Architecture: reference/architecture.md
     - OWASP Mapping: reference/owasp-mapping.md
-    - Benchmarking: guides/benchmarking.md
     - Contributing: contributing.md

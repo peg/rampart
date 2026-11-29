@@ -9,10 +9,6 @@ Use this page as the canonical support contract for Rampart's main integration s
 
 Rampart is policy, approval, audit, and proof infrastructure for agents that need real system access. This matrix describes current support evidence, not future-feature commitments. Optional containment, fleet controls, and broader enterprise administration should not be inferred from these support tiers.
 
-Support tiers are tied to Rampart's public
-[integration assurance manifest](https://github.com/peg/rampart/blob/main/assurance/integrations.yaml)
-and portable evidence from the exact candidate build.
-
 ## Verify configured boundaries safely
 
 ```bash
@@ -286,8 +282,6 @@ activation requirements, including Cline's legacy `--yolo` bypass. Legacy
 OpenClaw patching requires re-patching after upgrades. Wrapper, preload, and
 custom API paths depend on their own configuration and caller behavior.
 
-The machine-readable source for current integration guarantees and evidence is
-[`assurance/integrations.yaml`](https://github.com/peg/rampart/blob/main/assurance/integrations.yaml).
 Coverage applies only to actions the host exposes through the named boundary.
 It does not imply syscall, packet, or arbitrary subprocess inspection.
 
@@ -304,7 +298,6 @@ It does not imply syscall, packet, or arbitrary subprocess inspection.
 ## Related guides
 
 - [Quick Start](quickstart.md)
-- [Security Assurance](security-assurance.md)
 - [How Rampart Works](how-it-works.md)
 - [OpenClaw integration](../integrations/openclaw.md)
 - [Hermes Agent integration](../integrations/hermes.md)

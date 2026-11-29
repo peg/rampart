@@ -159,9 +159,7 @@ rampart verify claude-code
 
 This checks installed hook configuration, readable hook-disabling settings,
 and the adapter with safe, non-executing canaries. It does not launch Claude or
-prove that a Claude process loaded and invoked the hook. See
-[Security Assurance](../getting-started/security-assurance.md) for the exact
-claim boundary.
+prove that a Claude process loaded and invoked the hook.
 
 ## Monitor in Real Time
 

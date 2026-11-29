@@ -18,7 +18,6 @@
 
 - [ ] `go test ./...`
 - [ ] `go vet ./...`
-- [ ] `make security-assurance`
 - [ ] Other (docs build, benchmark, manual test with an agent):
 
 <!-- Do not include credentials, real hostnames, sessions or prompts. Report vulnerabilities privately via SECURITY.md. -->

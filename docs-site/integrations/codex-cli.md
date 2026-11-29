@@ -124,9 +124,7 @@ rampart verify codex
 
 This checks the installed hook definition and exercises the live Rampart
 adapter with safe, non-executing canaries. It proves installed configuration
-and adapter behavior without launching a model. See
-[Security Assurance](../getting-started/security-assurance.md) for the precise
-claim boundary.
+and adapter behavior without launching a model.
 
 ## Uninstall
 

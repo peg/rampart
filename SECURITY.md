@@ -47,9 +47,6 @@ Rampart's threat model is documented in [`docs/THREAT-MODEL.md`](docs/THREAT-MOD
   hashes and links; independent retention is needed to detect a complete
   rewrite by an identity that can replace the audit directory
 
-The machine-readable integration guarantees, evidence paths, known limitations,
-and shared adversarial corpus live in [`assurance/`](assurance/README.md).
-
 ## Scope
 
 The following are **in scope** for security reports:
