@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -230,11 +231,17 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 
 	// 2. PATH check
 	if _, err := exec.LookPath("rampart"); err != nil {
-		emit("PATH", "fail", "rampart not found in PATH"+hintSep+
-			`export PATH="$PATH:$(go env GOPATH)/bin"`)
+		exe, _ := osExecutable()
+		emit("PATH", "fail", "rampart not found in PATH"+hintSep+doctorPathHint(runtime.GOOS, exe))
 		issues++
 	} else {
 		emit("PATH", "ok", "rampart found in PATH")
+	}
+
+	// Before protect has run, every later check fails for the same reason.
+	if !collect && doctorNotSetUp() {
+		fmt.Fprintln(w, "\nRampart is not set up yet — run `rampart protect`.")
+		return exitCodeError{code: 1}
 	}
 
 	// 3. Token check
@@ -389,6 +396,35 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 		return exitCodeError{code: 1}
 	}
 	return nil
+}
+
+// doctorPathHint tells the user how to put the folder holding this rampart
+// binary on PATH. The installers pick that folder (/usr/local/bin,
+// ~/.local/bin, %USERPROFILE%\.rampart\bin, or RAMPART_INSTALL_DIR), so the
+// running executable is the only reliable source.
+func doctorPathHint(goos, exe string) string {
+	if exe == "" {
+		return "add the folder that holds rampart to your PATH"
+	}
+	if goos == "windows" {
+		return fmt.Sprintf(`$env:PATH += ";%s"  (and add it to your user PATH permanently)`, filepath.Dir(exe))
+	}
+	return fmt.Sprintf(`export PATH="%s:$PATH"  (add it to your shell profile)`, path.Dir(filepath.ToSlash(exe)))
+}
+
+// doctorNotSetUp reports a machine where `rampart protect` has never run: no
+// managed policy files and no agent integration installed.
+func doctorNotSetUp() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	for _, pattern := range []string{"*.yaml", "*.yml"} {
+		if matches, _ := filepath.Glob(filepath.Join(home, ".rampart", "policies", pattern)); len(matches) > 0 {
+			return false
+		}
+	}
+	return len(detectProtectedAgents()) == 0
 }
 
 func buildDoctorJSONReport(results []checkResult, generatedAt time.Time) doctorJSONReport {

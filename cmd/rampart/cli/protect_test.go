@@ -360,10 +360,55 @@ func TestProtectionPlanConfiguresVerifiesAndRecordsCodex(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".rampart", "verification", "codex.json")); err != nil {
 		t.Fatalf("canonical protection plan did not record verification: %v", err)
 	}
-	for _, want := range []string{"Next steps:", "Restart Codex", protectCanaryCommand, "rampart log"} {
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("protect output is missing %q:\n%s", want, out.String())
+	want := strings.Join([]string{
+		"✓ Codex: protected through native hooks (8 checks passed)",
+		"✓ Policy: " + filepath.Join(home, ".rampart", "policies", "guard.yaml"),
+		"✓ Rampart serve is running at " + server.URL,
+		"",
+		"Next: rampart launch codex --model <model>   (local model; or restart Codex to use the hooks)",
+		"",
+	}, "\n")
+	if out.String() != want {
+		t.Fatalf("protect output:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("successful protect wrote to stderr:\n%s", errOut.String())
+	}
+}
+
+// When verification fails, the details protect hides on success must reach
+// the user so they can act on them.
+func TestProtectionPlanShowsDetailsOnFailure(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	trustCodexHooksForTest(t, home)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"service": "rampart", "status": "ok", "mode": "enforce",
+				"version": "test", "uptime_seconds": 1,
+			})
+			return
 		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"allowed": true, "decision": "allow"})
+	}))
+	defer server.Close()
+
+	driver, _ := findIntegrationDriver("codex")
+	var out, errOut bytes.Buffer
+	cmd := NewRootCmd(context.Background(), &out, &errOut)
+	summary, err := runProtectionPlan(cmd, &rootOptions{}, []integrationDriver{driver}, protectionPlanOptions{
+		ServeURL: server.URL,
+		Timeout:  time.Second,
+	})
+	if err == nil || summary.Succeeded != 0 {
+		t.Fatalf("summary = %#v, err = %v; want a failed integration", summary, err)
+	}
+	if !strings.Contains(errOut.String(), "Routine work remains available") || !strings.Contains(errOut.String(), "hooks.json") {
+		t.Fatalf("failure details missing from stderr:\n%s", errOut.String())
+	}
+	if strings.Contains(out.String(), "✓ Codex") || strings.Contains(out.String(), "Next:") {
+		t.Fatalf("failed protect reported success:\n%s", out.String())
 	}
 }
 

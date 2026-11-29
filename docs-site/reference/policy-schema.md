@@ -15,7 +15,6 @@ default_action: allow      # allow | deny | ask | watch.
 
 notify:                    # Optional. Webhook notifications.
   url: "https://..."
-  platform: "auto"         # Optional. "auto", "slack", "discord", "teams", "openclaw", "webhook".
   on: ["deny"]
 
 policies:                  # Required. List of policy objects.
@@ -238,7 +237,6 @@ when:
 ```yaml
 notify:
   url: "https://discord.com/api/webhooks/..."  # Required. Webhook URL.
-  platform: "auto"                             # Optional. Platform-specific formatting.
   on: ["deny", "ask"]                         # Optional. Event types.
 ```
 
@@ -252,14 +250,7 @@ notify:
 
 ### Platforms
 
-| Platform | Auto-detected for | Description |
-|----------|-------------------|-------------|
-| `"auto"` | Any URL | Auto-detect based on URL |
-| `"slack"` | hooks.slack.com | Slack webhook format |
-| `"discord"` | discord.com/api/webhooks | Discord webhook format |
-| `"teams"` | webhook.office.com | Microsoft Teams format |
-| `"openclaw"` | openclaw.dev/ai/io | OpenClaw notification format |
-| `"webhook"` | Other URLs | Generic JSON webhook |
+Every URL receives the same JSON payload. `platform` is deprecated and ignored (a warning is logged).
 
 ## Evaluation Rules
 

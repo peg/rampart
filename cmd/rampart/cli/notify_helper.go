@@ -88,11 +88,10 @@ func sendNotificationWithTimeout(config *engine.NotifyConfig, call engine.ToolCa
 	}
 
 	// Create and send notification
-	notifier := notify.NewNotifierWithTimeout(config.URL, config.Platform, timeout)
-	if err := notifier.Send(event); err != nil {
-		// Notification webhook URLs often embed credentials in their path. The
-		// configured platform is enough diagnostic context without leaking them.
-		logger.Error("webhook notification failed", "error_type", fmt.Sprintf("%T", err), "platform", config.Platform)
+	if err := notify.NewGenericNotifier(config.URL, timeout).Send(event); err != nil {
+		// Notification webhook URLs often embed credentials in their path, so
+		// log only the error type.
+		logger.Error("webhook notification failed", "error_type", fmt.Sprintf("%T", err))
 	} else {
 		logger.Debug("webhook notification sent", "action", actionStr, "policy", policyName)
 	}
