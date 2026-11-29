@@ -342,21 +342,50 @@ func matchPathGlob(pattern, name string) bool {
 //	"**pastebin.com**"  matches "https://pastebin.com/raw/abc"
 //	"**/café/**"        matches "/home/user/café/notes.txt"
 func matchDoubleGlob(pattern, name string) bool {
-	tokens, ok := tokenizeDoubleStarGlob(pattern)
-	if !ok {
-		return false
-	}
-	if runGlobNFA(tokens, name) {
-		return true
+	if globLiteralsIn(pattern, name) {
+		tokens, ok := tokenizeDoubleStarGlob(pattern)
+		if !ok {
+			return false
+		}
+		if runGlobNFA(tokens, name) {
+			return true
+		}
 	}
 
 	// Preserve the established gitignore-style zero-depth behavior for a
 	// leading "**/": it matches both "project/.env" and bare ".env".
-	if strings.HasPrefix(pattern, "**/") {
-		trimmed, ok := tokenizeDoubleStarGlob(pattern[len("**/"):])
+	if rest, ok := strings.CutPrefix(pattern, "**/"); ok && globLiteralsIn(rest, name) {
+		trimmed, ok := tokenizeDoubleStarGlob(rest)
 		return ok && runGlobNFA(trimmed, name)
 	}
 	return false
+}
+
+// globLiteralsIn reports whether every literal run of pattern (the text
+// between wildcards and classes) occurs in name, which any match needs. It
+// lets a path skip the glob matcher for the many patterns it cannot match.
+func globLiteralsIn(pattern, name string) bool {
+	for pattern != "" {
+		end := strings.IndexAny(pattern, "*?[")
+		if end < 0 {
+			end = len(pattern)
+		}
+		if end > 0 && !strings.Contains(name, pattern[:end]) {
+			return false
+		}
+		pattern = pattern[end:]
+		if strings.HasPrefix(pattern, "[") {
+			// Skip the class; a "]" right after "[" or "[^" is a member.
+			close := strings.IndexByte(pattern[min(len(pattern), 2):], ']')
+			if close < 0 {
+				return true // malformed: let the matcher decide
+			}
+			pattern = pattern[min(len(pattern), 2)+close+1:]
+			continue
+		}
+		pattern = strings.TrimLeft(pattern, "*?")
+	}
+	return true
 }
 
 type globTokenKind uint8
@@ -805,8 +834,18 @@ func suffixAfterUnquotedByte(value string, target byte) string {
 }
 
 func restrictiveCommandCandidates(command string) ([]string, bool) {
+	candidates, _, overflow := commandCandidates(command)
+	return candidates, overflow
+}
+
+// commandCandidates returns restrictiveCommandCandidates and the files the
+// command writes, creates or removes. Directories it only moves into (cd,
+// pushd) are candidates but not writes.
+func commandCandidates(command string) ([]string, []string, bool) {
 	seen := make(map[string]bool)
 	candidates := make([]string, 0, 4)
+	var written []string
+	synthetic := make(map[string]bool)
 	overflow := false
 	var appendCandidate func(string, int)
 	appendCandidate = func(candidate string, depth int) {
@@ -848,22 +887,35 @@ func restrictiveCommandCandidates(command string) ([]string, bool) {
 		// simple command; a compound candidate's components are candidates in
 		// their own right, so an operand of one never borrows another's verb.
 		writes := redirectWriteTargets(tokenizeForOS(maskLiteralRedirects(candidate), "posix"))
+		var dirs []string
 		if len(SplitCompoundCommand(candidate)) <= 1 {
 			// Comments are found in the quoted text, so a quoted or escaped
 			// "#" operand is still an operand.
 			raw := stripLeadingEnvAssignments(shellWords(stripUnquotedShellComment(candidate)))
 			writes = append(writes, executorWriteTargets(raw)...)
-			writes = append(writes, pathChangeTargets(unwrapRestrictiveExecutor(raw))...)
+			utility := unwrapRestrictiveExecutor(raw)
+			if len(utility) > 0 && (shellWrapperBasename(utility[0]) == "cd" || shellWrapperBasename(utility[0]) == "pushd") {
+				dirs = pathChangeTargets(utility)
+			} else {
+				writes = append(writes, pathChangeTargets(utility)...)
+			}
 		}
-		for _, target := range writes {
-			appendCandidate("tee "+joinPOSIXWords([]string{target}), depth+1)
+		if !synthetic[candidate] {
+			written = append(written, writes...)
+		}
+		for _, target := range append(writes, dirs...) {
+			tee := "tee " + joinPOSIXWords([]string{target})
+			if !seen[tee] {
+				synthetic[tee] = true
+			}
+			appendCandidate(tee, depth+1)
 		}
 	}
 	appendCandidate(command, 0)
 	for _, subcommand := range ExtractSubcommands(command) {
 		appendCandidate(subcommand, 0)
 	}
-	return candidates, overflow
+	return candidates, written, overflow
 }
 
 func matchRestrictiveCommandFirst(patterns []string, command string, action Action) string {
@@ -2357,6 +2409,10 @@ func ExplainConditionForAction(cond Condition, call ToolCall, action Action) (bo
 		return true, detail
 	}
 
+	if len(cond.ProtectedTarget) > 0 {
+		return true, fmt.Sprintf("protected_target %v", []string(cond.ProtectedTarget))
+	}
+
 	if len(cond.URLMatches) > 0 {
 		url := call.URL()
 		matched := matchFirst(cond.URLMatches, url)
@@ -2803,6 +2859,13 @@ func matchConditionForAction(cond Condition, call ToolCall, counter CallCounter,
 		matched = true
 	}
 
+	if len(cond.ProtectedTarget) > 0 {
+		if !matchesProtectedTarget(cond, call, counter, action) {
+			return false
+		}
+		matched = true
+	}
+
 	// URL matching (for fetch/web tool calls).
 	if len(cond.URLMatches) > 0 {
 		url := call.URL()
@@ -2984,4 +3047,19 @@ func matchRegexWithTimeout(pattern string, re *regexp.Regexp, value string, logg
 		}
 		return timeoutResult
 	}
+}
+
+// matchesProtectedTarget reports whether the call's path is in one of the
+// groups of the classes cond names. A class that was never resolved matches
+// nothing for a grant and everything for a restriction.
+func matchesProtectedTarget(cond Condition, call ToolCall, counter CallCounter, action Action) bool {
+	if cond.targets == nil {
+		return actionRestrictsExecution(action)
+	}
+	for _, group := range cond.targets {
+		if matchConditionForAction(group, call, counter, action) {
+			return true
+		}
+	}
+	return false
 }

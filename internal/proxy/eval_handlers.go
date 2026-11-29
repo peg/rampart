@@ -13,6 +13,7 @@ import (
 	"github.com/peg/rampart/internal/build"
 	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/internal/notify"
+	"github.com/peg/rampart/policies"
 )
 
 // writeEvalResponse redacts presentation fields at the HTTP boundary without
@@ -108,7 +109,8 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request) {
 		if !identity.IsAdmin {
 			evalOpts.DefaultDeny = true
 			if identity.Policy != "" {
-				evalOpts.PolicyFilter = identity.Policy
+				// A token made for a retired profile name scopes to its replacement.
+				evalOpts.PolicyFilter, _ = policies.Alias(identity.Policy)
 			}
 		}
 		decision = s.engine.Enforce(call, evalOpts)
@@ -586,7 +588,8 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	if !identity.IsAdmin {
 		evalOpts.DefaultDeny = true
 		if identity.Policy != "" {
-			evalOpts.PolicyFilter = identity.Policy
+			// A token made for a retired profile name scopes to its replacement.
+			evalOpts.PolicyFilter, _ = policies.Alias(identity.Policy)
 		}
 	}
 	decision := engine.Decision{}

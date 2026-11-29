@@ -19,15 +19,12 @@ import (
 
 	"github.com/peg/rampart/internal/engine"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-// The dev-tools allowlist must not let an allowed reader open credentials.
-func TestParanoidCredentialCommands(t *testing.T) {
-	data, err := ProfileFor("paranoid", "windows")
-	require.NoError(t, err)
-	eng, err := engine.New(engine.NewMemoryStore(data, "paranoid.yaml"), nil)
-	require.NoError(t, err)
+// strict loads on top of standard: the dev-tools allowlist must not let an
+// allowed reader open credentials.
+func TestStrictCredentialCommands(t *testing.T) {
+	eng := layered(t, "windows", "strict")
 	for command, want := range map[string]engine.Action{
 		"cat .env":                       engine.ActionDeny,
 		"grep KEY app/.env":              engine.ActionDeny,
@@ -48,7 +45,7 @@ func TestParanoidCredentialCommands(t *testing.T) {
 		"curl https://example.com":                   engine.ActionDeny,
 	} {
 		decision := eng.Evaluate(engine.ToolCall{
-			ID: "test-paranoid", Tool: "exec", Timestamp: time.Now(),
+			ID: "test-strict", Tool: "exec", Timestamp: time.Now(),
 			Params: map[string]any{"command": command},
 		})
 		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)

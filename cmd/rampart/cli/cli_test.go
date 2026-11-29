@@ -103,24 +103,37 @@ func TestInitProfileRecordsModeAndPacks(t *testing.T) {
 	stdout, _, err := runCLI(t, "--config", configPath, "init", "--profile", "paranoid")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Policy: built-in strict (embedded)")
-	stdout, _, err = runCLI(t, "--config", configPath, "init", "--profile", "research-agent")
+	stdout, _, err = runCLI(t, "--config", configPath, "init", "--profile", "guard")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "Policy: built-in strict + research-agent (embedded)")
+	assert.Contains(t, stdout, "Policy: built-in strict + guard (embedded)")
 	entries, _ := os.ReadDir(filepath.Join(dir, ".rampart", "policies"))
 	assert.Empty(t, entries)
 }
 
-func TestInitProfileYolo(t *testing.T) {
+func TestInitProfileMonitor(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	configPath := filepath.Join(dir, "rampart.yaml")
 
-	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "yolo")
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "monitor")
 	require.NoError(t, err)
 
 	data, readErr := os.ReadFile(configPath)
 	require.NoError(t, readErr)
 	assert.Contains(t, string(data), "name: log-everything")
+}
+
+func TestInitProfileYoloIsDeprecatedAliasForMonitor(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, stderr, err := runCLI(t, "--config", configPath, "init", "--profile", "yolo")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `profile "yolo" is deprecated`)
+	sel, err := loadPolicySelection()
+	require.NoError(t, err)
+	assert.Equal(t, "monitor", sel.Mode)
 }
 
 // init writes an overlay profile with standard's rules included, so the file
@@ -135,6 +148,22 @@ func TestInitOverlayProfileWritesStandardRules(t *testing.T) {
 	eng, err := engine.New(engine.NewFileStore(configPath), nil)
 	require.NoError(t, err)
 	for command, want := range map[string]engine.Action{"rm -rf /": engine.ActionDeny, "cat ~/.aws/credentials": engine.ActionDeny, "git status": engine.ActionAllow, "frobnicate --x": engine.ActionAsk} {
+		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, want, got.Action, command)
+	}
+}
+
+func TestInitStrictProfileWritesStandardRules(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "strict")
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewFileStore(configPath), nil)
+	require.NoError(t, err)
+	// strict allowlists cat; standard's credential rules must still apply.
+	for command, want := range map[string]engine.Action{"rm -rf /": engine.ActionDeny, "cat ~/.aws/credentials": engine.ActionDeny, "git status": engine.ActionAllow, "frobnicate --x": engine.ActionDeny} {
 		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
 		assert.Equal(t, want, got.Action, command)
 	}

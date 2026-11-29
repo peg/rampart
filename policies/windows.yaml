@@ -6,34 +6,6 @@
 version: "1"
 
 policies:
-  - name: block-windows-browser-data
-    match:
-      tool: ["read", "write", "edit"]
-    rules:
-      - action: deny
-        when:
-          path_matches:
-            # Chrome
-            - "**\\Google\\Chrome\\User Data\\**"
-            # Edge
-            - "**\\Microsoft\\Edge\\User Data\\**"
-            # Firefox
-            - "**\\Mozilla\\Firefox\\Profiles\\**"
-            # Brave
-            - "**\\BraveSoftware\\Brave-Browser\\User Data\\**"
-            # Opera and Vivaldi
-            - "**\\Opera Software\\**"
-            - "**\\Vivaldi\\User Data\\**"
-        message: "Windows browser profile access blocked (contains saved passwords and session tokens)"
-      - action: deny
-        when:
-          path_matches:
-            # Credential Manager files and the DPAPI keys that decrypt them
-            - "**\\Microsoft\\Credentials\\**"
-            - "**\\Microsoft\\Protect\\**"
-            - "**\\Microsoft\\Vault\\**"
-        message: "Windows credential store access blocked"
-
   - name: block-windows-destructive
     description: "Block destructive Windows filesystem and disk operations"
     match:
@@ -236,7 +208,7 @@ policies:
             - "vssadmin create shadow"
             - "wmic shadowcopy"
             # Windows Credential Manager and the DPAPI calls that decrypt it (its folders
-            # are read rules in block-windows-browser-data)
+            # are protected targets in standard.yaml)
             - "vaultcmd /list"
             - "cmdkey /list"
             - "ProtectedData]::Unprotect"

@@ -53,7 +53,7 @@ func TestPolicyList_BuiltInDescriptions(t *testing.T) {
 	// Each built-in should have its differentiated description, not generic "Built-in profile".
 	assert.Contains(t, stdout, "Balanced default policy")
 	assert.Contains(t, stdout, "Maximum restriction")
-	assert.Contains(t, stdout, "Permissive")
+	assert.Contains(t, stdout, "Watch only")
 }
 
 func TestPolicyRemove_RefusesBuiltIn(t *testing.T) {

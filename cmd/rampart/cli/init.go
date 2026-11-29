@@ -129,6 +129,10 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 
 			// Use selected built-in profile.
 			selectedProfile := strings.TrimSpace(strings.ToLower(profile))
+			if to, notice := policies.Alias(selectedProfile); notice != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), notice)
+				selectedProfile = to
+			}
 			if !isSupportedProfile(selectedProfile) {
 				return fmt.Errorf("cli: unknown profile %q — not a built-in profile. Run 'rampart policy list' to see available profiles", selectedProfile)
 			}
@@ -190,7 +194,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing config file")
 	cmd.Flags().BoolVar(&force, "defaults", false, "Use default settings and overwrite existing files (alias for --force)")
-	cmd.Flags().StringVar(&profile, "profile", "standard", "Policy profile (built-in: standard, paranoid, yolo, block-prompt-injection, research-agent, mcp-server, openclaw, guard, production-guard)")
+	cmd.Flags().StringVar(&profile, "profile", "standard", "Policy profile (built-in: standard, strict, monitor, openclaw, guard)")
 	cmd.Flags().BoolVar(&project, "project", false, "Create .rampart/policy.yaml in the current directory for team-shared project rules")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print what would be written without writing any files")
 

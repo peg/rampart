@@ -183,12 +183,12 @@ func TestHeadlessOverlayDeniesUnattendedActionsOverStandard(t *testing.T) {
 	}
 }
 
-func TestMCPServerPolicyGatesUnclassifiedAndDangerousTools(t *testing.T) {
-	path := filepath.Join("..", "..", "policies", "mcp-server.yaml")
+func TestStandardPolicyGatesUnclassifiedAndDangerousMCPTools(t *testing.T) {
+	path := filepath.Join("..", "..", "policies", "standard.yaml")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	eng, err := New(NewFileStore(path), logger)
 	if err != nil {
-		t.Fatalf("load MCP server policy: %v", err)
+		t.Fatalf("load standard policy: %v", err)
 	}
 
 	tests := []struct {
@@ -258,8 +258,9 @@ func TestStandardPolicyProtectsInstalledIntegrationBoundaries(t *testing.T) {
 				Tool:   "exec",
 				Params: map[string]any{"command": "rm -f " + protectedPath},
 			})
-			if execDecision.Action != ActionDeny || !slices.Contains(execDecision.MatchedPolicies, "block-self-modification") {
-				t.Fatalf("remove %q = %s via %v, want block-self-modification deny", protectedPath, execDecision.Action, execDecision.MatchedPolicies)
+			// The file rm removes is checked as a write first.
+			if execDecision.Action != ActionDeny || !slices.Contains(execDecision.MatchedPolicies, "block-sensitive-writes") {
+				t.Fatalf("remove %q = %s via %v, want block-sensitive-writes deny", protectedPath, execDecision.Action, execDecision.MatchedPolicies)
 			}
 		})
 	}

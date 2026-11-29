@@ -96,11 +96,12 @@ non-blocking.
 
 ## Start with a Static Policy
 
-Create the bundled MCP starter policy, then review and customize it for the
-server you intend to proxy:
+Create a policy (the standard profile asks before unclassified MCP tools and
+denies destructive ones), then review and customize it for the server you
+intend to proxy:
 
 ```bash
-rampart init --profile mcp-server
+rampart init
 ```
 
 ## MCP Tool Runtime Classification
@@ -163,10 +164,10 @@ brew install peg/tap/rampart
 Run this from the directory where the proxy will load `rampart.yaml`:
 
 ```bash
-rampart init --profile mcp-server
+rampart init
 ```
 
-Review the resulting static policy before use. The bundled profile is a
+Review the resulting static policy before use. The standard profile is a
 starting point, not a policy tailored to a server's advertised tools. You can
 also copy the [example template](https://github.com/peg/rampart/blob/main/configs/examples/mcp-server.yaml).
 
