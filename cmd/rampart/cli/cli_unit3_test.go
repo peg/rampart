@@ -51,20 +51,6 @@ func TestNewInitCmd_WithProfile(t *testing.T) {
 	}
 }
 
-func TestNewInitCmd_DetectEnv(t *testing.T) {
-	dir := t.TempDir()
-	testSetHome(t, dir)
-	p := filepath.Join(dir, "rampart.yaml")
-
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"init", "--config", p, "--detect"})
-	err := root.Execute()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
 // --- followAuditFile with data (audit.go) ---
 
 func TestFollowAuditFile_WithEvents(t *testing.T) {

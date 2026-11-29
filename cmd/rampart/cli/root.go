@@ -181,7 +181,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(policyCmd)
 	cmd.AddCommand(auditCmd)
 	cmd.AddCommand(watchCmd)
-	cmd.AddCommand(newConvertCmd())
 	cmd.AddCommand(approveCmd)
 	cmd.AddCommand(denyCmd)
 	cmd.AddCommand(pendingCmd)

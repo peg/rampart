@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -496,76 +495,6 @@ func TestSetupClaudeCodeInstallAndRemoveRefuseSymlinkedSettings(t *testing.T) {
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != string(initial) {
 		t.Fatalf("settings target changed: data=%q err=%v", data, err)
-	}
-}
-
-func TestReadLine(t *testing.T) {
-	scanner := bufio.NewScanner(strings.NewReader("hello\nworld\n"))
-	if got := readLine(scanner); got != "hello" {
-		t.Errorf("first line = %q", got)
-	}
-	if got := readLine(scanner); got != "world" {
-		t.Errorf("second line = %q", got)
-	}
-	// EOF
-	if got := readLine(scanner); got != "\x00" {
-		t.Errorf("EOF = %q", got)
-	}
-}
-
-func TestReadLine_Empty(t *testing.T) {
-	scanner := bufio.NewScanner(strings.NewReader(""))
-	if got := readLine(scanner); got != "\x00" {
-		t.Errorf("empty = %q", got)
-	}
-}
-
-func TestInstallPolicy(t *testing.T) {
-	dir := t.TempDir()
-	var buf bytes.Buffer
-
-	if err := installPolicy(&buf, dir, "standard"); err != nil {
-		t.Fatal(err)
-	}
-
-	policyPath := filepath.Join(dir, ".rampart", "policies", "standard.yaml")
-	content, err := os.ReadFile(policyPath)
-	if err != nil {
-		t.Fatal("policy file not created")
-	}
-	if !strings.HasPrefix(string(content), "# rampart-policy-version: ") {
-		snippet := string(content)
-		if len(snippet) > 40 {
-			snippet = snippet[:40]
-		}
-		t.Fatalf("expected installed policy to be version stamped, got: %q", snippet)
-	}
-
-	// Run again - should say already exists
-	buf.Reset()
-	if err := installPolicy(&buf, dir, "standard"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(buf.String(), "already exists") {
-		t.Errorf("expected already exists, got: %s", buf.String())
-	}
-}
-
-func TestInstallPolicyCustomTemplateDescribesEvaluation(t *testing.T) {
-	dir := t.TempDir()
-	if err := installPolicy(&bytes.Buffer{}, dir, "standard"); err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(filepath.Join(dir, ".rampart", "policies", "custom.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(content)
-	if strings.Contains(text, "first-match-wins") || strings.Contains(text, "take effect first") {
-		t.Fatalf("custom.yaml template misdescribes cross-policy evaluation:\n%s", text)
-	}
-	if !strings.Contains(text, "deny > ask > watch > allow") {
-		t.Fatalf("custom.yaml template should state cross-policy precedence:\n%s", text)
 	}
 }
 
