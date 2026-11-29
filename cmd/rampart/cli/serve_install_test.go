@@ -358,7 +358,9 @@ func TestBuildServiceArgs_Defaults(t *testing.T) {
 func mockRunner(calls *[]string) commandRunner {
 	return func(name string, args ...string) *exec.Cmd {
 		*calls = append(*calls, name+" "+strings.Join(args, " "))
-		return exec.Command("true")
+		// The test binary running no tests exits 0 on every OS; `true` is
+		// not on a Windows PATH.
+		return exec.Command(os.Args[0], "-test.run=^$")
 	}
 }
 
