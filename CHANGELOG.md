@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-11-29
+
 ### Upgrade notes
 
+- Known limit: when an agent writes a script to disk and then runs it, Rampart
+  judges the command line, not what the script will do. Review scripts an
+  agent wrote before letting it run them.
 - `rampart serve` no longer terminates TLS: `--tls-cert`, `--tls-key` and
   `--tls-auto` stop it with an error, and `--metrics` is an unknown flag.
   Remove them from service units, and reach serve from other machines through
@@ -146,6 +151,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- PowerShell that builds code at runtime asks first: `iex` of anything but a
+  plain string, `& powershell` with variable arguments, `Start-Process` with
+  a variable `-ArgumentList`, `[scriptblock]::Create`, and `eval "$x"` or
+  `bash -c "$var"`. Character-code and base64 payloads are decoded and judged
+  as the commands they run, so a destructive one is denied.
+- Deny rules match a program however it is spelled: `rampart.exe`, a full
+  path, a quoted Program Files path, or inside `cmd /c` and `powershell -c`.
+  `rampart.exe allow '*'` was allowed before.
+- `rampart rules` and `rampart rules list` are reads and are no longer
+  blocked for agents; `rules remove` and `rules reset` still are.
 - Shell commands nested in `if`, `elif`, `while`, `until`, `!`, function
   bodies or later `case` arms are checked like top-level ones. A loop such as
   `for f in ~/*; do if ! rm -rf -- "$f"; then :; fi; done` was allowed and
