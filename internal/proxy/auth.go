@@ -49,10 +49,8 @@ func (a authIdentity) HasScope(scope string) bool {
 }
 
 // extractBearerToken extracts the bearer token from the Authorization header.
-// Query-string authentication is intentionally limited to the SSE endpoint,
-// because browser EventSource cannot set an Authorization header. Accepting a
-// token in URLs for every API endpoint needlessly exposes credentials through
-// access logs and referrers.
+// Tokens in the query string are never accepted: URLs leak through access
+// logs and referrers.
 func extractBearerToken(r *http.Request) string {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if auth != "" {
@@ -60,10 +58,6 @@ func extractBearerToken(r *http.Request) string {
 		if tok != auth {
 			return tok
 		}
-	}
-	if r.URL.Path == "/v1/events/stream" &&
-		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		return strings.TrimSpace(r.URL.Query().Get("token"))
 	}
 	return ""
 }
@@ -75,13 +69,6 @@ func (s *Server) identify(r *http.Request) (*authIdentity, string) {
 	bearer := extractBearerToken(r)
 	if bearer == "" {
 		return nil, "missing authorization token"
-	}
-
-	// Warn when the EventSource compatibility path put the token in the URL.
-	if r.URL.Query().Get("token") != "" && r.Header.Get("Authorization") == "" {
-		if s.logger != nil {
-			s.logger.Warn("proxy: token passed via query parameter — use Authorization header to avoid log exposure")
-		}
 	}
 
 	// Check admin token first (constant time).
