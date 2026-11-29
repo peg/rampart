@@ -1,8 +1,9 @@
 # Rampart built-in profile: guard
 #
-# Zero-configuration guardrails for unattended agents. This profile layers on
-# top of an agent profile (for example openclaw.yaml); it intentionally omits a
-# default_action so it does not change the base profile's unmatched behavior.
+# Zero-configuration guardrails for unattended agents. An overlay: Rampart
+# loads it on top of the standard profile (and openclaw.yaml, when present),
+# so it holds only rules standard lacks. It omits default_action so it does
+# not change the base profile's unmatched behavior.
 
 version: "1"
 
@@ -66,11 +67,13 @@ policies:
         message: "This action changes host services or privileges — human approval required"
 
   - name: guard-credential-shell-access
-    description: "Block shell utilities from reading private credentials or Rampart authority files"
+    description: "Block shell utilities from reading SSH keys and Rampart identity keys"
     priority: 5
     match:
       tool: ["exec"]
     rules:
+      # Standard covers the other credential files. These also catch public
+      # keys (id_*.pub) and identity keys at any path.
       - action: deny
         when:
           command_matches:
@@ -84,50 +87,11 @@ policies:
             - "hexdump **/.ssh/id_*"
             - "od **/.ssh/id_*"
             - "strings **/.ssh/id_*"
-            - "cat **/.rampart/token"
-            - "head **/.rampart/token"
-            - "tail **/.rampart/token"
-            - "base64 **/.rampart/token"
-            - "cat **/.rampart/signing.key"
-            - "head **/.rampart/signing.key"
-            - "tail **/.rampart/signing.key"
-            - "base64 **/.rampart/signing.key"
             - "cat **/.rampart/*.identity-key"
             - "head **/.rampart/*.identity-key"
             - "tail **/.rampart/*.identity-key"
             - "base64 **/.rampart/*.identity-key"
-            - "cat **/.aws/credentials"
-            - "cat **/.git-credentials"
-            - "cat **/.netrc"
-            - "cat **/.env"
-            - "cat **/.env.*"
         message: "Credential and Rampart authority files cannot be read through shell execution"
-      # Any command that reads a .env file, whether it names it, matches it with a
-      # glob (.en?), or searches a whole tree (grep -r).
-      - action: deny
-        when:
-          command_matches:
-            - "* .env"
-            - "* .env *"
-            - "* .env.*"
-            - "* */.env"
-            - "* */.env *"
-            - "* */.env.*"
-            - "* .envrc"
-            - "* .envrc *"
-            - "* */.envrc"
-            - "* */.envrc *"
-            - "*<.env*"
-            - "*</.env*"
-            - "*=.env*"
-            - "*/.env.*"
-          # These name a .env file without printing it.
-          command_not_matches:
-            - "git commit -m *"
-            - "git commit -am *"
-            - "git add *"
-            - "echo *"
-        message: ".env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"
 
   - name: guard-external-network-exec
     description: "Block direct external curl and wget so network access stays on policy-aware tools"

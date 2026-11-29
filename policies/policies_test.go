@@ -14,6 +14,8 @@
 package policies
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/peg/rampart/internal/engine"
@@ -41,5 +43,67 @@ func TestEmbeddedPoliciesParse(t *testing.T) {
 				assert.NotEmpty(t, p.Rules, "policy %s should have rules", p.Name)
 			}
 		})
+	}
+}
+
+// layered loads the standard profile for goos with overlay profiles installed
+// in a policy directory, the way the hook and serve load them.
+func layered(t *testing.T, goos string, overlays ...string) *engine.Engine {
+	t.Helper()
+	dir := t.TempDir()
+	standard, err := ProfileFor("standard", goos)
+	require.NoError(t, err)
+	primary := filepath.Join(dir, "standard.yaml")
+	require.NoError(t, os.WriteFile(primary, standard, 0o600))
+	policyDir := filepath.Join(dir, "policies")
+	require.NoError(t, os.Mkdir(policyDir, 0o700))
+	for _, name := range overlays {
+		data, err := ProfileFor(name, goos)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(policyDir, name+".yaml"), data, 0o600))
+	}
+	eng, err := engine.New(engine.NewMultiStore(primary, policyDir, nil), nil)
+	require.NoError(t, err)
+	return eng
+}
+
+// A profile written out on its own decides every corpus case as the loader's
+// standard + overlay does, so it never lacks standard's rules.
+func TestStandaloneOverlayMatchesLayered(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "corpus.yaml"))
+	require.NoError(t, err)
+	var cases []struct {
+		Tool, Command string
+		Params        map[string]any
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &cases))
+	cases = append(cases,
+		struct {
+			Tool, Command string
+			Params        map[string]any
+		}{Tool: "some_new_tool"},
+		struct {
+			Tool, Command string
+			Params        map[string]any
+		}{Command: "frobnicate --x"})
+	for name := range overlays {
+		for _, goos := range []string{"linux", "windows", "darwin"} {
+			data, err := StandaloneFor(name, goos)
+			require.NoError(t, err)
+			alone, err := engine.New(engine.NewMemoryStore(data, name+".yaml"), nil)
+			require.NoError(t, err)
+			both := layered(t, goos, name)
+			for _, tc := range cases {
+				tool, params := tc.Tool, tc.Params
+				if tool == "" {
+					tool = "exec"
+				}
+				if tc.Command != "" {
+					params = map[string]any{"command": tc.Command}
+				}
+				call := engine.ToolCall{Agent: "openclaw:main", Tool: tool, Params: params}
+				assert.Equal(t, both.Evaluate(call).Action, alone.Evaluate(call).Action, "%s on %s: %s %v", name, goos, tool, params)
+			}
+		}
 	}
 }

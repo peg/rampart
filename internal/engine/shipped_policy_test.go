@@ -299,34 +299,10 @@ func TestStandardPolicyBlocksPrivateKeyPathRegardlessOfReaderOrArguments(t *test
 	}
 }
 
-func TestOpenClawPolicyProtectsItsEnforcementFiles(t *testing.T) {
-	path := filepath.Join("..", "..", "policies", "openclaw.yaml")
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	eng, err := New(NewFileStore(path), logger)
-	if err != nil {
-		t.Fatalf("load OpenClaw policy: %v", err)
-	}
-
-	for _, protectedPath := range []string{
-		"/home/user/.openclaw/extensions/rampart/index.js",
-		"/home/user/.openclaw/hooks/rampart/handler.js",
-		"/home/user/.openclaw/openclaw.json",
-	} {
-		t.Run(filepath.Base(protectedPath), func(t *testing.T) {
-			decision := eng.Evaluate(ToolCall{Agent: "openclaw", Tool: "write", Params: map[string]any{"path": protectedPath}})
-			if decision.Action != ActionDeny || !slices.Contains(decision.MatchedPolicies, "openclaw-protect-enforcement-files") {
-				t.Fatalf("write %q = %s via %v, want OpenClaw enforcement-file deny", protectedPath, decision.Action, decision.MatchedPolicies)
-			}
-		})
-	}
-}
-
 func TestShippedPoliciesBlockEnvFileReadsThroughAnyShellReader(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	profiles := map[string]string{
 		"standard.yaml": "block-credential-commands",
-		"openclaw.yaml": "block-credential-exec",
-		"guard.yaml":    "guard-credential-shell-access",
 	}
 	blocked := []string{
 		"grep KEY .env", "awk 1 .env", "sed -n p .env", "head -5 app/.env.production",

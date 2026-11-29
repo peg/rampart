@@ -132,7 +132,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 			if !isSupportedProfile(selectedProfile) {
 				return fmt.Errorf("cli: unknown profile %q — not a built-in profile. Run 'rampart policy list' to see available profiles", selectedProfile)
 			}
-			content, err := policies.Profile(selectedProfile)
+			content, err := policies.Standalone(selectedProfile)
 			if err != nil {
 				return fmt.Errorf("cli: read embedded profile %s: %w", selectedProfile, err)
 			}
