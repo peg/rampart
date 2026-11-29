@@ -207,11 +207,35 @@ func windowsWriteTargets(tokens []string) []string {
 	return out
 }
 
+// definitionBodies returns the commands only deny rules see: function bodies
+// and case arms after the first (see restrictivePOSIXBodyCandidates).
+func definitionBodies(call ToolCall) []string {
+	command := call.Command()
+	if call.Tool != "exec" || !strings.Contains(command, ")") && !containsFold(command, "function") {
+		return nil
+	}
+	plain, _, _ := commandCandidates(command, false)
+	seen := make(map[string]bool, len(plain))
+	for _, candidate := range plain {
+		seen[candidate] = true
+	}
+	all, _, _ := commandCandidates(command, true)
+	var bodies []string
+	for _, candidate := range all {
+		if !seen[candidate] {
+			bodies = append(bodies, candidate)
+		}
+	}
+	return bodies
+}
+
 // commandPathDecision checks each path an exec command names as a read of
 // that path, and each file it changes as a write. It reports the first rule
 // that denies one, or else the first that asks before a write, as the write
-// tool would. Default actions do not apply: a path no rule covers stays up to
-// the command's own rules.
+// tool would. Function bodies and case arms after the first are checked as
+// commands of their own, and the first rule that asks there asks too.
+// Default actions do not apply: a path no rule covers stays up to the
+// command's own rules.
 func (e *Engine) commandPathDecision(cfg *Config, call ToolCall, opts EvalOptions) Decision {
 	var checks []ToolCall
 	add := func(tool string, paths []string) {
@@ -225,6 +249,10 @@ func (e *Engine) commandPathDecision(cfg *Config, call ToolCall, opts EvalOption
 	}
 	add("read", commandPaths(call))
 	add("write", commandWrites(call))
+	for _, body := range definitionBodies(call) {
+		checks = append(checks, ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
+			Tool: "exec", WorkDir: call.WorkingDirectory(), Params: map[string]any{"command": body}})
+	}
 	var ask Decision
 	for _, check := range checks {
 		matching := e.collectMatching(cfg, check)
@@ -242,10 +270,10 @@ func (e *Engine) commandPathDecision(cfg *Config, call ToolCall, opts EvalOption
 				MatchedPolicies:   []string{p.Name},
 				Message:           res.message,
 			}
-			if res.action == ActionDeny {
+			if res.action == ActionDeny && check.Tool != "exec" {
 				return decision
 			}
-			if res.action == ActionAsk && check.Tool == "write" && ask.Action != ActionAsk {
+			if res.action == ActionAsk && check.Tool != "read" && ask.Action != ActionAsk {
 				if res.rule != nil {
 					decision.Audit = res.rule.AskAuditEnabled()
 					decision.HeadlessOnly = res.rule.HeadlessOnlyEnabled()
