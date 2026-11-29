@@ -164,13 +164,14 @@ plugin can redact a completed tool response before the model receives it.
 
 ## The `openclaw.yaml` profile
 
-The default profile installed by `rampart protect openclaw` (and by advanced
-manual setup). Key behaviors:
+The profile installed by `rampart protect openclaw` (and by advanced manual
+setup). It is an overlay: Rampart loads the standard profile and adds these
+rules on top. Key behaviors:
 
 - **`default_action: ask`** — any tool call not matched by an explicit rule surfaces for human approval (no silent failures)
 - **Safe exec commands allowed** — `go build`, `npm install`, `git commit`, `docker build`, etc.
 - **Dangerous exec requires approval** — `sudo`, `docker run --privileged`, `kubectl delete`, force-push blocked
-- **Credential reads require approval** — `.env`, `.kube/config`, `.aws/credentials` ask before reading; SSH keys hard-denied
+- **Credential reads denied** — the standard rules deny `.env`, `.kube/config`, `.aws/credentials` and SSH keys
 - **External curl/wget blocked** — use `web_fetch` tool instead (which is policy-aware)
 - **Subagent depth guard** — subagents cannot spawn further agents
 

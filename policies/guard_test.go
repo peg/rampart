@@ -4,8 +4,6 @@
 package policies
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/peg/rampart/internal/engine"
@@ -13,15 +11,7 @@ import (
 )
 
 func TestGuardLayersOverOpenClawProfile(t *testing.T) {
-	dir := t.TempDir()
-	for _, profile := range []string{"openclaw", "guard"} {
-		content, err := Profile(profile)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, profile+".yaml"), content, 0o600))
-	}
-
-	eng, err := engine.New(engine.NewMultiStore("", dir, nil), nil)
-	require.NoError(t, err)
+	eng := layered(t, "linux", "openclaw", "guard")
 
 	tests := []struct {
 		name    string

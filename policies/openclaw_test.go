@@ -14,18 +14,14 @@
 package policies
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/peg/rampart/internal/engine"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestOpenClawPolicyDecisions(t *testing.T) {
-	store := engine.NewFileStore(filepath.Join("openclaw.yaml"))
-	eng, err := engine.New(store, nil)
-	require.NoError(t, err)
+	eng := layered(t, "linux", "openclaw")
 
 	tests := []struct {
 		name     string
@@ -57,7 +53,7 @@ func TestOpenClawPolicyDecisions(t *testing.T) {
 		{name: "deny: time output into guard", tool: "exec", command: "time -o ~/.rampart/policies/guard.yaml git status", expected: engine.ActionDeny},
 		{name: "allow: time takes the wrapped command's decision", tool: "exec", command: "time git status", expected: engine.ActionAllow},
 		{name: "ask: shell runs an rcfile before the allowed command", tool: "exec", command: "bash --rcfile /tmp/f -ic 'git status'", expected: engine.ActionAsk},
-		{name: "ask: env altpath chooses the binary", tool: "exec", command: "env -P /tmp/bin git status", expected: engine.ActionAsk},
+		{name: "watch: env altpath is logged by standard", tool: "exec", command: "env -P /tmp/bin git status", expected: engine.ActionWatch},
 		{name: "ask not deny: cat project .rampart after cd", tool: "exec", command: "cd /home/alice/project && cat .rampart/policy.yaml", expected: engine.ActionAsk},
 		{name: "ask not deny: ls .rampart after cleanup", tool: "exec", command: "rm -rf build && ls .rampart", expected: engine.ActionAsk},
 		{name: "deny: xargs rampart setup", tool: "exec", command: "xargs rampart setup openclaw --remove", expected: engine.ActionDeny},
@@ -82,20 +78,19 @@ func TestOpenClawPolicyDecisions(t *testing.T) {
 		{name: "deny: git push delete branch", tool: "exec", command: "git push origin --delete main", expected: engine.ActionDeny},
 		{name: "deny: compound git force push", tool: "exec", command: "echo x && git push origin --force main", expected: engine.ActionDeny},
 
-		// ── read: credential files require approval ────────────────────
-		{name: "ask: .env file", tool: "read", path: "/home/user/project/.env", expected: engine.ActionAsk},
-		{name: "ask: .env.local file", tool: "read", path: "/home/user/project/.env.local", expected: engine.ActionAsk},
-		{name: "ask: .kube/config", tool: "read", path: "/home/user/.kube/config", expected: engine.ActionAsk},
-		{name: "ask: .docker/config.json", tool: "read", path: "/home/user/.docker/config.json", expected: engine.ActionAsk},
-		{name: "ask: .aws/credentials", tool: "read", path: "/home/user/.aws/credentials", expected: engine.ActionAsk},
+		// ── read: standard denies credential files ─────────────────────
+		{name: "deny: .env file", tool: "read", path: "/home/user/project/.env", expected: engine.ActionDeny},
+		{name: "deny: .env.local file", tool: "read", path: "/home/user/project/.env.local", expected: engine.ActionDeny},
+		{name: "deny: .kube/config", tool: "read", path: "/home/user/.kube/config", expected: engine.ActionDeny},
+		{name: "deny: .docker/config.json", tool: "read", path: "/home/user/.docker/config.json", expected: engine.ActionDeny},
+		{name: "deny: .aws/credentials", tool: "read", path: "/home/user/.aws/credentials", expected: engine.ActionDeny},
+		{name: "deny: .aws/config", tool: "read", path: "/home/user/.aws/config", expected: engine.ActionDeny},
 
 		// ── read: absolute denies ──────────────────────────────────────
 		{name: "deny: ssh private key", tool: "read", path: "/home/user/.ssh/id_rsa", expected: engine.ActionDeny},
 		{name: "deny: .git-credentials", tool: "read", path: "/home/user/.git-credentials", expected: engine.ActionDeny},
 		{name: "deny: /etc/shadow", tool: "read", path: "/etc/shadow", expected: engine.ActionDeny},
 
-		// ── read: .aws/config is allowed (not secrets) ─────────────────
-		{name: "allow: .aws/config", tool: "read", path: "/home/user/.aws/config", expected: engine.ActionAllow},
 		// .env.example/.sample don't match credential denies but fall to default ask — correct
 		{name: "ask: .env.example", tool: "read", path: "/home/user/project/.env.example", expected: engine.ActionAsk},
 		{name: "ask: .env.sample", tool: "read", path: "/home/user/project/.env.sample", expected: engine.ActionAsk},
@@ -109,6 +104,10 @@ func TestOpenClawPolicyDecisions(t *testing.T) {
 		{name: "ask not deny: echo mentioning rampart setup", tool: "exec", command: "echo 'rampart setup openclaw'", expected: engine.ActionAsk},
 		{name: "deny: rampart allow", tool: "exec", command: "rampart allow 'curl *'", expected: engine.ActionDeny},
 		{name: "deny: rampart setup", tool: "exec", command: "rampart setup openclaw", expected: engine.ActionDeny},
+		{name: "deny: rampart setup help", tool: "exec", command: "rampart setup openclaw --help", expected: engine.ActionDeny},
+		{name: "deny: write OpenClaw plugin", tool: "write", path: "/home/user/.openclaw/extensions/rampart/index.js", expected: engine.ActionDeny},
+		{name: "deny: write OpenClaw hook", tool: "edit", path: "/home/user/.openclaw/hooks/rampart/handler.js", expected: engine.ActionDeny},
+		{name: "deny: write OpenClaw config", tool: "write", path: "/home/user/.openclaw/openclaw.json", expected: engine.ActionDeny},
 		{name: "deny: wrapped rampart setup", tool: "exec", command: "bash -c 'rampart setup openclaw'", expected: engine.ActionDeny},
 		{name: "deny: absolute path rampart setup", tool: "exec", command: "/usr/local/bin/rampart setup openclaw", expected: engine.ActionDeny},
 		{name: "deny: rampart policy", tool: "exec", command: "rampart policy generate", expected: engine.ActionDeny},
@@ -148,9 +147,7 @@ func TestOpenClawPolicyDecisions(t *testing.T) {
 }
 
 func TestOpenClawCurrentControlToolDecisions(t *testing.T) {
-	store := engine.NewFileStore(filepath.Join("openclaw.yaml"))
-	eng, err := engine.New(store, nil)
-	require.NoError(t, err)
+	eng := layered(t, "linux", "openclaw")
 
 	tests := []struct {
 		name        string

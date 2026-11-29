@@ -32,7 +32,9 @@ var ProfileNames = []string{"standard", "paranoid", "yolo", "block-prompt-inject
 var osRules = map[string]string{"windows": "windows.yaml", "darwin": "macos.yaml"}
 
 // Profile returns the embedded policy YAML for a named profile. The standard
-// profile includes the rules for the host OS.
+// profile includes the rules for the host OS. openclaw and guard are
+// overlays: they hold only what they add to standard, and the policy loader
+// layers them on top of it.
 func Profile(name string) ([]byte, error) {
 	return ProfileFor(name, HostOS())
 }

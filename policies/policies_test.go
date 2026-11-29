@@ -14,6 +14,8 @@
 package policies
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/peg/rampart/internal/engine"
@@ -42,4 +44,25 @@ func TestEmbeddedPoliciesParse(t *testing.T) {
 			}
 		})
 	}
+}
+
+// layered loads the standard profile for goos with overlay profiles installed
+// in a policy directory, the way the hook and serve load them.
+func layered(t *testing.T, goos string, overlays ...string) *engine.Engine {
+	t.Helper()
+	dir := t.TempDir()
+	standard, err := ProfileFor("standard", goos)
+	require.NoError(t, err)
+	primary := filepath.Join(dir, "standard.yaml")
+	require.NoError(t, os.WriteFile(primary, standard, 0o600))
+	policyDir := filepath.Join(dir, "policies")
+	require.NoError(t, os.Mkdir(policyDir, 0o700))
+	for _, name := range overlays {
+		data, err := ProfileFor(name, goos)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(policyDir, name+".yaml"), data, 0o600))
+	}
+	eng, err := engine.New(engine.NewMultiStore(primary, policyDir, nil), nil)
+	require.NoError(t, err)
+	return eng
 }
