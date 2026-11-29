@@ -152,6 +152,22 @@ func TestInitOverlayProfileWritesStandardRules(t *testing.T) {
 	}
 }
 
+func TestInitStrictProfileWritesStandardRules(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "strict")
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewFileStore(configPath), nil)
+	require.NoError(t, err)
+	// strict allowlists cat; standard's credential rules must still apply.
+	for command, want := range map[string]engine.Action{"rm -rf /": engine.ActionDeny, "cat ~/.aws/credentials": engine.ActionDeny, "git status": engine.ActionAllow, "frobnicate --x": engine.ActionDeny} {
+		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, want, got.Action, command)
+	}
+}
+
 func TestPolicyCheckValid(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "rampart.yaml")

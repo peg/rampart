@@ -96,7 +96,7 @@ func HostOS() string {
 }
 
 // overlays are the profiles that hold only what they add to standard.
-var overlays = map[string]bool{"openclaw": true, "guard": true}
+var overlays = map[string]bool{"strict": true, "openclaw": true, "guard": true}
 
 // Standalone returns a profile as one self-contained policy file: for an
 // overlay, standard (with the host OS rules) plus the overlay, as the loader
