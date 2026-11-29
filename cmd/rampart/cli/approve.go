@@ -54,7 +54,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVar(&proxyAddr, "api", "", "Rampart API address (proxy or daemon)")
+	addServeURLFlag(cmd, &proxyAddr, "Rampart service URL override (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&proxyToken, "token", "", "Proxy auth token (or set RAMPART_TOKEN)")
 
 	return cmd
@@ -74,7 +74,7 @@ func newDenyCmd(_ *rootOptions) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&proxyAddr, "api", "", "Rampart API address (proxy or daemon)")
+	addServeURLFlag(cmd, &proxyAddr, "Rampart service URL override (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&proxyToken, "token", "", "Proxy auth token (or set RAMPART_TOKEN)")
 
 	return cmd
@@ -97,7 +97,7 @@ are blocked until someone approves or denies them (or they expire).`,
 		},
 	}
 
-	cmd.Flags().StringVar(&proxyAddr, "api", "", "Rampart API address (proxy or daemon)")
+	addServeURLFlag(cmd, &proxyAddr, "Rampart service URL override (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&proxyToken, "token", "", "Proxy auth token (or set RAMPART_TOKEN)")
 
 	cmd.Flags().BoolVar(&details, "details", false, "Show the complete redacted action and full approval IDs")
