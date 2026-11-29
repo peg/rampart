@@ -787,7 +787,7 @@ func TestStandardShellWritesToPrivilegedConfigAsk(t *testing.T) {
 	}
 	for _, tc := range cases {
 		write := eng.Evaluate(engine.ToolCall{Tool: "write", Params: map[string]any{"path": tc.path, "content": "x"}})
-		assert.Equal(t, ask, write.Action, "write %s", tc.path)
+		assert.Equal(t, ask, write.Action, "write %s: %s %v", tc.path, write.Message, write.MatchedPolicies)
 		for _, form := range []struct {
 			command string
 			want    engine.Action
