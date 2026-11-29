@@ -6,6 +6,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -145,6 +146,48 @@ func TestCommandWritesReadsWindowsForms(t *testing.T) {
 		got := commandWrites(ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
 		if slices.Contains(got, file) != writes {
 			t.Errorf("%s: writes %q, want %s written: %v", command, got, file, writes)
+		}
+	}
+}
+
+// Under WSL, where the Windows rules load, deny command rules match Windows
+// names and switches in any case. Ask rules keep Linux matching.
+func TestWSLMatchesDenyCommandsInAnyCase(t *testing.T) {
+	const policy = `version: "1"
+default_action: allow
+policies:
+  - name: deny-defender-off
+    match:
+      tool: ["exec"]
+    rules:
+      - action: deny
+        when:
+          command_matches: ["set-mppreference -disablerealtimemonitoring *"]
+  - name: ask-tasks
+    match:
+      tool: ["exec"]
+    rules:
+      - action: ask
+        when:
+          command_matches: ["schtasks /create*"]
+`
+	eng, err := New(NewMemoryStore([]byte(policy), "w.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(was bool) { wslHost = was }(wslHost)
+	wslHost = true
+	for command, want := range map[string]Action{
+		"Set-MpPreference -DisableRealtimeMonitoring $true": ActionDeny,
+		"SET-MPPREFERENCE -disablerealtimemonitoring 1":     ActionDeny,
+		"schtasks /create /TN x":                            ActionAsk,
+		"schtasks /Create /TN x":                            ActionAllow,
+	} {
+		if runtime.GOOS != "linux" && want == ActionAllow {
+			continue // Windows and macOS hosts fold every restrictive rule
+		}
+		if got := eng.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": command}}).Action; got != want {
+			t.Errorf("%s = %s, want %s", command, got, want)
 		}
 	}
 }

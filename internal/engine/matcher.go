@@ -572,8 +572,14 @@ func platformUsesCaseInsensitiveNames(goos string) bool {
 	return goos == "windows" || goos == "darwin"
 }
 
+// wslHost reports Linux under WSL, which loads the Windows rules and runs
+// Windows programs, whose names and switches ignore case, through interop.
+// Deny command rules match case-insensitively there, as on Windows. Ask rules
+// keep Linux matching: a folded ask would replace strict mode's default deny.
+var wslHost = runtime.GOOS == "linux" && os.Getenv("WSL_DISTRO_NAME") != ""
+
 func matchCommandAnyForAction(patterns []string, command string, action Action) bool {
-	return matchCommandAnyForActionOS(patterns, command, runtime.GOOS, action)
+	return matchCommandFirstForAction(patterns, command, action) != ""
 }
 
 func matchCommandAnyForActionOS(patterns []string, command, goos string, action Action) bool {
@@ -581,7 +587,11 @@ func matchCommandAnyForActionOS(patterns []string, command, goos string, action 
 }
 
 func matchCommandFirstForAction(patterns []string, command string, action Action) string {
-	return matchCommandFirstForActionOS(patterns, command, runtime.GOOS, action)
+	goos := runtime.GOOS
+	if wslHost && action == ActionDeny {
+		goos = "windows"
+	}
+	return matchCommandFirstForActionOS(patterns, command, goos, action)
 }
 
 func matchCommandFirstForActionOS(patterns []string, command, goos string, action Action) string {
