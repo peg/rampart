@@ -99,7 +99,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	var listenAddr string
 	var resolveBaseURL string
 	var signingKeyPath string
-	var metrics bool
 	var configDir string
 	var reloadInterval time.Duration
 	var approvalTimeout time.Duration
@@ -447,7 +446,7 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				if usingEmbedded {
 					configPathDisplay = "embedded:standard"
 				}
-				proxyOpts = append(proxyOpts, proxy.WithMode(mode), proxy.WithLogger(logger), proxy.WithMetrics(metrics), proxy.WithAuditDir(auditDir), proxy.WithConfigPath(configPathDisplay), proxy.WithTLS(tlsCfg != nil))
+				proxyOpts = append(proxyOpts, proxy.WithMode(mode), proxy.WithLogger(logger), proxy.WithAuditDir(auditDir), proxy.WithConfigPath(configPathDisplay), proxy.WithTLS(tlsCfg != nil))
 				if approvalTimeout > 0 {
 					proxyOpts = append(proxyOpts, proxy.WithApprovalTimeout(approvalTimeout))
 				}
@@ -549,10 +548,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "  🌐 Dashboard  : %s://localhost:%d/dashboard/\n", scheme, listenPort)
 				if tlsCfg != nil && tlsFingerprint != "" {
 					fmt.Fprintf(cmd.ErrOrStderr(), "  🔒 TLS        : sha256:%s\n", tlsFingerprint[:23]+"...")
-				}
-
-				if metrics {
-					logger.Info("serve: metrics enabled on /metrics")
 				}
 
 				// Write serve state file for discovery by doctor/watch/log.
@@ -690,7 +685,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	cmd.Flags().StringVar(&listenAddr, "addr", "127.0.0.1", "Bind address (default: localhost only). Non-loopback addresses require TLS or a trusted HTTPS reverse proxy")
 	cmd.Flags().StringVar(&resolveBaseURL, "resolve-base-url", "", "Base URL for approval resolve links (e.g. https://rampart.example.com:9090)")
 	cmd.Flags().StringVar(&signingKeyPath, "signing-key", "", "Path to HMAC signing key for resolve URLs (default: ~/.rampart/signing.key, auto-generated)")
-	cmd.Flags().BoolVar(&metrics, "metrics", false, "Enable Prometheus metrics endpoint on /metrics")
 	cmd.Flags().BoolVarP(&background, "background", "b", false, "Run serve in background and write logs to ~/.rampart/serve.log")
 	cmd.Flags().StringVar(&logFilePath, "log-file", "", "Write redacted diagnostics to a rotating file (10 MiB, 3 backups)")
 	cmd.Flags().StringVar(&configDir, "config-dir", "", "Directory of additional policy YAML files (default: ~/.rampart/policies/ if it exists)")

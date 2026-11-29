@@ -113,10 +113,6 @@ not install a misleading post-result scanner.
 approval-event bridge hosted by `rampart serve`. Current releases should use the
 native plugin installed by `rampart protect openclaw`.
 
-**SDK** (`pkg/sdk/`) — Embed the engine directly in Go code. This avoids network
-overhead and keeps policy evaluation in-process. Best for: Go agents and
-latency-sensitive paths.
-
 ## Policy Profiles
 
 Built-in profiles (`standard`, `paranoid`, `yolo`) provide ready-to-use policy sets for common use cases. Profiles include platform-specific policies where relevant — in v0.4.4, 17 macOS hardening policies were added covering Keychain access, Gatekeeper bypass, persistence mechanisms, user management, and osascript (AppleScript shell execution).
@@ -132,7 +128,6 @@ internal/
   approval/          Human approval flow
   bridge/            Legacy OpenClaw compatibility bridge
   watch/             Terminal dashboard (bubbletea)
-pkg/sdk/             Public Go SDK
 policies/            Built-in profiles (standard, paranoid, yolo)
 ```
 

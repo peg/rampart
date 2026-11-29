@@ -18,9 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/peg/rampart/internal/detect"
 	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
 )
@@ -88,22 +86,16 @@ func runInitProject(cmd *cobra.Command, dryRun bool) error {
 func newInitCmd(opts *rootOptions) *cobra.Command {
 	var force bool
 	var profile string
-	var detectEnv bool
 	var project bool
-	auditOpts := fromAuditOptions{}
+	var dryRun bool
 
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize Rampart configuration and default policies",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if auditOpts.auditPath != "" {
-				return runInitFromAudit(cmd.OutOrStdout(), auditOpts)
-			}
 			if project {
-				return runInitProject(cmd, auditOpts.dryRun)
+				return runInitProject(cmd, dryRun)
 			}
-			dryRun := auditOpts.dryRun
-
 			// Always ensure directories exist first (except in dry-run, which writes nothing).
 			var rampartHome string
 			var err error
@@ -142,105 +134,14 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				return fmt.Errorf("cli: check config file %s: %w", path, err)
 			}
 
-			var content []byte
-
-			if detectEnv {
-				// Perform environment detection
-				if _, err := fmt.Fprint(cmd.OutOrStdout(), "🔍 Detecting environment...\n"); err != nil {
-					return fmt.Errorf("cli: write detect output: %w", err)
-				}
-
-				result, err := detect.Environment()
-				if err != nil {
-					return fmt.Errorf("cli: detect environment: %w", err)
-				}
-
-				// Print detection results
-				if result.ClaudeCode {
-					settingsPath := "Claude settings"
-					if home, homeErr := os.UserHomeDir(); homeErr == nil {
-						settingsPath = claudeSettingsPath(home)
-					}
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  ✓ Claude Code found (%s)\n", settingsPath); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				} else {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✗ Claude Code not found\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				}
-
-				if len(result.MCPServers) > 0 {
-					serverList := strings.Join(result.MCPServers, ", ")
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  ✓ %d MCP servers found: %s\n", len(result.MCPServers), serverList); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				} else {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✗ No MCP servers found\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				}
-
-				if result.SSHKeys {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✓ SSH keys found — credential protection enabled\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				} else {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✗ SSH keys not found\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				}
-
-				if result.HasKubectl {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✓ kubectl found — Kubernetes rules enabled\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				} else {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✗ kubectl not found\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				}
-
-				if result.HasDocker {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✓ Docker found — container rules enabled\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				} else {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✗ Docker not found\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				}
-
-				if result.AWSCredentials {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✓ AWS credentials found — credential protection enabled\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				} else {
-					if _, err := fmt.Fprint(cmd.OutOrStdout(), "  ✗ AWS credentials not found\n"); err != nil {
-						return fmt.Errorf("cli: write detect output: %w", err)
-					}
-				}
-
-				if _, err := fmt.Fprint(cmd.OutOrStdout(), "\nGenerating tailored policy → rampart.yaml\n"); err != nil {
-					return fmt.Errorf("cli: write detect output: %w", err)
-				}
-
-				// Generate tailored policy based on detection results
-				content, err = generateTailoredPolicy(result)
-				if err != nil {
-					return fmt.Errorf("cli: generate tailored policy: %w", err)
-				}
-			} else {
-				// Use selected built-in profile.
-				selectedProfile := strings.TrimSpace(strings.ToLower(profile))
-				if !isSupportedProfile(selectedProfile) {
-					return fmt.Errorf("cli: unknown profile %q — not a built-in profile. Run 'rampart policy list' to see available profiles", selectedProfile)
-				}
-				var err error
-				content, err = policies.Profile(selectedProfile)
-				if err != nil {
-					return fmt.Errorf("cli: read embedded profile %s: %w", selectedProfile, err)
-				}
+			// Use selected built-in profile.
+			selectedProfile := strings.TrimSpace(strings.ToLower(profile))
+			if !isSupportedProfile(selectedProfile) {
+				return fmt.Errorf("cli: unknown profile %q — not a built-in profile. Run 'rampart policy list' to see available profiles", selectedProfile)
+			}
+			content, err := policies.Profile(selectedProfile)
+			if err != nil {
+				return fmt.Errorf("cli: read embedded profile %s: %w", selectedProfile, err)
 			}
 
 			// Write config file (skip if exists and no --force)
@@ -254,53 +155,50 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 
 			// Always write policies (unless they exist and no --force)
 			policyWritten := false
-			if !detectEnv {
-				selectedProfile := strings.TrimSpace(strings.ToLower(profile))
-				profilePath := filepath.Join(rampartHome, "policies", selectedProfile+".yaml")
-				policyExists := false
-				if _, err := os.Stat(profilePath); err == nil {
-					policyExists = true
-				} else if !os.IsNotExist(err) {
-					return fmt.Errorf("cli: check profile file %s: %w", profilePath, err)
-				}
+			profilePath := filepath.Join(rampartHome, "policies", selectedProfile+".yaml")
+			policyExists := false
+			if _, err := os.Stat(profilePath); err == nil {
+				policyExists = true
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("cli: check profile file %s: %w", profilePath, err)
+			}
 
-				if !policyExists || force {
-					// Stamp installed profiles with version and content provenance so upgrades can
-					// distinguish Rampart-managed content from local edits.
-					stamped := versionStampedPolicyContent(content)
-					if err := writeFile(profilePath, stamped); err != nil {
-						return fmt.Errorf("cli: write profile file %s: %w", profilePath, err)
-					}
-					policyWritten = true
+			if !policyExists || force {
+				// Stamp installed profiles with version and content provenance so upgrades can
+				// distinguish Rampart-managed content from local edits.
+				stamped := versionStampedPolicyContent(content)
+				if err := writeFile(profilePath, stamped); err != nil {
+					return fmt.Errorf("cli: write profile file %s: %w", profilePath, err)
 				}
+				policyWritten = true
+			}
 
-				// Print summary of what was done
-				switch {
-				case configWritten && policyWritten:
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s and ~/.rampart/policies/%s.yaml\n", created, path, selectedProfile); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
-				case configWritten:
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s (policy already exists — use --force to overwrite)\n", created, path); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
-				case policyWritten:
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s ~/.rampart/policies/%s.yaml (config already exists at %s — use --force to overwrite)\n", created, selectedProfile, path); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
-				default:
-					if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Config and policies already exist."); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "--force overwrites %s and ~/.rampart/policies/%s.yaml.\n", path, selectedProfile); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
-					if _, err := fmt.Fprintln(cmd.OutOrStdout(), "It preserves ~/.rampart/token and does not touch custom policy files (including ~/.rampart/policies/custom.yaml)."); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
-					if _, err := fmt.Fprintln(cmd.OutOrStdout(), "To reset everything: rampart init --force"); err != nil {
-						return fmt.Errorf("cli: write init output: %w", err)
-					}
+			// Print summary of what was done
+			switch {
+			case configWritten && policyWritten:
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s and ~/.rampart/policies/%s.yaml\n", created, path, selectedProfile); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+			case configWritten:
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s (policy already exists — use --force to overwrite)\n", created, path); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+			case policyWritten:
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s ~/.rampart/policies/%s.yaml (config already exists at %s — use --force to overwrite)\n", created, selectedProfile, path); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+			default:
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Config and policies already exist."); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "--force overwrites %s and ~/.rampart/policies/%s.yaml.\n", path, selectedProfile); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "It preserves ~/.rampart/token and does not touch custom policy files (including ~/.rampart/policies/custom.yaml)."); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
+				}
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "To reset everything: rampart init --force"); err != nil {
+					return fmt.Errorf("cli: write init output: %w", err)
 				}
 			}
 
@@ -316,14 +214,8 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing config/profile files")
 	cmd.Flags().BoolVar(&force, "defaults", false, "Use default settings and overwrite existing files (alias for --force)")
 	cmd.Flags().StringVar(&profile, "profile", "standard", "Policy profile (built-in: standard, paranoid, yolo, block-prompt-injection, research-agent, mcp-server, openclaw, guard, production-guard)")
-	cmd.Flags().BoolVar(&detectEnv, "detect", false, "Auto-detect installed tools and generate tailored policy")
 	cmd.Flags().BoolVar(&project, "project", false, "Create .rampart/policy.yaml in the current directory for team-shared project rules")
-	cmd.Flags().StringVar(&auditOpts.auditPath, "from-audit", "", "Generate policy from audit log (JSONL file or directory)")
-	cmd.Flags().StringVar(&auditOpts.since, "since", "", "Only process events from the last duration (e.g. 24h, 7d)")
-	cmd.Flags().BoolVar(&auditOpts.dryRun, "dry-run", false, "Print what would be written without writing any files")
-	cmd.Flags().StringVar(&auditOpts.output, "output", "", "Output path for generated policy (default: ~/.rampart/policies/generated.yaml)")
-	cmd.Flags().BoolVar(&auditOpts.merge, "merge", false, "Merge into existing policy file instead of overwriting")
-	cmd.Flags().BoolVar(&auditOpts.allowUnverified, "allow-unverified", false, "With --from-audit, learn from audit history that fails or lacks hash verification")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print what would be written without writing any files")
 
 	return cmd
 }
@@ -352,66 +244,4 @@ func isSupportedProfile(profile string) bool {
 		}
 	}
 	return false
-}
-
-// generateTailoredPolicy creates a tailored policy based on detection results.
-func generateTailoredPolicy(result *detect.DetectResult) ([]byte, error) {
-	// Start with the standard profile as base
-	baseContent, err := policies.Profile("standard")
-	if err != nil {
-		return nil, fmt.Errorf("read base standard profile: %w", err)
-	}
-
-	// Create header comment
-	header := fmt.Sprintf("# Generated by rampart init --detect on %s\n", time.Now().UTC().Format("2006-01-02"))
-
-	policyContent := string(baseContent)
-
-	// Add additional rules based on detection results
-	if result.HasKubectl {
-		kubectlRules := `
-  - name: block-kubectl-dangerous
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            - "kubectl delete * --namespace=production"
-            - "kubectl delete * --namespace=prod"  
-            - "kubectl delete * -n production"
-            - "kubectl delete * -n prod"
-            - "kubectl delete * --all-namespaces"
-            - "kubectl delete * -A"
-            - "kubectl delete namespace *"
-        message: "Dangerous kubectl command blocked - production namespace or cluster-wide deletion"`
-
-		// Insert before the last closing bracket or at the end
-		policyContent = strings.TrimSuffix(policyContent, "\n") + kubectlRules + "\n"
-	}
-
-	if result.HasDocker {
-		dockerRules := `
-  - name: block-docker-dangerous
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            - "docker rm -f *"
-            - "docker system prune *"
-            - "docker container prune *"
-            - "docker image prune -a"
-            - "docker volume prune *"
-            - "docker network prune *"
-        message: "Dangerous Docker command blocked - forced removal or system cleanup"`
-
-		policyContent = strings.TrimSuffix(policyContent, "\n") + dockerRules + "\n"
-	}
-
-	// Add header to the final content
-	finalContent := header + policyContent
-
-	return []byte(finalContent), nil
 }

@@ -119,21 +119,6 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if s.metricsEnabled {
-		policy := ""
-		if len(decision.MatchedPolicies) > 0 {
-			policy = decision.MatchedPolicies[0]
-		}
-		RecordDecision(decision.Action.String(), policy, decision.EvalDuration)
-		SetPendingApprovals(len(s.approvals.List()))
-		policyCount := 0
-		if s.engine != nil {
-			policyCount = s.engine.PolicyCount()
-		}
-		SetPolicyCount(policyCount)
-		SetUptime(time.Since(s.startedAt))
-	}
-
 	// The immutable approval call ID names this persisted originating record.
 	// Subsequent webhook/response decisions receive their own event IDs.
 	auditID, auditErr := s.writeAuditRecord(call.ID, req, toolName, decision, req.Params, nil)

@@ -143,7 +143,6 @@ nav:
     - Customizing Policy: guides/customizing-policy.md
     - Project Policies: guides/project-policies.md
     - Testing Policies: guides/testing-policies.md
-    - Generate Policy from Behavior: guides/from-audit.md
     - Native Ask: guides/native-ask.md
     - OpenClaw Approvals: guides/openclaw-approval.md
     - Securing Claude Code: guides/securing-claude-code.md

@@ -353,29 +353,6 @@ func TestLoadLogEvents(t *testing.T) {
 
 // --- writeJSONEvents / writePrettyEvents (log.go) ---
 
-// --- runReport (report.go) ---
-
-func TestRunReport(t *testing.T) {
-	t.Run("invalid duration", func(t *testing.T) {
-		err := runReport(&reportOptions{last: "invalid"})
-		if err == nil || !strings.Contains(err.Error(), "invalid duration") {
-			t.Fatalf("expected invalid duration error, got: %v", err)
-		}
-	})
-
-	t.Run("empty audit dir", func(t *testing.T) {
-		dir := t.TempDir()
-		err := runReport(&reportOptions{
-			last:     "24h",
-			auditDir: dir,
-			output:   filepath.Join(dir, "report.html"),
-		})
-		if err == nil || !strings.Contains(err.Error(), "no audit events") {
-			t.Fatalf("expected no events error, got: %v", err)
-		}
-	})
-}
-
 // --- followAuditFile (audit.go) ---
 
 func TestFollowAuditFile_ContextCancel(t *testing.T) {

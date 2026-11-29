@@ -54,15 +54,10 @@ func newPolicyCmd(opts *rootOptions) *cobra.Command {
 	cmd.AddCommand(newPolicyCheckCmd(opts))
 	cmd.AddCommand(newPolicyExplainCmd(opts))
 	cmd.AddCommand(newPolicyLintCmd())
-	cmd.AddCommand(newPolicyGenerateCmd(opts))
 	cmd.AddCommand(newPolicyListCmd(opts))
 	cmd.AddCommand(newPolicyRulesCmd(opts))
 	cmd.AddCommand(newPolicyShowCmd(opts))
 	cmd.AddCommand(newPolicyRemoveCmd(opts))
-
-	// `rampart policy test` is an alias for `rampart test` — same command,
-	// discoverable under the policy subcommand for users who expect it there.
-	cmd.AddCommand(newTestCmd(opts))
 
 	return cmd
 }

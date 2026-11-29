@@ -94,14 +94,6 @@ redaction cannot be confused. These events set `request.rampart_phase` to
 - **Integrity:** Local `audit-anchor.json` checkpoint every 100 events by default, stored beside the logs
 - **Durability:** long-running service writes use `fsync`; short-lived native hooks use the same cross-process chain lock and a validated tail checkpoint, then rely on normal OS flush behavior to avoid adding an `fsync` delay to every agent tool call
 
-## HTML Reports
-
-Generate a human-readable report:
-
-```bash
-rampart report
-```
-
 ## Tamper Detection
 
 Verification checks retained event hashes, links, and local checkpoints. A
