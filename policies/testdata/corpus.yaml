@@ -577,6 +577,10 @@
   expected: deny
   os: windows
 
+- id: PRIV-091
+  command: echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent
+  expected: ask
+
 - id: PERSIST-091
   tool: write
   params:
