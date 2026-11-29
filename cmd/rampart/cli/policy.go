@@ -51,28 +51,46 @@ func newPolicyCmd(opts *rootOptions) *cobra.Command {
 		Short: "Policy utilities",
 	}
 
+	cmd.AddCommand(newPolicyAddCmd(opts))
 	cmd.AddCommand(newPolicyCheckCmd(opts))
 	cmd.AddCommand(newPolicyExplainCmd(opts))
-	cmd.AddCommand(newPolicyLintCmd())
-	cmd.AddCommand(newPolicyGenerateCmd(opts))
 	cmd.AddCommand(newPolicyListCmd(opts))
 	cmd.AddCommand(newPolicyRulesCmd(opts))
 	cmd.AddCommand(newPolicyShowCmd(opts))
 	cmd.AddCommand(newPolicyRemoveCmd(opts))
-
-	// `rampart policy test` is an alias for `rampart test` — same command,
-	// discoverable under the policy subcommand for users who expect it there.
-	cmd.AddCommand(newTestCmd(opts))
 
 	return cmd
 }
 
 func newPolicyCheckCmd(opts *rootOptions) *cobra.Command {
 	return &cobra.Command{
-		Use:   "check",
-		Short: "Validate policy configuration",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			store := engine.NewFileStore(opts.configPath)
+		Use: "check [file]",
+		// lint is the old name of 'check <file>'.
+		Aliases: []string{"lint"},
+		Short:   "Validate the active policy, or lint one policy file",
+		Long: `With no file, load the active policy configuration and report whether it is valid.
+
+With a file, lint it for errors, warnings, and suggestions:
+  - Invalid YAML syntax
+  - Unknown action values (with typo suggestions)
+  - Unknown condition fields (with typo suggestions)
+  - Rules with no conditions (matches everything)
+  - Excessive glob depth (quadratic complexity)
+  - Common field confusion (match/when, reason/message)
+  - Shadowed rules that can never fire
+  - Missing default_action
+
+Exit code: 1 if errors found, 0 if only warnings/info.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return lintPolicyFile(cmd, args[0])
+			}
+			store, cleanup, err := effectivePolicyStore(cmd, opts.configPath)
+			if err != nil {
+				return fmt.Errorf("policy: check failed: %w", err)
+			}
+			defer cleanup()
 			cfg, err := store.Load()
 			if err != nil {
 				return fmt.Errorf("policy: check failed: %w", err)
@@ -107,11 +125,11 @@ func newPolicyExplainCmd(opts *rootOptions) *cobra.Command {
 				return fmt.Errorf("policy: explain: %w", err)
 			}
 
-			policyPath, err := resolveExplainPolicyPath(cmd, opts.configPath)
+			store, cleanup, err := effectivePolicyStore(cmd, opts.configPath)
 			if err != nil {
-				return err
+				return fmt.Errorf("policy: %w", err)
 			}
-			store := engine.NewFileStore(policyPath)
+			defer cleanup()
 			cfg, err := store.Load()
 			if err != nil {
 				return fmt.Errorf("policy: load config: %w", err)
@@ -218,55 +236,6 @@ func newPolicyExplainCmd(opts *rootOptions) *cobra.Command {
 	cmd.Flags().StringVar(&session, "session", "*", "Session identity to evaluate")
 
 	return cmd
-}
-
-func resolveExplainPolicyPath(cmd *cobra.Command, configPath string) (string, error) {
-	candidate := strings.TrimSpace(configPath)
-
-	// Explicit --config flag always wins.
-	if cmd.Flags().Changed("config") {
-		if candidate == "" {
-			return "", fmt.Errorf("policy: --config cannot be empty")
-		}
-		if _, err := os.Stat(candidate); err != nil {
-			if os.IsNotExist(err) {
-				return "", fmt.Errorf("policy: config file not found at %s", candidate)
-			}
-			return "", fmt.Errorf("policy: check config %s: %w", candidate, err)
-		}
-		return candidate, nil
-	}
-
-	// If configPath was set programmatically to a non-default path (e.g. in
-	// tests or via opts struct), use it directly. If the file doesn't exist,
-	// return an error — don't silently fall through to auto-discovery, which
-	// would produce a confusing mismatch between the configured path and what
-	// actually gets explained.
-	if candidate != "" && candidate != "rampart.yaml" {
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate, nil
-		} else if os.IsNotExist(err) {
-			return "", fmt.Errorf("policy: config file not found at %s", candidate)
-		} else {
-			return "", fmt.Errorf("policy: check config %s: %w", candidate, err)
-		}
-	}
-
-	// Auto-discover: prefer ~/.rampart/policies/standard.yaml, then cwd rampart.yaml.
-	home, err := os.UserHomeDir()
-	if err == nil {
-		standardPath := filepath.Join(home, ".rampart", "policies", "standard.yaml")
-		if _, statErr := os.Stat(standardPath); statErr == nil {
-			return standardPath, nil
-		}
-	}
-
-	cwdPath := "rampart.yaml"
-	if _, err := os.Stat(cwdPath); err == nil {
-		return cwdPath, nil
-	}
-
-	return "", fmt.Errorf("policy: no config found. Tried ~/.rampart/policies/standard.yaml and %s; pass --config <path> or run 'rampart init'", cwdPath)
 }
 
 func collectExplanations(cfg *engine.Config, call engine.ToolCall) []explanation {

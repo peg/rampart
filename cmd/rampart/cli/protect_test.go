@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,40 +46,40 @@ func TestProtectionPlanRejectsCustomConfigUntilServiceLifecycleOwnsIt(t *testing
 	if err == nil || !strings.Contains(err.Error(), "custom --config is not supported") {
 		t.Fatalf("error = %v, want fail-closed custom config rejection", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(home, ".rampart", "policies", "guard.yaml")); !os.IsNotExist(statErr) {
-		t.Fatalf("custom config rejection mutated Guard policy: %v", statErr)
+	if _, statErr := os.Stat(filepath.Join(home, ".rampart", "policy-mode.yaml")); !os.IsNotExist(statErr) {
+		t.Fatalf("custom config rejection enabled the Guard policy: %v", statErr)
 	}
 }
 
-func TestInstallManagedGuardPolicy(t *testing.T) {
+func TestEnableGuardPackWritesNoBuiltInCopy(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
 
-	path, err := installManagedGuardPolicy()
+	desc, err := enableGuardPack(io.Discard)
 	if err != nil {
-		t.Fatalf("installManagedGuardPolicy: %v", err)
+		t.Fatalf("enableGuardPack: %v", err)
 	}
-	if want := filepath.Join(home, ".rampart", "policies", "guard.yaml"); path != want {
-		t.Fatalf("path = %q, want %q", path, want)
+	if desc != "built-in standard + guard (embedded)" {
+		t.Fatalf("description = %q", desc)
 	}
-	installed, err := os.ReadFile(path)
+	if entries, err := os.ReadDir(filepath.Join(home, ".rampart", "policies")); err == nil && len(entries) > 0 {
+		t.Fatalf("protect wrote policy files: %v", entries)
+	}
+	cfg, err := loadPolicySelection()
 	if err != nil {
 		t.Fatal(err)
 	}
-	embedded, err := policies.Profile("guard")
-	if err != nil {
+	if cfg.Mode != "" || len(cfg.Packs) != 1 || cfg.Packs[0] != "guard" {
+		t.Fatalf("config = %+v, want only the guard pack", cfg)
+	}
+	// Running it again changes nothing.
+	before, _ := os.ReadFile(filepath.Join(home, ".rampart", "policy-mode.yaml"))
+	if _, err := enableGuardPack(io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	_, _, installedContent := parseManagedPolicyHeaders(installed)
-	if string(installedContent) != string(embedded) {
-		t.Fatal("installed Guard policy does not match the embedded profile")
-	}
-	if runtime.GOOS != "windows" {
-		if info, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		} else if info.Mode().Perm() != 0o600 {
-			t.Fatalf("mode = %o, want 600", info.Mode().Perm())
-		}
+	after, _ := os.ReadFile(filepath.Join(home, ".rampart", "policy-mode.yaml"))
+	if !bytes.Equal(before, after) {
+		t.Fatalf("second run rewrote policy-mode.yaml:\n%s\n---\n%s", before, after)
 	}
 }
 
@@ -303,6 +304,7 @@ func TestEnsureServeRunningDoesNotReplaceUnreachableExplicitEndpoint(t *testing.
 func TestProtectionPlanConfiguresVerifiesAndRecordsCodex(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
+	trustCodexHooksForTest(t, home)
 	t.Setenv("RAMPART_TOKEN", "verification-token")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -353,16 +355,64 @@ func TestProtectionPlanConfiguresVerifiesAndRecordsCodex(t *testing.T) {
 	if !codexHooksConfiguredForHome(home) {
 		t.Fatal("canonical protection plan did not install current Codex hooks")
 	}
-	if _, err := os.Stat(filepath.Join(home, ".rampart", "policies", "guard.yaml")); err != nil {
-		t.Fatalf("canonical protection plan did not install the managed Guard policy: %v", err)
+	if got := describeBuiltInPolicy(); got != "built-in standard + guard (embedded)" {
+		t.Fatalf("canonical protection plan did not enable the managed Guard policy: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".rampart", "policies", "guard.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("protect wrote a copy of the built-in Guard profile: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".rampart", "verification", "codex.json")); err != nil {
 		t.Fatalf("canonical protection plan did not record verification: %v", err)
 	}
-	for _, want := range []string{"Next steps:", "Restart Codex", protectCanaryCommand, "rampart log"} {
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("protect output is missing %q:\n%s", want, out.String())
+	want := strings.Join([]string{
+		"✓ Codex: protected through native hooks (8 checks passed)",
+		"✓ Policy: built-in standard + guard (embedded)",
+		"✓ Rampart serve is running at " + server.URL,
+		"",
+		"Next: rampart launch codex --model <model>   (local model; or restart Codex to use the hooks)",
+		"",
+	}, "\n")
+	if out.String() != want {
+		t.Fatalf("protect output:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("successful protect wrote to stderr:\n%s", errOut.String())
+	}
+}
+
+// When verification fails, the details protect hides on success must reach
+// the user so they can act on them.
+func TestProtectionPlanShowsDetailsOnFailure(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	trustCodexHooksForTest(t, home)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"service": "rampart", "status": "ok", "mode": "enforce",
+				"version": "test", "uptime_seconds": 1,
+			})
+			return
 		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"allowed": true, "decision": "allow"})
+	}))
+	defer server.Close()
+
+	driver, _ := findIntegrationDriver("codex")
+	var out, errOut bytes.Buffer
+	cmd := NewRootCmd(context.Background(), &out, &errOut)
+	summary, err := runProtectionPlan(cmd, &rootOptions{}, []integrationDriver{driver}, protectionPlanOptions{
+		ServeURL: server.URL,
+		Timeout:  time.Second,
+	})
+	if err == nil || summary.Succeeded != 0 {
+		t.Fatalf("summary = %#v, err = %v; want a failed integration", summary, err)
+	}
+	if !strings.Contains(errOut.String(), "Routine work remains available") || !strings.Contains(errOut.String(), "hooks.json") {
+		t.Fatalf("failure details missing from stderr:\n%s", errOut.String())
+	}
+	if strings.Contains(out.String(), "✓ Codex") || strings.Contains(out.String(), "Next:") {
+		t.Fatalf("failed protect reported success:\n%s", out.String())
 	}
 }
 
@@ -452,5 +502,18 @@ func TestOpenClawPluginCurrentDetectsSameVersionDrift(t *testing.T) {
 	}
 	if openClawPluginCurrent(state) {
 		t.Fatal("same-version runtime drift should force a managed reinstall")
+	}
+}
+
+// The hint uses the agent name launch's help documents, not the driver ID.
+func TestProtectNextStepUsesDocumentedLaunchName(t *testing.T) {
+	driver, ok := findIntegrationDriver("claude-code")
+	if !ok {
+		t.Fatal("no claude-code driver")
+	}
+	var out bytes.Buffer
+	printProtectNextStep(&out, []integrationDriver{driver})
+	if !strings.Contains(out.String(), "Next: rampart launch claude --model <model>") {
+		t.Fatalf("next step = %q", out.String())
 	}
 }

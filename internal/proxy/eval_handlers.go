@@ -13,6 +13,7 @@ import (
 	"github.com/peg/rampart/internal/build"
 	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/internal/notify"
+	"github.com/peg/rampart/policies"
 )
 
 // writeEvalResponse redacts presentation fields at the HTTP boundary without
@@ -108,7 +109,8 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request) {
 		if !identity.IsAdmin {
 			evalOpts.DefaultDeny = true
 			if identity.Policy != "" {
-				evalOpts.PolicyFilter = identity.Policy
+				// A token made for a retired profile name scopes to its replacement.
+				evalOpts.PolicyFilter, _ = policies.Alias(identity.Policy)
 			}
 		}
 		decision = s.engine.Enforce(call, evalOpts)
@@ -117,21 +119,6 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warn("proxy: per-agent token policy filter matched no policies — all calls denied",
 				"agent", call.Agent, "policy_filter", evalOpts.PolicyFilter, "tool", call.Tool)
 		}
-	}
-
-	if s.metricsEnabled {
-		policy := ""
-		if len(decision.MatchedPolicies) > 0 {
-			policy = decision.MatchedPolicies[0]
-		}
-		RecordDecision(decision.Action.String(), policy, decision.EvalDuration)
-		SetPendingApprovals(len(s.approvals.List()))
-		policyCount := 0
-		if s.engine != nil {
-			policyCount = s.engine.PolicyCount()
-		}
-		SetPolicyCount(policyCount)
-		SetUptime(time.Since(s.startedAt))
 	}
 
 	// The immutable approval call ID names this persisted originating record.
@@ -307,8 +294,6 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request) {
 			writeEvalResponse(w, http.StatusOK, resp)
 			return
 		}
-		s.broadcastSSE(map[string]any{"type": "approvals"})
-
 		s.logger.Info("proxy: approval required",
 			"id", pending.ID,
 			"tool", toolName,
@@ -478,7 +463,6 @@ func (s *Server) writeAuditRecord(
 		s.logger.Error("proxy: audit write failed", "error", err)
 		return "", fmt.Errorf("write audit event: %w", err)
 	}
-	s.broadcastAuditEvent(event)
 
 	// Fire webhook notification if configured
 	if s.notifyConfig != nil && s.notifyConfig.URL != "" {
@@ -604,7 +588,8 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	if !identity.IsAdmin {
 		evalOpts.DefaultDeny = true
 		if identity.Policy != "" {
-			evalOpts.PolicyFilter = identity.Policy
+			// A token made for a retired profile name scopes to its replacement.
+			evalOpts.PolicyFilter, _ = policies.Alias(identity.Policy)
 		}
 	}
 	decision := engine.Decision{}
@@ -664,65 +649,6 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 		preflightResp["suggestions"] = decision.Suggestions
 	}
 	writeEvalResponse(w, http.StatusOK, preflightResp)
-}
-
-// handleTest evaluates a command against the loaded policy engine and returns
-// the decision. This powers the "Try a command" REPL in the dashboard Policy tab.
-// Admin-only: prevents agent tokens from probing the policy engine for bypasses.
-func (s *Server) handleTest(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAdminAuth(w, r) {
-		return
-	}
-
-	if s.engine == nil {
-		writeError(w, http.StatusServiceUnavailable, "policy engine not initialized")
-		return
-	}
-
-	var req struct {
-		Command string `json:"command"`
-		Tool    string `json:"tool"`              // optional, defaults to "exec"
-		Agent   string `json:"agent"`             // optional
-		Session string `json:"session,omitempty"` // optional; used for session_matches evaluation
-	}
-	if err := decodeJSONBody(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if req.Command == "" {
-		writeError(w, http.StatusBadRequest, "command is required")
-		return
-	}
-	if req.Tool == "" {
-		req.Tool = "exec"
-	}
-
-	params := map[string]any{"command": req.Command}
-	if req.Tool == "write" || req.Tool == "read" {
-		params = map[string]any{"path": req.Command}
-	}
-	call := engine.ToolCall{
-		ID:        audit.NewEventID(),
-		Tool:      req.Tool,
-		Agent:     req.Agent,
-		Session:   req.Session,
-		Params:    params,
-		Timestamp: time.Now(),
-	}
-
-	// Admin-only endpoint: evaluate with global scope, no default deny.
-	evalOpts := engine.EvalOptions{}
-	policyScope := "global"
-	decision := s.engine.EvaluateWith(call, evalOpts)
-
-	writeEvalResponse(w, http.StatusOK, map[string]any{
-		"command":          req.Command,
-		"tool":             req.Tool,
-		"action":           decision.Action.String(),
-		"message":          decision.Message,
-		"matched_policies": decision.MatchedPolicies,
-		"policy_scope":     policyScope,
-	})
 }
 
 // handlePoliciesSnapshot returns all loaded policies with source file info.

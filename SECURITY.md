@@ -38,7 +38,7 @@ Rampart's threat model is documented in [`docs/THREAT-MODEL.md`](docs/THREAT-MOD
 
 - **Explicit degraded behavior** — failure behavior is integration-specific and
   documented; managed OpenClaw protection fails closed, while compatibility
-  paths such as preload may fail open
+  paths such as the shell shim may fail open
 - **Deny-wins evaluation** — any deny from any policy overrides all allows
 - **Local-first by default** — Rampart has no telemetry or mandatory cloud
   dependency; explicitly configured notifications send their documented data
@@ -46,9 +46,6 @@ Rampart's threat model is documented in [`docs/THREAT-MODEL.md`](docs/THREAT-MOD
 - **Hash-chained audit** — local records and checkpoints detect inconsistent
   hashes and links; independent retention is needed to detect a complete
   rewrite by an identity that can replace the audit directory
-
-The machine-readable integration guarantees, evidence paths, known limitations,
-and shared adversarial corpus live in [`assurance/`](assurance/README.md).
 
 ## Scope
 

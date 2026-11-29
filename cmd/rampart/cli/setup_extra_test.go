@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -9,9 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/peg/rampart/internal/build"
-	"github.com/peg/rampart/policies"
 )
 
 func TestHasRampartHook(t *testing.T) {
@@ -499,59 +495,7 @@ func TestSetupClaudeCodeInstallAndRemoveRefuseSymlinkedSettings(t *testing.T) {
 	}
 }
 
-func TestReadLine(t *testing.T) {
-	scanner := bufio.NewScanner(strings.NewReader("hello\nworld\n"))
-	if got := readLine(scanner); got != "hello" {
-		t.Errorf("first line = %q", got)
-	}
-	if got := readLine(scanner); got != "world" {
-		t.Errorf("second line = %q", got)
-	}
-	// EOF
-	if got := readLine(scanner); got != "\x00" {
-		t.Errorf("EOF = %q", got)
-	}
-}
-
-func TestReadLine_Empty(t *testing.T) {
-	scanner := bufio.NewScanner(strings.NewReader(""))
-	if got := readLine(scanner); got != "\x00" {
-		t.Errorf("empty = %q", got)
-	}
-}
-
-func TestInstallPolicy(t *testing.T) {
-	dir := t.TempDir()
-	var buf bytes.Buffer
-
-	if err := installPolicy(&buf, dir, "standard"); err != nil {
-		t.Fatal(err)
-	}
-
-	policyPath := filepath.Join(dir, ".rampart", "policies", "standard.yaml")
-	content, err := os.ReadFile(policyPath)
-	if err != nil {
-		t.Fatal("policy file not created")
-	}
-	if !strings.HasPrefix(string(content), "# rampart-policy-version: ") {
-		snippet := string(content)
-		if len(snippet) > 40 {
-			snippet = snippet[:40]
-		}
-		t.Fatalf("expected installed policy to be version stamped, got: %q", snippet)
-	}
-
-	// Run again - should say already exists
-	buf.Reset()
-	if err := installPolicy(&buf, dir, "standard"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(buf.String(), "already exists") {
-		t.Errorf("expected already exists, got: %s", buf.String())
-	}
-}
-
-func TestInstallOpenClawPolicyVersionStamped(t *testing.T) {
+func TestInstallOpenClawPolicyEnablesBuiltInPack(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	var out bytes.Buffer
@@ -559,35 +503,24 @@ func TestInstallOpenClawPolicyVersionStamped(t *testing.T) {
 	if err := installOpenClawPolicy(&out, &out); err != nil {
 		t.Fatal(err)
 	}
-
-	policyPath := filepath.Join(dir, ".rampart", "policies", "openclaw.yaml")
-	content, err := os.ReadFile(policyPath)
-	if err != nil {
-		t.Fatal("openclaw policy file not created")
+	if _, err := os.Stat(filepath.Join(dir, ".rampart", "policies", "openclaw.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("OpenClaw setup wrote a copy of the built-in profile: %v", err)
 	}
-	if !strings.HasPrefix(string(content), "# rampart-policy-version: ") {
-		snippet := string(content)
-		if len(snippet) > 40 {
-			snippet = snippet[:40]
-		}
-		t.Fatalf("expected installed OpenClaw policy to be version stamped, got: %q", snippet)
-	}
-	version, hash, installedContent := parseManagedPolicyHeaders(content)
-	if version != build.Version || hash == "" {
-		t.Fatalf("managed headers = version %q hash %q, want version %q and a content hash", version, hash, build.Version)
-	}
-	embedded, err := policies.Profile("openclaw")
+	cfg, err := loadPolicySelection()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(installedContent, embedded) {
-		t.Fatal("installed OpenClaw policy payload does not match the embedded profile")
+	if !containsString(cfg.Packs, "openclaw") {
+		t.Fatalf("packs = %v, want openclaw", cfg.Packs)
+	}
+	if !strings.Contains(out.String(), "built-in standard + openclaw (embedded)") {
+		t.Fatalf("output = %q", out.String())
 	}
 }
 
 func TestManagedPolicyHeadersPreserveEmbeddedReleaseMetadata(t *testing.T) {
 	payload := []byte("# rampart-policy-version: 1.5.0\n# Rampart built-in profile: openclaw\nversion: \"1\"\npolicies: []\n")
-	installed := versionStampedPolicyContentForVersion(payload, "1.6.0")
+	installed := stampManagedPolicy(payload, "1.6.0")
 
 	version, hash, content := parseManagedPolicyHeaders(installed)
 	if version != "1.6.0" || hash == "" {

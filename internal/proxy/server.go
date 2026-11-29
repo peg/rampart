@@ -20,13 +20,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/peg/rampart/internal/approval"
 	"github.com/peg/rampart/internal/audit"
-	"github.com/peg/rampart/internal/dashboard"
 	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/internal/signing"
 	"github.com/peg/rampart/internal/token"
@@ -50,7 +50,6 @@ type Server struct {
 	logger              *slog.Logger
 	resolveBaseURL      string
 	listenAddr          string
-	tlsEnabled          bool
 	signer              *signing.Signer
 	mu                  sync.Mutex
 	policyWriteMu       sync.Mutex
@@ -58,9 +57,7 @@ type Server struct {
 	startedAt           time.Time
 	notifyConfig        *engine.NotifyConfig
 	notificationSlots   chan struct{}
-	metricsEnabled      bool
 	auditDir            string
-	sse                 *sseHub
 	lastReloadAPI       time.Time // Rate limiting for /v1/policy/reload
 	lastLearnAPI        time.Time // Rate limiting for /v1/rules/learn
 	stopCleanup         chan struct{}
@@ -109,28 +106,11 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
-// WithResolveBaseURL sets the base URL used for approval resolve links.
+// WithResolveBaseURL sets the public base URL (serve --public-url) used for
+// approval links. Its host is also the only non-loopback Host header Serve accepts.
 func WithResolveBaseURL(url string) Option {
 	return func(s *Server) {
 		s.resolveBaseURL = strings.TrimSpace(url)
-	}
-}
-
-// WithTLS marks an externally created listener as TLS-protected. Serve cannot
-// reliably infer this from the net.Listener interface, so callers that wrap a
-// listener before passing it to Serve must set this option. It is used only for
-// generated approval URLs; TLS termination and verification remain the
-// listener's responsibility.
-func WithTLS(enabled bool) Option {
-	return func(s *Server) {
-		s.tlsEnabled = enabled
-	}
-}
-
-// WithMetrics enables the /metrics Prometheus endpoint.
-func WithMetrics(enabled bool) Option {
-	return func(s *Server) {
-		s.metricsEnabled = enabled
 	}
 }
 
@@ -194,7 +174,6 @@ func New(eng *engine.Engine, sink audit.AuditSink, opts ...Option) *Server {
 		mode:              defaultMode,
 		logger:            slog.Default(),
 		startedAt:         time.Now().UTC(),
-		sse:               newSSEHub(),
 		stopCleanup:       make(chan struct{}),
 		notificationSlots: make(chan struct{}, maxConcurrentNotifications),
 	}
@@ -224,7 +203,6 @@ func New(eng *engine.Engine, sink audit.AuditSink, opts ...Option) *Server {
 	}
 	storeOpts = append(storeOpts, approval.WithLogger(s.logger))
 	storeOpts = append(storeOpts, approval.WithExpireCallback(func(req *approval.Request) {
-		s.broadcastSSE(map[string]any{"type": "approvals"})
 		// Write audit event so expired approvals appear in History as denied.
 		if s.sink != nil {
 			ev := audit.Event{
@@ -248,7 +226,6 @@ func New(eng *engine.Engine, sink audit.AuditSink, opts ...Option) *Server {
 			if err := s.sink.Write(ev); err != nil {
 				s.logger.Error("proxy: audit write for approval expiry failed", "error", err)
 			}
-			s.broadcastAuditEvent(ev)
 		}
 	}))
 	s.approvals = approval.NewStore(storeOpts...)
@@ -297,7 +274,7 @@ func (s *Server) startExpiredRuleCleanup() {
 // Serve starts serving HTTP requests on an existing listener.
 func (s *Server) Serve(listener net.Listener) error {
 	s.listenAddr = listener.Addr().String()
-	srv := s.newHTTPServer(s.listenAddr, s.handler())
+	srv := s.newHTTPServer(s.listenAddr, s.hostAllowlist(s.handler()))
 
 	s.mu.Lock()
 	s.server = srv
@@ -312,6 +289,31 @@ func (s *Server) Serve(listener net.Listener) error {
 		return fmt.Errorf("proxy: serve: %w", err)
 	}
 	return nil
+}
+
+// hostAllowlist rejects requests whose Host header is not loopback or the host
+// of the configured public URL. A tunnel or tailscale serve forwards to
+// localhost, so without this a DNS-rebinding page could reach the API.
+func (s *Server) hostAllowlist(next http.Handler) http.Handler {
+	publicHost := ""
+	if u, err := url.Parse(strings.TrimSpace(s.resolveBaseURL)); err == nil {
+		publicHost = strings.ToLower(u.Hostname())
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+		switch {
+		case host == "localhost", host == "127.0.0.1", host == "::1":
+		case publicHost != "" && host == publicHost:
+		default:
+			writeError(w, http.StatusMisdirectedRequest, "host not allowed; set --public-url to the address you reach rampart serve at")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // newHTTPServer creates an *http.Server with standard timeouts.
@@ -337,9 +339,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// was installed, and do so before waiting for active handlers to drain.
 	s.stopCleanupOnce.Do(func() { close(s.stopCleanup) })
 
-	// Close SSE connections first so they don't block server shutdown.
-	// Without this, long-lived SSE clients keep the server alive past the deadline.
-	s.sse.Close()
 	// Stop the approval store's background cleanup goroutine and unblock any
 	// watchExpiry goroutines waiting on pending approvals.
 	s.approvals.Close()
@@ -363,37 +362,22 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/approvals", s.handleCreateApproval)
 	mux.HandleFunc("GET /v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("GET /v1/approvals/{id}", s.handleGetApproval)
-	mux.HandleFunc("GET /v1/approvals/{id}/resolve", s.handleApprovalLinkPage)
+	mux.HandleFunc("GET /v1/approvals/{id}/resolve", s.handleSignedLinkRedirect)
 	mux.HandleFunc("POST /v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("POST /v1/approvals/bulk-resolve", s.handleBulkResolve)
 	mux.HandleFunc("POST /v1/hosted-approvals/{auditID}/resolve", s.handleResolveHostedApproval)
-	mux.HandleFunc("GET /v1/rules/auto-allowed", s.handleGetAutoAllowed)
-	mux.HandleFunc("DELETE /v1/rules/auto-allowed/{name}", s.handleDeleteAutoAllowed)
 	mux.HandleFunc("POST /v1/rules/learn", s.handleLearnRule)
 	mux.HandleFunc("GET /v1/audit/events", s.handleAuditEvents)
-	mux.HandleFunc("GET /v1/audit/dates", s.handleAuditDates)
-	mux.HandleFunc("GET /v1/audit/export", s.handleAuditExport)
-	mux.HandleFunc("GET /v1/audit/stats", s.handleAuditStats)
-	mux.HandleFunc("GET /v1/events/stream", s.handleEventStream)
 	mux.HandleFunc("GET /v1/policy/summary", s.handlePolicySummary)
 	mux.HandleFunc("GET /v1/policies", s.handlePoliciesSnapshot)
 	mux.HandleFunc("POST /v1/policy/reload", s.handlePolicyReload)
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
-	mux.HandleFunc("POST /v1/test", s.handleTest)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	if s.metricsEnabled {
-		metricsHandler := MetricsHandler()
-		mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-			// Metrics contain global policy names and activity totals. Agent-scoped
-			// evaluation tokens must not gain cross-agent observability.
-			if !s.checkAdminAuth(w, r) {
-				return
-			}
-			metricsHandler.ServeHTTP(w, r)
-		})
-	}
-	mux.Handle("/dashboard", http.RedirectHandler("/dashboard/", http.StatusMovedPermanently))
-	mux.Handle("/dashboard/", http.StripPrefix("/dashboard/", dashboard.Handler()))
+	mux.HandleFunc("GET /{$}", s.handleApprovalsPage)
+	mux.HandleFunc("GET /approvals", s.handleApprovalsPage)
+	// The old dashboard URL is printed in docs and terminals; keep it working.
+	mux.Handle("/dashboard", http.RedirectHandler("/approvals", http.StatusMovedPermanently))
+	mux.Handle("/dashboard/", http.RedirectHandler("/approvals", http.StatusMovedPermanently))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

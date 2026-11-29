@@ -30,7 +30,6 @@ import (
 
 	ochardening "github.com/peg/rampart/internal/openclaw/hardening"
 	ocplugin "github.com/peg/rampart/internal/plugin/openclaw"
-	"github.com/peg/rampart/policies"
 )
 
 // openclawPluginDir is the well-known directory where the Rampart OpenClaw
@@ -129,7 +128,7 @@ func runSetupOpenClawPluginForServeURL(w io.Writer, errW io.Writer, requestedSer
 	}
 	fmt.Fprintln(w, "✓ Rampart plugin installed into OpenClaw")
 	fmt.Fprintln(w, "  Note: OpenClaw may warn about suspicious code patterns — this is a false positive.")
-	fmt.Fprintln(w, "  Rampart reads a local token file and talks to localhost:9090 only. See: https://docs.rampart.sh/integrations/openclaw#security-scanner")
+	fmt.Fprintln(w, "  Rampart reads a local token file and talks to localhost:9090 only. See: https://docs.rampart.sh/integrations/openclaw#security-scanner-note")
 
 	// 4. Preserve canonical tools.exec.mode or manage the legacy ask field.
 	if err := ensureOpenClawExecApprovalConfig(openclawBin, stateDir, configPath); err != nil {
@@ -171,7 +170,7 @@ func runSetupOpenClawPluginForServeURL(w io.Writer, errW io.Writer, requestedSer
 	fmt.Fprintln(w, "  Audit log:       ~/.rampart/audit/")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "  → Restart the gateway if it was not restarted automatically:  openclaw gateway restart")
-	fmt.Fprintln(w, "  → Run `rampart watch` to see policy decisions in real time")
+	fmt.Fprintln(w, "  → Run `rampart log --follow` to see policy decisions in real time")
 	fmt.Fprintln(w, "  → Run `rampart doctor` to verify your setup")
 
 	return nil
@@ -1439,29 +1438,15 @@ func restoreOpenClawExecAskFromReceipt(stateDir, configPath string) (bool, error
 	return true, nil
 }
 
-// installOpenClawPolicy copies the embedded openclaw.yaml policy to ~/.rampart/policies/.
+// installOpenClawPolicy turns on the built-in openclaw pack in policy-mode.yaml.
 func installOpenClawPolicy(w io.Writer, errW io.Writer) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("resolve home: %w", err)
+	if err := moveAsideBuiltInCopies(w, false); err != nil {
+		return err
 	}
-
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	if err := os.MkdirAll(policyDir, 0o700); err != nil {
-		return fmt.Errorf("create policy dir: %w", err)
+	if err := recordBuiltInPolicy("", "openclaw"); err != nil {
+		return fmt.Errorf("enable OpenClaw policy profile: %w", err)
 	}
-
-	policyData, err := policies.Profile("openclaw")
-	if err != nil {
-		return fmt.Errorf("load embedded openclaw.yaml: %w", err)
-	}
-
-	destPath := filepath.Join(policyDir, "openclaw.yaml")
-	if err := atomicWritePrivateFile(destPath, versionStampedPolicyContent(policyData)); err != nil {
-		return fmt.Errorf("write %s: %w", destPath, err)
-	}
-
-	fmt.Fprintf(w, "✓ OpenClaw policy profile installed at %s\n", destPath)
+	fmt.Fprintf(w, "✓ Policy: %s\n", describeBuiltInPolicy())
 	return nil
 }
 

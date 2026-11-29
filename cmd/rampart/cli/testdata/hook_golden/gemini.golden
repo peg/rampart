@@ -1,0 +1,72 @@
+### allow
+--- stdout
+{}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### deny
+--- stdout
+{"decision":"deny","reason":"Rampart: golden deny"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask
+--- stdout
+{"decision":"deny","reason":"Rampart: golden ask; approval requires a running Rampart service (`rampart serve`)"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_audit
+--- stdout
+{"decision":"deny","reason":"Rampart: golden audited ask; approval requires a running Rampart service (`rampart serve`)"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_headless_only
+--- stdout
+{"decision":"deny","reason":"Rampart: golden headless ask; approval requires a running Rampart service (`rampart serve`)"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### monitor_deny
+--- stdout
+{}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### post_block
+--- stdout
+{"decision":"deny","reason":"Rampart: golden response"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### invalid_input
+--- stdout
+{"decision":"deny","reason":"Rampart: parse failure: invalid character 'n' looking for beginning of object key string"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### invalid_input_monitor
+--- stdout
+{}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+

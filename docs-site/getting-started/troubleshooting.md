@@ -1,210 +1,114 @@
 ---
 title: Troubleshooting
-description: "Find the next step for Rampart installation, policy, approval, and integration problems, or share a minimal redacted bug report."
+description: "Fix common problems with rampart launch, local model servers, hooks that do not fire, and unexpected denials."
 ---
 
 # Troubleshooting
 
-Start with the symptom you can observe. A policy test, an installed hook, and
-an agent actually invoking that hook establish different things.
-
-- [The CLI is not found](#rampart-command-not-found)
-- [Commands are not blocked](#commands-not-blocked)
-- [Expected work is blocked](#everything-blocked)
-- [Claude Code reports a hook error](#hook-error-startup)
-- [OpenClaw is not protected](#openclaw-plugin-not-intercepting-tool-calls)
-- [Report a problem](#still-stuck)
-
-## First checks
+Start here:
 
 ```bash
-rampart version
-rampart doctor
-rampart verify --all
+rampart doctor        # what is installed and configured
+rampart verify --all  # safe test calls through each configured agent
+rampart status        # mode and today's decisions
 ```
 
-Read these results locally. `doctor` inspects configuration; `verify` checks
-the supported configured boundaries that have an active verifier, without a
-model request. `adapter_verified` does not prove that an authenticated host
-invoked its hooks. Use the [support matrix](support-matrix.md) to interpret the
-result for your integration. You do not need to publish the complete output
-to [report a problem](#still-stuck).
+`verify` never runs the test commands and never calls a model. A pass means
+the hook is installed and Rampart answers it correctly, not that the running
+agent loaded it.
 
-## `rampart: command not found` {#rampart-command-not-found}
+## `rampart launch` problems
 
-Open a new terminal after installation. If the command is still missing, check
-the install method in the [installation guide](installation.md).
+**`no model server answered at <url>`**, a wrong port, or a model that does
+not call tools: see [Local model troubleshooting](../local-models/troubleshooting.md).
 
-**Homebrew:** check that the package is installed, then link its executable:
+**`` `ollama` was not found on PATH ``.** Claude Code and OpenCode launch
+through Ollama unless you pass `--base-url`. Install Ollama, or point
+`--base-url` at llama.cpp or LM Studio.
 
-```bash
-brew list rampart
-brew link rampart
-```
+**`--base-url is not supported for opencode`.** OpenCode reads its provider
+from `opencode.json`. Add the provider there, run `rampart setup opencode`,
+and start `opencode` yourself.
 
-**Go install:** add Go's bin directory to this shell's `PATH`:
+**`Claude Code was not found; install it first`.** Launch protects an agent
+that is already installed. Install it, then rerun.
 
-```bash
-export PATH="$(go env GOPATH)/bin:$PATH"
-rampart version
-```
+**`Claude Code's sandbox needs bubblewrap and socat`.** On Linux, install them
+(`sudo apt install bubblewrap socat`) or pass `--no-sandbox`.
 
-If that works, add the export to the appropriate startup file for your shell.
-The Unix installer normally uses `~/.local/bin`; the Windows installer uses
-`~/.rampart/bin`. Use the path reported by your installer if you chose a custom
-location. Avoid replacing an unrelated executable or symlink to fix `PATH`.
+**`Codex needs you to trust Rampart's hooks once`.** Codex skips hooks you
+have not reviewed. Run `codex`, type `/hooks`, trust the Rampart entries, quit,
+and rerun the launch command it printed.
 
-## Commands aren't being blocked {#commands-not-blocked}
+**`refusing to start <agent>`.** A protection check failed. The lines above
+it say which. Run `rampart verify <agent>` for details, fix that, and rerun.
 
-!!! warning "Suspected security bypass?"
-    If a covered action can bypass a deny rule, follow the private reporting
-    route in [SECURITY.md](https://github.com/peg/rampart/blob/main/SECURITY.md).
-    Do not post bypass details in a public issue or execute a destructive
-    command to demonstrate the problem.
+## The agent's commands are not checked {#commands-not-blocked}
 
-### 1. Check the configured integration {#1-are-hooks-installed}
+Ask the agent to run `echo rampart-canary`. Rampart denies it on purpose. If
+it runs:
 
-Use `rampart doctor` and `rampart verify --all` first. If an owned integration
-is missing or stale, refresh the agent you use, for example:
+1. Run `rampart protect <agent>` again, then restart the agent.
+2. Codex: trust the hooks in `/hooks` (see above).
+3. Cline CLI: do not use `--yolo`; it turns hooks off.
+4. Run `rampart doctor` and read what it reports for that agent.
 
-```bash
-rampart protect claude-code
-```
+!!! warning "Found a way around a deny rule?"
+    Report it privately as described in
+    [SECURITY.md](https://github.com/peg/rampart/blob/main/SECURITY.md), not in
+    a public issue.
 
-Follow the agent's restart or hook-enablement instructions. Check its
-[integration guide](../integrations/index.md) for coverage, host failure
-behavior and modes that disable hooks. An installed adapter alone does not
-establish interception.
+## Something I need is blocked {#everything-blocked}
 
-### 2. Check the policy you intended to load {#2-is-your-policy-loading}
-
-Run diagnostics against the specific policy file you are investigating:
+Read the denial reason, then ask Rampart which rule matched:
 
 ```bash
-rampart policy lint ./policy.yaml
-rampart --config ./policy.yaml policy explain "git status"
-```
-
-Replace the example filename with your policy. These diagnostics inspect that
-file; they do not prove the host or service loaded it. Check the integration's
-configured policy location and any project policies or service overrides in
-the [configuration guide](configuration.md).
-
-### 3. Test the represented action {#3-does-your-rule-actually-match}
-
-```bash
-rampart --config ./policy.yaml test "git status"
-rampart --config ./policy.yaml test --tool read "/etc/shadow"
-```
-
-These commands evaluate the supplied text. They do not execute `git status`
-or read `/etc/shadow`. Match the tool class and action that the integration
-actually exposes. For agent- or session-scoped rules, use the corresponding
-`--agent` and `--session` options on `policy explain`.
-
-If the local result differs from your expectation, inspect the matching rule,
-its scope and its pattern syntax. See [testing policies](../guides/testing-policies.md)
-and the [policy schema](../reference/policy-schema.md). If policy tests pass but
-the host behaves differently, investigate the configured integration boundary.
-
-## Everything is blocked {#everything-blocked}
-
-Read the denial reason before changing policy. A default-deny policy needs
-explicit allowances for intended work; a matched deny rule takes precedence
-over an allow rule. Configuration, service or approval failures can also block
-an action.
-
-Use `policy explain` with the relevant policy and a harmless example of the
-intended action. Correct the narrow rule or configuration problem, then test
-both an expected allowance and an expected denial. Keep unrelated protections
-in place. The [policy customization guide](../guides/customizing-policy.md)
-explains scopes and rule precedence.
-
-If an approval cannot be completed, check the integration's supported approval
-flow. After upgrading, read the [approval-state and OpenClaw review notes](upgrade.md#approval-state-and-openclaw-review)
-before restoring old state or retrying an oversized native approval.
-
-## Hook error on Claude Code startup {#hook-error-startup}
-
-First confirm `rampart version` works in the environment that launches Claude
-Code. After moving or upgrading the binary, refresh the owned hook configuration:
-
-```bash
-rampart protect claude-code
-rampart doctor
-```
-
-Restart Claude Code if it requests that. If an error remains, check the
-[Claude Code guide](../integrations/claude-code.md) and record only the short
-relevant error for a report. You do not need to share your full settings file.
-
-## How do I uninstall? {#uninstall}
-
-Use the [uninstall guide](uninstall.md) for your integration and install method.
-Removing hooks, removing the binary, and deleting policies or audit history are
-separate choices. Keep the data you need before choosing the optional cleanup.
-
-## How do I check if it's working? {#check-working}
-
-Run the [first checks](#first-checks), then follow your integration's evidence
-level in the [support matrix](support-matrix.md). For policy-only examples:
-
-```bash
-rampart test "git status"
+rampart policy explain "npm install example"
 rampart test --tool read "/etc/shadow"
 ```
 
-A local policy result does not establish that every action in an allowed
-process is intercepted. See the [threat model](../reference/threat-model.md)
-for the boundary's limits.
+Neither command runs anything. If an `ask` rule keeps prompting for a command
+you trust, `rampart allow "npm install *"` adds a rule. A deny rule still wins
+over an allow. See [How policy works](../features/policy-engine.md#your-own-policy-files).
 
-## OpenClaw plugin not intercepting tool calls
-
-Inspect the installed plugin and Rampart configuration:
+To check a policy file you wrote:
 
 ```bash
-openclaw plugins list
-rampart doctor
+rampart policy check ./policy.yaml
+rampart --config ./policy.yaml test "git status"
 ```
 
-The plugin's component version may differ from the Rampart CLI patch version.
-For supported OpenClaw versions, repair owned state and run its verifier with:
+## Claude Code reports a hook error {#hook-error-startup}
+
+Check `rampart version` works in the shell that starts Claude Code. After
+moving or upgrading the binary, refresh the hooks:
 
 ```bash
-rampart protect openclaw
+rampart protect claude-code
 ```
 
-Use `rampart protect openclaw --reinstall` if you need to replace the bundled
-plugin files. Follow the [OpenClaw guide](../integrations/openclaw.md) for version
-requirements and restart behavior. An OpenClaw upgrade can require its own
-[configuration migration](upgrade.md#approval-state-and-openclaw-review)
-before protection succeeds.
+## `rampart: command not found` {#rampart-command-not-found}
 
-**Service unavailable:** managed OpenClaw protection installs an empty
-`failOpenTools` list, so tool calls block when the Rampart service is unavailable.
-An operator can explicitly opt tools into degraded fail-open behavior; do not
-assume that a routine tool is exempt by default. Check `rampart status` and the
-configured service URL. If you manage the service separately, restart it with
-its existing service configuration. For manual background mode, the supported
-command is `rampart serve --background`.
+Open a new terminal. Then check where your install method put the binary:
 
-## Still stuck?
+- Homebrew: `brew list peg/tap/rampart`
+- Script: `/usr/local/bin` or `~/.local/bin`
+- Windows: `~\.rampart\bin`
+- Go: `$(go env GOPATH)/bin`, which must be on your `PATH`
 
-For a non-security bug or confusing setup step, [check existing issues](https://github.com/peg/rampart/issues)
-and send a short report. The form asks for:
+## OpenClaw is not protected
 
-- Rampart and agent/integration versions, plus OS and architecture.
-- The install or setup step where you got stuck.
-- What you expected and what happened instead.
-- The smallest harmless, redacted reproduction you can share, if available.
+Run `rampart protect openclaw` (add `--reinstall` to replace the plugin
+files), then `openclaw plugins list`. OpenClaw blocks tool calls while the
+Rampart service is down; check `rampart status`. See [OpenClaw](../integrations/openclaw.md).
 
-[Report a non-security bug](https://github.com/peg/rampart/issues/new?template=bug-report.yml){ .md-button .md-button--primary }
+## Still stuck? {#still-stuck}
 
-Reports are public. Use synthetic filenames and inputs; omit credentials,
-personal paths, full logs, configuration files, prompts, sessions and memories.
-A short redacted error is enough to start. If you cannot reduce the problem
-safely, describe the step that fails without attaching private data.
+[Search existing issues](https://github.com/peg/rampart/issues), or open a
+short report with your Rampart and agent versions, OS, the step that failed,
+and the error message.
 
-For a suspected bypass, exposed secret or other vulnerability, use the private
-contact in [SECURITY.md](https://github.com/peg/rampart/blob/main/SECURITY.md)
-instead of the public form.
+[Report a bug](https://github.com/peg/rampart/issues/new?template=bug-report.yml){ .md-button .md-button--primary }
+
+Reports are public. Leave out credentials, private paths, full logs, prompts
+and config files.

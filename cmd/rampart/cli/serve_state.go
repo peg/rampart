@@ -29,17 +29,13 @@ const (
 )
 
 // writeServeState writes the serve state to ~/.rampart/serve.state.
-func writeServeState(dir string, port, pid int, tls bool) error {
-	scheme := "http"
-	if tls {
-		scheme = "https"
-	}
+func writeServeState(dir string, port, pid int) error {
 	executable, _ := os.Executable()
 	if executable != "" {
 		executable, _ = filepath.Abs(executable)
 	}
 	state := serveState{
-		URL:        fmt.Sprintf("%s://localhost:%d", scheme, port),
+		URL:        fmt.Sprintf("http://localhost:%d", port),
 		Port:       port,
 		PID:        pid,
 		Started:    time.Now().UTC().Format(time.RFC3339),

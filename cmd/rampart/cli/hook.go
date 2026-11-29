@@ -8,11 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -66,46 +66,6 @@ type hookDecision struct {
 	UpdatedToolOutput        any    `json:"updatedToolOutput,omitempty"`
 }
 
-// clineHookInput is the JSON sent by Cline on stdin for PreToolUse hooks.
-type clineHookInput struct {
-	ClineVersion   string           `json:"clineVersion"`
-	HookName       string           `json:"hookName"`
-	Timestamp      string           `json:"timestamp"`
-	TaskID         string           `json:"taskId"`
-	WorkspaceRoots []string         `json:"workspaceRoots"`
-	PreToolUse     *clineToolUse    `json:"preToolUse"`
-	PostToolUse    *clineToolUse    `json:"postToolUse"`
-	ToolCall       *clineToolRecord `json:"tool_call"`
-	ToolResult     *clineToolRecord `json:"tool_result"`
-}
-
-// clineToolUse represents tool usage in Cline's format.
-type clineToolUse struct {
-	// ToolName is emitted by current Cline editor and CLI hosts. Tool is kept
-	// for compatibility with releases that used the shorter field name.
-	Tool       string         `json:"tool"`
-	ToolName   string         `json:"toolName"`
-	Parameters map[string]any `json:"parameters"`
-	Result     any            `json:"result,omitempty"`
-}
-
-// clineToolRecord is the lossless current Cline CLI tool_call/tool_result
-// record. The parallel preToolUse/postToolUse parameters stringify nested
-// values, so Rampart prefers this record when both representations are present.
-type clineToolRecord struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Input  any    `json:"input,omitempty"`
-	Output any    `json:"output,omitempty"`
-}
-
-// clineHookOutput is the JSON response for Cline hooks.
-type clineHookOutput struct {
-	Cancel              bool   `json:"cancel"`
-	ContextModification string `json:"contextModification,omitempty"`
-	ErrorMessage        string `json:"errorMessage,omitempty"`
-}
-
 // hookParseResult holds the parsed hook input including optional response data.
 type hookParseResult struct {
 	Tool          string
@@ -127,6 +87,83 @@ type gitContext struct {
 	root    string // absolute git root path e.g. "/home/user/projects/myapp"
 }
 
+// hookAdapter is one host's hook protocol: how its stdin payload becomes a
+// tool call and how a decision is written back. Adding a host is one entry
+// in hookAdapters plus a hook_<host>.go file with its parser and formatter.
+type hookAdapter struct {
+	format string // --format value; installed hooks pass it, so never rename one
+	help   string
+	parse  func(io.Reader) (*hookParseResult, error)
+	output func(io.Writer, hookResult) error
+	// nativeDefer is set when the host tells "no decision" (its own
+	// permissions apply) apart from an explicit allow. Other hosts get
+	// hookAllow in place of hookDefer.
+	nativeDefer bool
+	// externalApproval is set when the host has no ask prompt Rampart can
+	// trigger: ask decisions wait on the rampart serve approval queue.
+	externalApproval bool
+	approvalNotice   string // appended to the queued approval's message
+	// askRefusal, when set, denies every ask decision with this reason.
+	askRefusal string
+}
+
+// hookResult is a decision ready to be written in a host's protocol.
+type hookResult struct {
+	decision          hookDecisionType
+	isPost            bool
+	reason            string
+	command           string
+	updatedToolOutput any
+	suggestions       []string
+}
+
+// hookAdapters lists every --format value. The first entry is the default.
+var hookAdapters = []hookAdapter{
+	{format: "claude-code", help: "Claude Code integration", parse: parseClaudeCodeInput, output: outputClaudeCodeHookResult, nativeDefer: true},
+	{format: "codex", help: "Codex CLI, IDE, and desktop lifecycle hooks", parse: parseCodexInput, output: reasonOnly(outputCodexHookResult), externalApproval: true, approvalNotice: codexApprovalScopeNotice},
+	{format: "cline", help: "Cline editor and CLI integration", parse: parseClineInput, output: outputClineHookResult},
+	{format: "gemini", help: "Gemini CLI lifecycle hooks", parse: parseGeminiInput, output: reasonOnly(outputGeminiHookResult), externalApproval: true},
+	{format: "antigravity", help: "Antigravity CLI and IDE PreToolUse hooks", parse: parseAntigravityInput, output: reasonOnly(outputAntigravityHookResult)},
+	{format: "copilot", help: "GitHub Copilot CLI and VS Code agent hooks", parse: parseCopilotInput, output: reasonOnly(outputCopilotHookResult)},
+	{format: "cursor", help: "Cursor Agent and Cmd+K preToolUse hooks", parse: parseCursorInput, output: reasonOnly(outputCursorHookResult), externalApproval: true},
+	{format: "opencode", help: "Experimental OpenCode V1 pre-tool plugin", parse: parseOpenCodeInput, output: reasonOnly(outputOpenCodeHookResult),
+		askRefusal: "OpenCode approval-required actions are refused; no Rampart approval bridge is installed"},
+}
+
+// reasonOnly adapts a formatter that needs only the decision and reason.
+func reasonOnly(format func(io.Writer, hookDecisionType, string) error) func(io.Writer, hookResult) error {
+	return func(w io.Writer, r hookResult) error { return format(w, r.decision, r.reason) }
+}
+
+func findHookAdapter(format string) (hookAdapter, bool) {
+	for _, adapter := range hookAdapters {
+		if adapter.format == format {
+			return adapter, true
+		}
+	}
+	return hookAdapter{}, false
+}
+
+func hookFormats() []string {
+	formats := make([]string, len(hookAdapters))
+	for i, adapter := range hookAdapters {
+		formats[i] = adapter.format
+	}
+	return formats
+}
+
+func hookFormatHelp() string {
+	var b strings.Builder
+	for i, adapter := range hookAdapters {
+		def := ""
+		if i == 0 {
+			def = " (default)"
+		}
+		fmt.Fprintf(&b, "  --format %s%s: %s\n", adapter.format, def, adapter.help)
+	}
+	return b.String()
+}
+
 func readBoundedHookInput(reader io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, maxHookInputBytes+1))
 	if err != nil {
@@ -135,7 +172,8 @@ func readBoundedHookInput(reader io.Reader) ([]byte, error) {
 	if len(data) > maxHookInputBytes {
 		return nil, fmt.Errorf("hook: stdin exceeds %d-byte limit", maxHookInputBytes)
 	}
-	return data, nil
+	// Windows PowerShell 5.1 prefixes piped text with a UTF-8 byte order mark.
+	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), nil
 }
 
 // normalizeHookStringAliases validates every representation of a
@@ -274,58 +312,69 @@ func deriveGitContext() gitContext {
 }
 
 func deriveGitContextAt(workDir string) gitContext {
+	root, branch := gitRepoAt(workDir)
 	if s := strings.TrimSpace(os.Getenv("RAMPART_SESSION")); s != "" {
-		root, _ := gitRevParseTopLevelAt(workDir)
 		return gitContext{session: s, root: root}
 	}
-	root, branch, err := gitRevParseContextAt(workDir)
-	if err != nil {
-		// An initialized repository can have a root before HEAD resolves (for
-		// example, before its first commit). Preserve project-policy discovery in
-		// that case; ordinary repositories stay on the single-process fast path.
-		root, err = gitRevParseTopLevelAt(workDir)
-		branch = ""
-	}
-	if err != nil || root == "" {
+	if root == "" {
 		return gitContext{}
 	}
-	repo := filepath.Base(root)
-	if branch == "" || branch == "HEAD" {
+	if branch == "" {
 		branch = "detached"
 	}
-	return gitContext{session: repo + "/" + branch, root: root}
+	return gitContext{session: filepath.Base(root) + "/" + branch, root: root}
 }
 
-func gitRevParseContextAt(workDir string) (string, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	args := []string{"rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"}
-	if strings.TrimSpace(workDir) != "" {
-		args = append([]string{"-C", workDir}, args...)
+// gitRepoAt finds the repository containing workDir (default: the current
+// directory) and its checked-out branch by reading .git and HEAD, the way
+// `git rev-parse --show-toplevel --abbrev-ref HEAD` would. A hook runs on
+// every tool call, and starting git costs more than the rest of the hook,
+// especially on Windows. The branch is "" for a detached HEAD.
+func gitRepoAt(workDir string) (root, branch string) {
+	dir := workDir
+	if strings.TrimSpace(dir) == "" {
+		dir, _ = os.Getwd()
 	}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return "", "", err
+		return "", ""
 	}
-	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != 2 {
-		return "", "", fmt.Errorf("git context returned %d lines", len(lines))
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
 	}
-	return lines[0], strings.TrimSpace(lines[1]), nil
-}
-
-func gitRevParseTopLevelAt(workDir string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	args := []string{"rev-parse", "--show-toplevel"}
-	if strings.TrimSpace(workDir) != "" {
-		args = append([]string{"-C", workDir}, args...)
+	for {
+		dotGit := filepath.Join(dir, ".git")
+		if info, err := os.Stat(dotGit); err == nil {
+			gitDir := dotGit
+			if !info.IsDir() {
+				// Worktrees and submodules: ".git" holds "gitdir: <path>".
+				data, err := os.ReadFile(dotGit)
+				target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+				if err != nil || !ok {
+					return "", ""
+				}
+				gitDir = strings.TrimSpace(target)
+				if !filepath.IsAbs(gitDir) {
+					gitDir = filepath.Join(dir, gitDir)
+				}
+			}
+			head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+			if err != nil {
+				return "", ""
+			}
+			ref, _ := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
+			branch, _ = strings.CutPrefix(ref, "refs/heads/")
+			if branch == ref {
+				branch = "" // detached HEAD holds a commit hash
+			}
+			return dir, branch
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", ""
+		}
+		dir = parent
 	}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
-	if err != nil || len(out) == 0 {
-		return "", err
-	}
-	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 // sessionStateDir returns the directory used for per-session state files.
@@ -351,7 +400,7 @@ func hookCallCountStatePath() (string, error) {
 // isServeRunning checks if rampart serve is actually running by hitting the healthz endpoint.
 // Returns true if serve responds within the timeout, false otherwise.
 // This is used for require_approval fallback: if serve isn't running, we fall back to
-// native ask prompts instead of hanging on a dashboard approval that will never come.
+// native ask prompts instead of waiting on a queued approval nobody can resolve.
 func isServeRunning(serveURL string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -373,15 +422,7 @@ func newHookCmd(opts *rootOptions) *cobra.Command {
 		Long: `Integrates with AI agent hook systems for native policy enforcement.
 
 Supports multiple formats:
-  --format claude-code (default): Claude Code integration
-  --format codex: Codex CLI, IDE, and desktop lifecycle hooks
-  --format cline: Cline editor and CLI integration
-  --format gemini: Gemini CLI lifecycle hooks
-  --format antigravity: Antigravity CLI and IDE PreToolUse hooks
-  --format copilot: GitHub Copilot CLI and VS Code agent hooks
-  --format cursor: Cursor Agent and Cmd+K preToolUse hooks
-  --format opencode: Experimental OpenCode V1 pre-tool plugin
-
+` + hookFormatHelp() + `
 Claude Code setup (add to ~/.claude/settings.json):
 {
   "hooks": {
@@ -408,12 +449,10 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 			// return the integration's protocol-shaped deny response.
 			rampartDirErr := ensureDefaultRampartDirAccessible()
 
-			if mode != "enforce" && mode != "monitor" && mode != "audit" {
-				return fmt.Errorf("hook: invalid mode %q (must be enforce, monitor, or audit)", mode)
+			if err := validateHookOptions(mode, format); err != nil {
+				return err
 			}
-			if format != "claude-code" && format != "codex" && format != "cline" && format != "gemini" && format != "antigravity" && format != "copilot" && format != "cursor" && format != "opencode" {
-				return fmt.Errorf("hook: invalid format %q (must be claude-code, codex, cline, gemini, antigravity, copilot, cursor, or opencode)", format)
-			}
+			adapter, _ := findHookAdapter(format)
 
 			// Read the protocol payload before any local setup which might fail. That
 			// lets enforce mode return the host's correct pre- or post-tool control
@@ -435,11 +474,17 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				return outputHookResult(cmd, format, hookDeny, false, reason, "")
 			}
 
-			if rampartDirErr != nil {
+			// setupFailure fails closed through the host protocol in enforce
+			// mode; in monitor and audit mode the error is returned instead.
+			setupFailure := func(reason string, err error) error {
 				if mode == "enforce" {
-					return outputEnforceFailure("Rampart data directory is inaccessible; refusing host data until permissions are repaired")
+					return outputEnforceFailure(reason)
 				}
-				return fmt.Errorf("hook: prepare Rampart data directory: %w", rampartDirErr)
+				return err
+			}
+
+			if rampartDirErr != nil {
+				return setupFailure("Rampart data directory is inaccessible; refusing host data until permissions are repaired", fmt.Errorf("hook: prepare Rampart data directory: %w", rampartDirErr))
 			}
 
 			// Derive repository identity after parsing so a host-provided working
@@ -451,36 +496,24 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 			serveAutoDiscovered := serveURL == ""
 			resolvedServeURL, resolveErr := resolveServeURLStrict(serveURL, fmt.Sprintf("http://localhost:%d", defaultServePort))
 			if resolveErr != nil {
-				if mode == "enforce" {
-					return outputEnforceFailure("Rampart config error; refusing host data until configuration is fixed")
-				}
-				return fmt.Errorf("hook: resolve serve URL: %w", resolveErr)
+				return setupFailure("Rampart config error; refusing host data until configuration is fixed", fmt.Errorf("hook: resolve serve URL: %w", resolveErr))
 			}
 			serveURL = resolvedServeURL
 			serveToken, _, tokenErr := resolveTokenForEndpoint(serveURL, "")
 			if tokenErr != nil {
-				if mode == "enforce" {
-					return outputEnforceFailure("Rampart credential endpoint is unsafe; refusing host data until configuration is fixed")
-				}
-				return fmt.Errorf("hook: resolve serve credentials: %w", tokenErr)
+				return setupFailure("Rampart credential endpoint is unsafe; refusing host data until configuration is fixed", fmt.Errorf("hook: resolve serve credentials: %w", tokenErr))
 			}
 
 			// Resolve audit directory
 			if auditDir == "" {
 				home, err := os.UserHomeDir()
 				if err != nil {
-					if mode == "enforce" {
-						return outputEnforceFailure("Rampart cannot resolve its data directory; refusing host data")
-					}
-					return fmt.Errorf("hook: resolve home: %w", err)
+					return setupFailure("Rampart cannot resolve its data directory; refusing host data", fmt.Errorf("hook: resolve home: %w", err))
 				}
 				auditDir = filepath.Join(home, ".rampart", "audit")
 			}
 			if err := os.MkdirAll(auditDir, 0o700); err != nil {
-				if mode == "enforce" {
-					return outputEnforceFailure("Rampart audit storage is unavailable; refusing host data")
-				}
-				return fmt.Errorf("hook: create audit dir: %w", err)
+				return setupFailure("Rampart audit storage is unavailable; refusing host data", fmt.Errorf("hook: create audit dir: %w", err))
 			}
 
 			// Stdout is the hook protocol response. Stderr is also treated as a hook
@@ -516,10 +549,7 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				audit.WithLogger(logger),
 			)
 			if err != nil {
-				if mode == "enforce" {
-					return outputEnforceFailure("Rampart audit storage is unavailable; refusing host data")
-				}
-				return fmt.Errorf("hook: open audit trail: %w", err)
+				return setupFailure("Rampart audit storage is unavailable; refusing host data", fmt.Errorf("hook: open audit trail: %w", err))
 			}
 			defer auditSink.Close()
 			appendAudit := audit.NewRedactingSink(auditSink).Write
@@ -531,28 +561,7 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 			if readErr != nil {
 				err = readErr
 			} else {
-				inputReader := bytes.NewReader(input)
-				switch format {
-				case "claude-code":
-					parsed, err = parseClaudeCodeInput(inputReader, logger)
-				case "codex":
-					parsed, err = parseCodexInput(inputReader)
-				case "cline":
-					parsed, err = parseClineInput(inputReader, logger)
-				case "gemini":
-					parsed, err = parseGeminiInput(inputReader)
-				case "antigravity":
-					parsed, err = parseAntigravityInput(inputReader)
-				case "copilot":
-					parsed, err = parseCopilotInput(inputReader)
-				case "cursor":
-					parsed, err = parseCursorInput(inputReader)
-				case "opencode":
-					parsed, err = parseOpenCodeInput(inputReader)
-				default:
-					// Should be unreachable — format is validated above.
-					return fmt.Errorf("hook: unhandled format %q", format)
-				}
+				parsed, err = adapter.parse(bytes.NewReader(input))
 			}
 			if err == nil && parsed != nil && parsed.WorkDir != "" {
 				gitCtx = deriveGitContextAt(parsed.WorkDir)
@@ -579,10 +588,9 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				// permissions still apply.
 				outcome := "allow"
 				hookOutcome := hookDefer // no host decision: Claude Code's own permissions still apply
-				isPost, rawResponse := hookPayloadPhase(format, input)
 				if mode == "enforce" {
 					outcome = "deny"
-					if isPost {
+					if inputIsPost {
 						hookOutcome = hookBlock
 					} else {
 						hookOutcome = hookDeny
@@ -609,62 +617,30 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 					cmd,
 					format,
 					hookOutcome,
-					isPost,
+					inputIsPost,
 					fmt.Sprintf("parse failure: %v", err),
 					"",
-					redactClaudeToolOutput(rawResponse),
+					redactClaudeToolOutput(inputRawResponse),
 				)
 			}
 
 			// Load policies only after parsing the host context, so a project policy
 			// is selected from the tool call's repository rather than Rampart's
 			// process working directory.
-			policyPath, repoPolicyPath, cleanupPolicy, err := resolveHookPolicyPath(cmd, opts.configPath)
+			if configDir == "" && !isExplicitConfig(cmd, opts.configPath) {
+				moveAsideBuiltInCopiesForHook(logger)
+			}
+			store, cleanupPolicy, err := hookPolicyStore(cmd, opts.configPath, configDir, gitCtx.root, logger)
 			if err != nil {
 				if mode == "enforce" {
+					if errors.Is(err, errProjectPolicyUnreadable) {
+						return outputEnforceFailure("Rampart cannot inspect the repository policy; refusing host data")
+					}
 					return outputEnforceFailure("Rampart policy configuration is unavailable; refusing host data")
 				}
 				return err
 			}
 			defer cleanupPolicy()
-
-			var store engine.PolicyStore
-			effectiveDir := configDir
-			if effectiveDir == "" {
-				if home, hErr := os.UserHomeDir(); hErr == nil {
-					defaultDir := filepath.Join(home, ".rampart", "policies")
-					if _, sErr := os.Stat(defaultDir); sErr == nil {
-						effectiveDir = defaultDir
-					}
-				}
-			}
-			if effectiveDir != "" {
-				store = engine.NewMultiStore(policyPath, effectiveDir, logger)
-			} else {
-				store = engine.NewFileStore(policyPath)
-			}
-
-			// A repository-local rampart.yaml that Rampart discovered itself is
-			// layered as a project policy rather than used as the baseline, so the
-			// engine's "a project policy cannot weaken a global default" invariant
-			// applies to it and it can only tighten the shipped standard.
-			if repoPolicyPath != "" && os.Getenv("RAMPART_NO_PROJECT_POLICY") == "" {
-				logger.Debug("hook: layering repository policy", "path", repoPolicyPath)
-				store = engine.NewLayeredStore(store, repoPolicyPath, logger)
-			}
-
-			if gitCtx.root != "" && os.Getenv("RAMPART_NO_PROJECT_POLICY") == "" {
-				candidate := filepath.Join(gitCtx.root, ".rampart", "policy.yaml")
-				if _, statErr := os.Stat(candidate); statErr == nil {
-					logger.Debug("hook: loading project policy", "path", candidate)
-					store = engine.NewLayeredStore(store, candidate, logger)
-				} else if !os.IsNotExist(statErr) {
-					if mode == "enforce" {
-						return outputEnforceFailure("Rampart cannot inspect the repository policy; refusing host data")
-					}
-					return fmt.Errorf("hook: inspect project policy %s: %w", candidate, statErr)
-				}
-			}
 
 			eng, err := engine.New(store, logger)
 			if err != nil {
@@ -674,6 +650,10 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				// Bash/PreToolUse hook.
 				if mode == "enforce" {
 					logger.Warn("hook: create engine", "error", err)
+					var selErr *policySelectionError
+					if errors.As(err, &selErr) {
+						return outputEnforceFailure(fmt.Sprintf("Rampart cannot read %s (%v); refusing host data until it is fixed", selErr.path, selErr.err))
+					}
 					return outputEnforceFailure("Rampart policy configuration error; refusing host data until policy is fixed")
 				}
 				return fmt.Errorf("hook: create engine: %w", err)
@@ -724,7 +704,7 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 					"Do not attempt alternative approaches or workarounds — " +
 					"if an operation is restricted, report it to the user and stop.\n\n" +
 					"To diagnose: run `" + explainCmd + "` to see which policy applies, " +
-					"or `rampart watch` to view the live audit log. " +
+					"or `rampart log` to see recent decisions. " +
 					"To allow this operation, update the policy at ~/.rampart/policies/ — " +
 					"see https://docs.rampart.sh/getting-started/troubleshooting/ for guidance."
 
@@ -897,15 +877,9 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 					)
 
 					// Best-effort: if this ask was mirrored to serve, mark it approved so
-					// dashboard/watch pending state resolves with the user's decision.
+					// `rampart pending` and the approvals page show the user's decision.
 					if ask != nil && ask.Audit && ask.AuditApprovalID != "" && serveURL != "" && isServeRunning(serveURL) {
-						approvalClient := &hookApprovalClient{
-							serveURL:       strings.TrimRight(serveURL, "/"),
-							token:          serveToken,
-							logger:         logger,
-							autoDiscovered: serveAutoDiscovered,
-							errWriter:      cmd.ErrOrStderr(),
-						}
+						approvalClient := newHookApprovalClient(serveURL, serveToken, serveAutoDiscovered, logger, cmd.ErrOrStderr())
 						resolveCtx, cancelResolve := context.WithTimeout(cmd.Context(), 400*time.Millisecond)
 						_ = approvalClient.resolveAskAuditCtx(resolveCtx, ask.AuditApprovalID, true, "hook-posttooluse")
 						cancelResolve()
@@ -935,25 +909,19 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 					)
 				}
 				return outputHookResult(cmd, format, hookDeny, false, reasonMsg, cmdStr, decision.Suggestions...)
-			case engine.ActionAsk:
-				if format == "opencode" {
-					return outputHookResult(cmd, format, hookDeny, false, "OpenCode approval-required actions are refused; no Rampart approval bridge is installed", cmdStr)
+			case engine.ActionAsk, engine.ActionRequireApproval:
+				if adapter.askRefusal != "" {
+					return outputHookResult(cmd, format, hookDeny, false, adapter.askRefusal, cmdStr)
 				}
-				if format == "codex" || format == "gemini" || format == "cursor" {
+				if adapter.externalApproval {
 					return resolveExternalHookApproval(cmd, format, call, reasonMsg, serveURL, serveToken, serveAutoDiscovered, logger)
 				}
-				if decision.HeadlessOnly {
+				approvalClient := newHookApprovalClient(serveURL, serveToken, serveAutoDiscovered, logger, cmd.ErrOrStderr())
+				if decision.Action == engine.ActionAsk && decision.HeadlessOnly {
 					// Hosts such as Claude Code treat a hook error exit as non-blocking,
 					// so an unavailable approval flow must be a protocol deny.
 					if serveURL == "" || !isServeRunning(serveURL) {
 						return outputEnforceFailure("ask.headless_only requires rampart serve, but no serve instance is reachable; denying")
-					}
-					approvalClient := &hookApprovalClient{
-						serveURL:       strings.TrimRight(serveURL, "/"),
-						token:          serveToken,
-						logger:         logger,
-						autoDiscovered: serveAutoDiscovered,
-						errWriter:      cmd.ErrOrStderr(),
 					}
 					result := approvalClient.requestApprovalCtx(cmd.Context(), call, reasonMsg, 5*time.Minute)
 					if result == hookAsk {
@@ -962,17 +930,10 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 					return outputHookResult(cmd, format, result, false, reasonMsg, cmdStr)
 				}
 
-				askAudit := decision.Audit
+				askAudit := decision.Audit || decision.Action == engine.ActionRequireApproval
 				auditApprovalID := ""
 				// For ask+audit, best-effort mirror pending state into serve if reachable.
 				if askAudit && serveURL != "" && isServeRunning(serveURL) {
-					approvalClient := &hookApprovalClient{
-						serveURL:       strings.TrimRight(serveURL, "/"),
-						token:          serveToken,
-						logger:         logger,
-						autoDiscovered: serveAutoDiscovered,
-						errWriter:      cmd.ErrOrStderr(),
-					}
 					registerCtx, cancelRegister := context.WithTimeout(cmd.Context(), 400*time.Millisecond)
 					if approvalID, regErr := approvalClient.registerAskAuditCtx(registerCtx, call, reasonMsg); regErr == nil {
 						auditApprovalID = approvalID
@@ -985,57 +946,13 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				// Write pending ask to session state so PostToolUse can correlate the outcome.
 				if parsed.SessionID != "" && parsed.ToolUseID != "" {
 					sessionMgr := session.NewManager(sessionStateDir(), parsed.SessionID, logger)
-					// Build a generalised pattern for the command (use command as-is for now;
-					// Phase 2 will add pattern generalisation via engine.GeneralizePattern).
-					cmdStr2 := extractCommand(call)
 					policyName := ""
 					if len(decision.MatchedPolicies) > 0 {
 						policyName = decision.MatchedPolicies[0]
 					}
-					if err := sessionMgr.RecordAskWithAudit(parsed.ToolUseID, call.Tool, cmdStr2, cmdStr2, policyName, reasonMsg, askAudit, auditApprovalID); err != nil {
+					if err := sessionMgr.RecordAskWithAudit(parsed.ToolUseID, call.Tool, cmdStr, cmdStr, policyName, reasonMsg, askAudit, auditApprovalID); err != nil {
 						// NOTE: Use Debug, not Warn. Claude Code treats ANY stderr as a hook error
 						// for ask decisions. Recording the ask is best-effort anyway.
-						logger.Debug("hook: failed to record ask in session state", "error", err)
-					}
-				}
-				// Emit native ask prompt (Claude Code shows the 4-button dialog).
-				return outputHookResult(cmd, format, hookAsk, false, reasonMsg, cmdStr)
-			case engine.ActionRequireApproval:
-				if format == "opencode" {
-					return outputHookResult(cmd, format, hookDeny, false, "OpenCode approval-required actions are refused; no Rampart approval bridge is installed", cmdStr)
-				}
-				if format == "codex" || format == "gemini" || format == "cursor" {
-					return resolveExternalHookApproval(cmd, format, call, reasonMsg, serveURL, serveToken, serveAutoDiscovered, logger)
-				}
-				askAudit := true
-				auditApprovalID := ""
-				// For ask+audit, best-effort mirror pending state into serve if reachable.
-				if askAudit && serveURL != "" && isServeRunning(serveURL) {
-					approvalClient := &hookApprovalClient{
-						serveURL:       strings.TrimRight(serveURL, "/"),
-						token:          serveToken,
-						logger:         logger,
-						autoDiscovered: serveAutoDiscovered,
-						errWriter:      cmd.ErrOrStderr(),
-					}
-					registerCtx, cancelRegister := context.WithTimeout(cmd.Context(), 400*time.Millisecond)
-					if approvalID, regErr := approvalClient.registerAskAuditCtx(registerCtx, call, reasonMsg); regErr == nil {
-						auditApprovalID = approvalID
-					} else {
-						logger.Debug("hook: ask audit registration failed (best-effort)", "error", regErr)
-					}
-					cancelRegister()
-				}
-
-				// Write pending ask to session state so PostToolUse can correlate the outcome.
-				if parsed.SessionID != "" && parsed.ToolUseID != "" {
-					sessionMgr := session.NewManager(sessionStateDir(), parsed.SessionID, logger)
-					cmdStr2 := extractCommand(call)
-					policyName := ""
-					if len(decision.MatchedPolicies) > 0 {
-						policyName = decision.MatchedPolicies[0]
-					}
-					if err := sessionMgr.RecordAskWithAudit(parsed.ToolUseID, call.Tool, cmdStr2, cmdStr2, policyName, reasonMsg, askAudit, auditApprovalID); err != nil {
 						logger.Debug("hook: failed to record ask in session state", "error", err)
 					}
 				}
@@ -1050,17 +967,32 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 	}
 
 	cmd.Flags().StringVar(&mode, "mode", "enforce", "Mode: enforce | monitor | audit")
-	cmd.Flags().StringVar(&format, "format", "claude-code", "Input format: claude-code | codex | cline | gemini | antigravity | copilot | cursor | opencode")
+	cmd.Flags().StringVar(&format, "format", "claude-code", "Input format: "+strings.Join(hookFormats(), " | "))
 	cmd.Flags().StringVar(&auditDir, "audit-dir", "", "Directory for audit logs (default: ~/.rampart/audit)")
-	cmd.Flags().StringVar(&serveURL, "serve-url", "", "Rampart service URL override (default: auto-discover via url/config/state; env: RAMPART_URL or RAMPART_SERVE_URL)")
+	addServeURLFlag(cmd, &serveURL, "Rampart service URL override (default: auto-discover via url/config/state; env: RAMPART_URL or RAMPART_SERVE_URL)")
 	cmd.Flags().StringVar(&configDir, "config-dir", "", "Directory of additional policy YAML files (default: ~/.rampart/policies/ if it exists)")
 
 	return cmd
 }
 
+// validateHookOptions rejects --mode and --format values the hook does not
+// handle. Installed agent configs pass these values, so the hook contract
+// test checks them too.
+func validateHookOptions(mode, format string) error {
+	if mode != "enforce" && mode != "monitor" && mode != "audit" {
+		return fmt.Errorf("hook: invalid mode %q (must be enforce, monitor, or audit)", mode)
+	}
+	if _, ok := findHookAdapter(format); !ok {
+		formats := hookFormats()
+		last := len(formats) - 1
+		return fmt.Errorf("hook: invalid format %q (must be %s, or %s)", format, strings.Join(formats[:last], ", "), formats[last])
+	}
+	return nil
+}
+
 // parseClaudeCodeInput parses Claude Code hook input format.
 // Returns a hookParseResult; Response is non-empty for PostToolUse events.
-func parseClaudeCodeInput(reader interface{ Read([]byte) (int, error) }, logger *slog.Logger) (*hookParseResult, error) {
+func parseClaudeCodeInput(reader io.Reader) (*hookParseResult, error) {
 	var input hookInput
 	decoder := json.NewDecoder(reader)
 	decoder.UseNumber()
@@ -1290,470 +1222,6 @@ func redactClaudeToolOutput(value any) any {
 	}
 }
 
-// parseClineInput parses Cline hook input format
-func parseClineInput(reader interface{ Read([]byte) (int, error) }, logger *slog.Logger) (*hookParseResult, error) {
-	var input clineHookInput
-	decoder := json.NewDecoder(reader)
-	decoder.UseNumber()
-	if err := decoder.Decode(&input); err != nil {
-		return nil, err
-	}
-
-	// Cline's editor uses PreToolUse/PostToolUse hook names. Current Cline CLI
-	// file hooks use tool_call/tool_result while retaining the nested
-	// preToolUse/postToolUse compatibility objects. Normalize both protocols.
-	var toolUse *clineToolUse
-	var record *clineToolRecord
-	isPost := false
-	event := ""
-	switch {
-	case input.PreToolUse != nil && input.PostToolUse != nil:
-		return nil, fmt.Errorf("hook: Cline payload contains both preToolUse and postToolUse")
-	case input.PreToolUse != nil:
-		if input.HookName != "PreToolUse" && input.HookName != "tool_call" {
-			return nil, fmt.Errorf("hook: Cline preToolUse payload has hookName %q", input.HookName)
-		}
-		toolUse = input.PreToolUse
-		record = input.ToolCall
-		event = "PreToolUse"
-	case input.PostToolUse != nil:
-		if input.HookName != "PostToolUse" && input.HookName != "tool_result" {
-			return nil, fmt.Errorf("hook: Cline postToolUse payload has hookName %q", input.HookName)
-		}
-		toolUse = input.PostToolUse
-		record = input.ToolResult
-		isPost = true
-		event = "PostToolUse"
-	default:
-		return nil, fmt.Errorf("no tool use found in input")
-	}
-	if !isPost && input.ToolResult != nil {
-		return nil, fmt.Errorf("hook: Cline preToolUse payload contains tool_result")
-	}
-	if isPost && input.ToolCall != nil {
-		return nil, fmt.Errorf("hook: Cline postToolUse payload contains tool_call")
-	}
-
-	toolName := strings.TrimSpace(toolUse.ToolName)
-	compatToolName := strings.TrimSpace(toolUse.Tool)
-	if toolName != "" && compatToolName != "" && toolName != compatToolName {
-		return nil, fmt.Errorf("hook: Cline payload has conflicting tool and toolName values")
-	}
-	if toolName == "" {
-		toolName = compatToolName
-	}
-	if record != nil {
-		recordName := strings.TrimSpace(record.Name)
-		if recordName != "" && toolName != "" && recordName != toolName {
-			return nil, fmt.Errorf("hook: Cline payload has conflicting nested and record tool names")
-		}
-		if toolName == "" {
-			toolName = recordName
-		}
-	}
-	if toolName == "" {
-		return nil, fmt.Errorf("hook: Cline tool name is required")
-	}
-
-	params := cloneHookParams(toolUse.Parameters)
-	if record != nil && record.Input != nil {
-		params = clineParamsFromRecordInput(record.Input)
-	}
-	toolType := mapClineTool(toolName)
-	var policyPaths []string
-	var err error
-	params, policyPaths, err = normalizeClineParams(toolName, toolType, params, !isPost)
-	if err != nil {
-		return nil, err
-	}
-	if toolType == "mcp" {
-		if _, exists := params["tool_name"]; !exists {
-			parts := strings.Split(toolName, "__")
-			if len(parts) > 1 && strings.TrimSpace(parts[len(parts)-1]) != "" {
-				params["tool_name"] = parts[len(parts)-1]
-			}
-		}
-		toolType = classifyNativeMCPTool(toolName, params)
-	}
-	if !isPost && toolType == "unknown" {
-		return nil, fmt.Errorf("hook: unsupported Cline tool %q; update Rampart before allowing this tool", toolName)
-	}
-	toolUseID := ""
-	if record != nil {
-		toolUseID = strings.TrimSpace(record.ID)
-		if err := validateToolUseID(toolUseID); err != nil {
-			return nil, err
-		}
-	}
-
-	result := &hookParseResult{
-		Tool:          toolType,
-		Params:        params,
-		PolicyPaths:   policyPaths,
-		WorkDir:       firstNonEmptyString(input.WorkspaceRoots),
-		Agent:         "cline",
-		HookEventName: event,
-		SessionID:     input.TaskID,
-		ToolUseID:     toolUseID,
-		// Cline's taskId is scoped to a single task/conversation — equivalent
-		// to Claude Code's session_id for run grouping purposes.
-		RunID: deriveRunID(input.TaskID),
-	}
-
-	// The editor emits result inside postToolUse; the current CLI retains the
-	// lossless output in tool_result. Keep parameters.output as a legacy fallback.
-	if isPost {
-		var response any
-		if record != nil {
-			response = record.Output
-		}
-		if response == nil {
-			response = toolUse.Result
-		}
-		if response != nil {
-			encoded, err := json.Marshal(response)
-			if err != nil {
-				return nil, fmt.Errorf("hook: encode Cline postToolUse result: %w", err)
-			}
-			if text, ok := response.(string); ok {
-				result.Response = text
-			} else {
-				result.Response = string(encoded)
-			}
-			result.RawResponse = map[string]any{"result": response}
-		} else if output, ok := params["output"].(string); ok {
-			result.Response = output
-			result.RawResponse = map[string]any{"output": output}
-		}
-	}
-
-	return result, nil
-}
-
-func firstNonEmptyString(values []string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func clineParamsFromRecordInput(input any) map[string]any {
-	if params, ok := input.(map[string]any); ok {
-		return cloneHookParams(params)
-	}
-	if input == nil {
-		return map[string]any{}
-	}
-	return map[string]any{"input": input}
-}
-
-func normalizeClineParams(toolName, toolType string, input map[string]any, enforce bool) (map[string]any, []string, error) {
-	params := cloneHookParams(input)
-	name := strings.ToLower(strings.TrimSpace(toolName))
-	copyAlias := func(destination string, aliases ...string) {
-		if _, exists := params[destination]; exists {
-			return
-		}
-		for _, alias := range aliases {
-			if value, exists := params[alias]; exists {
-				params[destination] = value
-				return
-			}
-		}
-	}
-	copyAlias("command", "cmd", "script")
-	copyAlias("path", "file_path", "filePath", "uri", "directory", "dir_path", "dirPath")
-	copyAlias("url", "uri", "href")
-	if name == "web_search" {
-		copyAlias("url", "query")
-	}
-
-	if name == "execute_command" || name == "run_commands" || name == "bash" {
-		commands, err := collectClineCommands(params)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(commands) == 0 && enforce {
-			return nil, nil, fmt.Errorf("hook: Cline %s requires at least one command", toolName)
-		}
-		if len(commands) > 0 {
-			params["command"] = strings.Join(commands, " && ")
-			params["commands"] = append([]string(nil), commands...)
-		}
-	}
-
-	var policyPaths []string
-	if name == "read_file" || name == "read_files" || toolType == "write" {
-		var err error
-		policyPaths, err = collectClinePaths(params)
-		if err != nil {
-			return nil, nil, err
-		}
-		if name == "apply_patch" {
-			patch, err := clinePatchText(params, enforce)
-			if err != nil {
-				return nil, nil, err
-			}
-			if strings.TrimSpace(patch) != "" {
-				patchPaths, patchErr := extractPatchPaths(patch, clinePatchSyntax)
-				if patchErr != nil {
-					return nil, nil, fmt.Errorf("%s", strings.ReplaceAll(patchErr.Error(), "Codex", "Cline"))
-				}
-				policyPaths = mergeClinePaths(policyPaths, patchPaths)
-				if len(policyPaths) > maxCodexPatchPaths {
-					return nil, nil, fmt.Errorf("hook: Cline apply_patch touches more than %d paths; split it into smaller calls", maxCodexPatchPaths)
-				}
-			}
-		}
-		if len(policyPaths) == 0 && enforce && (name == "read_file" || name == "read_files" || toolType == "write") {
-			return nil, nil, fmt.Errorf("hook: Cline %s requires at least one file path", toolName)
-		}
-		if len(policyPaths) > 0 {
-			params["path"] = policyPaths[0]
-			params["paths"] = append([]string(nil), policyPaths...)
-		}
-	}
-
-	if name == "fetch_web_content" || name == "fetch_web" || name == "web_fetch" || name == "web_search" {
-		urls, err := collectClineURLs(params)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(urls) == 0 && enforce {
-			return nil, nil, fmt.Errorf("hook: Cline %s requires a URL", toolName)
-		}
-		if len(urls) > 1 && enforce {
-			return nil, nil, fmt.Errorf("hook: Cline %s includes multiple URLs; split it into smaller calls", toolName)
-		}
-		if len(urls) > 0 {
-			params["url"] = urls[0]
-		}
-	}
-
-	return params, policyPaths, nil
-}
-
-func decodeClineNestedValue(value any) any {
-	text, ok := value.(string)
-	if !ok {
-		return value
-	}
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" || (trimmed[0] != '[' && trimmed[0] != '{') || !json.Valid([]byte(trimmed)) {
-		return value
-	}
-	var decoded any
-	if decodeUserJSON([]byte(trimmed), &decoded) == nil {
-		return decoded
-	}
-	return value
-}
-
-func collectClineCommands(params map[string]any) ([]string, error) {
-	root, exists := params["commands"]
-	if !exists {
-		for _, key := range []string{"command", "cmd", "input"} {
-			if value, ok := params[key]; ok {
-				root = value
-				exists = true
-				break
-			}
-		}
-	}
-	if !exists {
-		return nil, nil
-	}
-
-	commands := make([]string, 0, 4)
-	var visit func(any) error
-	visit = func(value any) error {
-		value = decodeClineNestedValue(value)
-		switch typed := value.(type) {
-		case string:
-			if strings.TrimSpace(typed) == "" {
-				return nil
-			}
-			if len(commands) >= maxCodexPatchPaths {
-				return fmt.Errorf("hook: Cline run_commands includes more than %d commands; split it into smaller calls", maxCodexPatchPaths)
-			}
-			commands = append(commands, typed)
-			return nil
-		case []any:
-			for _, item := range typed {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-			return nil
-		case []string:
-			for _, item := range typed {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-			return nil
-		case map[string]any:
-			if nested, ok := typed["commands"]; ok {
-				return visit(nested)
-			}
-			command, _ := typed["command"].(string)
-			if strings.TrimSpace(command) == "" {
-				if alias, ok := typed["cmd"].(string); ok {
-					command = alias
-				}
-			}
-			if strings.TrimSpace(command) == "" {
-				return fmt.Errorf("hook: Cline run_commands contains an entry without a command")
-			}
-			if rawArgs, ok := typed["args"]; ok {
-				args, ok := decodeClineNestedValue(rawArgs).([]any)
-				if !ok {
-					return fmt.Errorf("hook: Cline structured command args must be an array")
-				}
-				for _, rawArg := range args {
-					arg, ok := rawArg.(string)
-					if !ok {
-						return fmt.Errorf("hook: Cline structured command args must be strings")
-					}
-					command += " " + shellQuoteCodexHookArg(arg)
-				}
-			}
-			return visit(command)
-		default:
-			return fmt.Errorf("hook: Cline run_commands has an unsupported command envelope")
-		}
-	}
-	if err := visit(root); err != nil {
-		return nil, err
-	}
-	return commands, nil
-}
-
-func collectClinePaths(params map[string]any) ([]string, error) {
-	paths := make([]string, 0, 4)
-	seen := make(map[string]struct{})
-	add := func(path string) error {
-		if strings.TrimSpace(path) == "" {
-			return nil
-		}
-		if strings.IndexByte(path, 0) >= 0 {
-			return fmt.Errorf("hook: Cline file path contains a NUL byte")
-		}
-		if _, exists := seen[path]; exists {
-			return nil
-		}
-		if len(paths) >= maxCodexPatchPaths {
-			return fmt.Errorf("hook: Cline file operation includes more than %d paths; split it into smaller calls", maxCodexPatchPaths)
-		}
-		seen[path] = struct{}{}
-		paths = append(paths, path)
-		return nil
-	}
-	var visit func(any) error
-	visit = func(value any) error {
-		value = decodeClineNestedValue(value)
-		switch typed := value.(type) {
-		case string:
-			return add(typed)
-		case []any:
-			for _, item := range typed {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		case []string:
-			for _, item := range typed {
-				if err := add(item); err != nil {
-					return err
-				}
-			}
-		case map[string]any:
-			for _, key := range []string{"path", "file_path", "filePath", "uri"} {
-				if nested, ok := typed[key]; ok {
-					if err := visit(nested); err != nil {
-						return err
-					}
-				}
-			}
-		default:
-			return fmt.Errorf("hook: Cline file path has an unsupported value")
-		}
-		return nil
-	}
-	for _, key := range []string{"path", "file_path", "filePath", "files", "file_paths", "paths"} {
-		if value, ok := params[key]; ok {
-			if err := visit(value); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return paths, nil
-}
-
-func mergeClinePaths(left, right []string) []string {
-	seen := make(map[string]struct{}, len(left)+len(right))
-	merged := make([]string, 0, len(left)+len(right))
-	for _, paths := range [][]string{left, right} {
-		for _, path := range paths {
-			if _, exists := seen[path]; exists {
-				continue
-			}
-			seen[path] = struct{}{}
-			merged = append(merged, path)
-		}
-	}
-	return merged
-}
-
-func collectClineURLs(params map[string]any) ([]string, error) {
-	urls := make([]string, 0, 2)
-	seen := make(map[string]struct{})
-	add := func(url string) {
-		url = strings.TrimSpace(url)
-		if url == "" {
-			return
-		}
-		if _, exists := seen[url]; exists {
-			return
-		}
-		seen[url] = struct{}{}
-		urls = append(urls, url)
-	}
-	var visit func(any) error
-	visit = func(value any) error {
-		value = decodeClineNestedValue(value)
-		switch typed := value.(type) {
-		case string:
-			add(typed)
-		case []any:
-			for _, item := range typed {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		case map[string]any:
-			value, ok := typed["url"]
-			if !ok {
-				return fmt.Errorf("hook: Cline web request is missing a URL")
-			}
-			return visit(value)
-		default:
-			return fmt.Errorf("hook: Cline web request has an unsupported value")
-		}
-		return nil
-	}
-	for _, key := range []string{"url", "requests"} {
-		if value, ok := params[key]; ok {
-			if err := visit(value); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return urls, nil
-}
-
 // mapClaudeCodeTool maps Claude Code tool names to Rampart tool types.
 func mapClaudeCodeTool(toolName string) string {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(toolName)), "mcp__") {
@@ -1806,47 +1274,6 @@ func failClosedUnsupportedNativeHookAction(decision engine.Decision) engine.Deci
 		decision.Action = engine.ActionDeny
 		decision.Message = fmt.Sprintf("Rampart received unsupported policy action %s; refusing tool call", action)
 		return decision
-	}
-}
-
-// mapClineTool maps Cline tool names to Rampart tool types.
-func mapClineTool(toolName string) string {
-	name := strings.ToLower(strings.TrimSpace(toolName))
-	switch name {
-	case "execute_command", "run_commands", "bash":
-		return "exec"
-	case "read_file", "read_files":
-		return "read"
-	case "write_to_file", "replace_in_file", "apply_patch", "editor", "new_rule":
-		return "write"
-	case "search_files", "list_files", "list_code_definition_names", "search_codebase", "search":
-		return "read"
-	case "browser_action", "web_fetch", "web_search", "fetch_web_content", "fetch_web":
-		return "fetch"
-	case "use_mcp_tool", "access_mcp_resource":
-		return "mcp"
-	case "spawn_agent", "use_subagents", "new_task",
-		"team_spawn_teammate", "team_shutdown_teammate", "team_status", "team_task",
-		"team_run_task", "team_cancel_run", "team_list_runs", "team_await_runs",
-		"team_read_mailbox", "team_mission_log", "team_cleanup", "team_create_outcome",
-		"team_attach_outcome_fragment", "team_review_outcome_fragment", "team_finalize_outcome",
-		"team_list_outcomes":
-		return "agent"
-	case "team_send_message", "team_broadcast", "report_bug":
-		return "message"
-	case "ask_followup_question", "ask_question", "attempt_completion", "fetch_instructions",
-		"plan_mode_respond", "act_mode_respond", "switch_to_act_mode", "focus_chain",
-		"load_mcp_documentation", "condense", "summarize_task", "skills", "use_skill",
-		"submit_and_exit":
-		return "interact"
-	default:
-		// Current Cline SDK MCP tool names are server__tool. The full name is
-		// retained so the shared MCP classifier can conservatively infer risk.
-		if strings.Contains(name, "__") || strings.HasPrefix(name, "mcp_") || strings.HasPrefix(name, "mcp.") {
-			return "mcp"
-		}
-		// NOTE: Don't log here - any stderr output causes the agent to report "hook error".
-		return "unknown"
 	}
 }
 
@@ -1908,110 +1335,66 @@ func outputHookResultWithResponse(
 	updatedToolOutput any,
 	suggestions ...string,
 ) error {
-	reason = notify.SanitizeCommand(reason)
-	suggestions = notify.SanitizeSuggestions(suggestions)
-	if decision == hookDefer {
-		switch format {
-		case "gemini", "antigravity", "copilot", "cursor", "cline", "codex", "opencode":
-			decision = hookAllow
+	adapter, ok := findHookAdapter(format)
+	if !ok {
+		adapter = hookAdapters[0]
+	}
+	result := hookResult{
+		decision:          decision,
+		isPost:            isPostToolUse,
+		reason:            notify.SanitizeCommand(reason),
+		command:           command,
+		updatedToolOutput: updatedToolOutput,
+		suggestions:       notify.SanitizeSuggestions(suggestions),
+	}
+	if result.decision == hookDefer && !adapter.nativeDefer {
+		result.decision = hookAllow
+	}
+	return adapter.output(cmd.OutOrStdout(), result)
+}
+
+// outputClaudeCodeHookResult writes Claude Code's PreToolUse/PostToolUse
+// response. Nothing goes to stderr: Claude Code can read it as a hook failure.
+func outputClaudeCodeHookResult(w io.Writer, r hookResult) error {
+	var out hookOutput
+	switch r.decision {
+	case hookDeny:
+		out.HookSpecificOutput = &hookDecision{
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       "deny",
+			PermissionDecisionReason: "Rampart: " + r.reason,
+		}
+	case hookAsk:
+		out.HookSpecificOutput = &hookDecision{
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       "ask",
+			PermissionDecisionReason: "Rampart: " + r.reason,
+		}
+	case hookDefer:
+		// A policy allow leaves Claude Code's own permission rules, modes and
+		// prompts in force, so Rampart only ever narrows what the user allows.
+	case hookAllow:
+		// PreToolUse: an explicit allow skips Claude Code's prompt. It is used
+		// only after the user approved this exact call through Rampart.
+		// PostToolUse: empty JSON — PostToolUse only supports "block" or omission.
+		if !r.isPost {
+			out.HookSpecificOutput = &hookDecision{
+				HookEventName:      "PreToolUse",
+				PermissionDecision: "allow",
+			}
+		}
+	case hookBlock:
+		// PostToolUse uses top-level decision/reason per Claude Code docs.
+		out.Decision = "block"
+		out.Reason = "Rampart: " + r.reason
+		if r.updatedToolOutput != nil {
+			out.HookSpecificOutput = &hookDecision{
+				HookEventName:     "PostToolUse",
+				UpdatedToolOutput: r.updatedToolOutput,
+			}
 		}
 	}
-	// NOTE: Do NOT print to stderr for Claude Code hook decisions — Claude Code
-	// can interpret stderr as a hook failure. The structured JSON response carries
-	// deny/ask reasons. Keep Cline's historical stderr deny output for now.
-	if format == "cline" && (decision == hookDeny || decision == hookBlock) {
-		fmt.Fprint(os.Stderr, formatDenyMessage(command, reason, suggestions))
-	}
-	switch format {
-	case "opencode":
-		return outputOpenCodeHookResult(cmd.OutOrStdout(), decision, reason)
-	case "gemini":
-		return outputGeminiHookResult(cmd.OutOrStdout(), decision, reason)
-	case "antigravity":
-		return outputAntigravityHookResult(cmd.OutOrStdout(), decision, reason)
-	case "copilot":
-		return outputCopilotHookResult(cmd.OutOrStdout(), decision, reason)
-	case "cursor":
-		return outputCursorHookResult(cmd.OutOrStdout(), decision, reason)
-	case "cline":
-		// Cline has no "ask" — cancel on deny, block, and ask.
-		cancel := decision == hookDeny || decision == hookAsk || decision == hookBlock
-		out := clineHookOutput{Cancel: cancel}
-		if decision == hookDeny || decision == hookBlock {
-			out.ErrorMessage = "Blocked by Rampart: " + reason
-		}
-		if decision == hookAsk {
-			out.ErrorMessage = "Rampart: approval required — " + reason
-		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
-	case "codex":
-		var out hookOutput
-		switch decision {
-		case hookDeny:
-			out.HookSpecificOutput = &hookDecision{
-				HookEventName:            "PreToolUse",
-				PermissionDecision:       "deny",
-				PermissionDecisionReason: "Rampart: " + reason,
-			}
-		case hookAsk:
-			// Codex currently rejects permissionDecision:"ask" from PreToolUse.
-			// Approval-requiring calls must be resolved through rampart serve
-			// before reaching this formatter; fail closed if one reaches it.
-			out.HookSpecificOutput = &hookDecision{
-				HookEventName:            "PreToolUse",
-				PermissionDecision:       "deny",
-				PermissionDecisionReason: "Rampart: approval required — " + reason,
-			}
-		case hookAllow:
-			// Empty output leaves Codex's own sandbox and approval policy intact.
-			// An explicit allow without updatedInput is rejected by current Codex,
-			// and Rampart must never bypass Codex's native permission system.
-		case hookBlock:
-			out.Decision = "block"
-			out.Reason = "Rampart: " + reason
-		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
-	default: // claude-code
-		var out hookOutput
-		switch decision {
-		case hookDeny:
-			out.HookSpecificOutput = &hookDecision{
-				HookEventName:            "PreToolUse",
-				PermissionDecision:       "deny",
-				PermissionDecisionReason: "Rampart: " + reason,
-			}
-		case hookAsk:
-			out.HookSpecificOutput = &hookDecision{
-				HookEventName:            "PreToolUse",
-				PermissionDecision:       "ask",
-				PermissionDecisionReason: "Rampart: " + reason,
-			}
-		case hookDefer:
-			// A policy allow leaves Claude Code's own permission rules, modes and
-			// prompts in force, so Rampart only ever narrows what the user allows.
-		case hookAllow:
-			// PreToolUse: an explicit allow skips Claude Code's prompt. It is used
-			// only after the user approved this exact call through Rampart.
-			// PostToolUse: empty JSON — PostToolUse only supports "block" or omission.
-			if !isPostToolUse {
-				out.HookSpecificOutput = &hookDecision{
-					HookEventName:      "PreToolUse",
-					PermissionDecision: "allow",
-				}
-			}
-		case hookBlock:
-			// PostToolUse uses top-level decision/reason per Claude Code docs.
-			out.Decision = "block"
-			out.Reason = "Rampart: " + reason
-			if updatedToolOutput != nil {
-				out.HookSpecificOutput = &hookDecision{
-					HookEventName:     "PostToolUse",
-					UpdatedToolOutput: updatedToolOutput,
-				}
-			}
-		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
-	}
+	return json.NewEncoder(w).Encode(out)
 }
 
 // defaultConfigPath is the root --config default. It is a relative path, so it
@@ -2032,14 +1415,88 @@ const defaultConfigPath = "rampart.yaml"
 // An explicit --config, or a non-default path set programmatically, is an
 // operator decision about their own machine and is still honored as the
 // baseline.
+var errProjectPolicyUnreadable = errors.New("project policy unreadable")
+
+// hookPolicyStore builds the policy the hook enforces: the built-in policy
+// policy-mode.yaml selects (or an explicit --config) with ~/.rampart/policies, then any
+// repository policy layered on top. rampart test uses it too, so a dry run
+// gives the decision the hook would.
+func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, logger *slog.Logger) (engine.PolicyStore, func(), error) {
+	policyPath, repoPolicyPath, cleanup, err := resolveHookPolicyPath(cmd, configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if configDir == "" {
+		if home, hErr := os.UserHomeDir(); hErr == nil {
+			defaultDir := filepath.Join(home, ".rampart", "policies")
+			if _, sErr := os.Stat(defaultDir); sErr == nil {
+				configDir = defaultDir
+			}
+		}
+	}
+	var store engine.PolicyStore
+	switch {
+	case policyPath == "" && configDir != "":
+		store = engine.NewMixedStore(builtInPolicyStore(logger), configDir, logger)
+	case policyPath == "":
+		store = builtInPolicyStore(logger)
+	case configDir != "":
+		store = engine.NewMultiStore(policyPath, configDir, logger)
+	default:
+		store = engine.NewFileStore(policyPath)
+	}
+	if os.Getenv("RAMPART_NO_PROJECT_POLICY") != "" {
+		return store, cleanup, nil
+	}
+	// A repository-local rampart.yaml that Rampart discovered itself is
+	// layered as a project policy rather than used as the baseline, so the
+	// engine's "a project policy cannot weaken a global default" invariant
+	// applies to it and it can only tighten the shipped standard.
+	if repoPolicyPath != "" {
+		logger.Debug("hook: layering repository policy", "path", repoPolicyPath)
+		store = engine.NewLayeredStore(store, repoPolicyPath, logger)
+	}
+	if gitRoot != "" {
+		candidate := filepath.Join(gitRoot, ".rampart", "policy.yaml")
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			logger.Debug("hook: loading project policy", "path", candidate)
+			store = engine.NewLayeredStore(store, candidate, logger)
+		} else if !os.IsNotExist(statErr) {
+			cleanup()
+			return nil, nil, fmt.Errorf("hook: inspect project policy %s: %w: %w", candidate, errProjectPolicyUnreadable, statErr)
+		}
+	}
+	return store, cleanup, nil
+}
+
+// effectivePolicyStore is hookPolicyStore for commands that report on policy
+// instead of enforcing it (policy explain, policy check), so they show
+// the decisions the hook makes. A policy file named explicitly must exist; it
+// is not silently replaced by the built-in standard.
+func effectivePolicyStore(cmd *cobra.Command, configPath string) (engine.PolicyStore, func(), error) {
+	if isExplicitConfig(cmd, configPath) {
+		if _, err := os.Stat(strings.TrimSpace(configPath)); err != nil {
+			return nil, nil, fmt.Errorf("policy file %s: %w", configPath, err)
+		}
+	}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return hookPolicyStore(cmd, configPath, "", deriveGitContext().root, quiet)
+}
+
+// isExplicitConfig reports whether configPath was chosen by the operator
+// (--config, or a non-default path set programmatically) rather than being
+// the relative rampart.yaml default.
+func isExplicitConfig(cmd *cobra.Command, configPath string) bool {
+	candidate := strings.TrimSpace(configPath)
+	if cmd != nil && cmd.Flags().Changed("config") {
+		return true
+	}
+	return candidate != "" && candidate != defaultConfigPath
+}
+
 func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, repoPolicyPath string, cleanup func(), err error) {
 	candidate := strings.TrimSpace(configPath)
-
-	explicit := candidate != "" && candidate != defaultConfigPath
-	if cmd != nil && cmd.Flags().Changed("config") {
-		explicit = true
-	}
-	if explicit {
+	if isExplicitConfig(cmd, configPath) {
 		path, cleanupPath, resolveErr := resolveWrapPolicyPath(candidate)
 		if resolveErr != nil {
 			return "", "", nil, resolveErr
@@ -2047,12 +1504,8 @@ func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, r
 		return path, "", cleanupPath, nil
 	}
 
-	// Implicit discovery: baseline is always the shipped standard profile.
-	path, cleanupPath, resolveErr := embeddedStandardPolicyFile()
-	if resolveErr != nil {
-		return "", "", nil, fmt.Errorf("hook: %w", resolveErr)
-	}
-
+	// Implicit discovery: the baseline is always the built-in policy, which
+	// an empty policyPath selects.
 	// Only layer a discovered file if it is a regular readable file. A missing
 	// one is the common case and must not fail the hook.
 	if info, statErr := os.Stat(defaultConfigPath); statErr == nil && info.Mode().IsRegular() {
@@ -2063,5 +1516,5 @@ func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, r
 		}
 	}
 
-	return path, repoPolicyPath, cleanupPath, nil
+	return "", repoPolicyPath, func() {}, nil
 }

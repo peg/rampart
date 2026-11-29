@@ -12,7 +12,7 @@ func parseHookAliasTestPayload(adapter, payload string) (*hookParseResult, error
 	reader := strings.NewReader(payload)
 	switch adapter {
 	case "claude-code":
-		return parseClaudeCodeInput(reader, testLogger())
+		return parseClaudeCodeInput(reader)
 	case "codex":
 		return parseCodexInput(reader)
 	case "copilot":
@@ -22,7 +22,7 @@ func parseHookAliasTestPayload(adapter, payload string) (*hookParseResult, error
 	case "gemini":
 		return parseGeminiInput(reader)
 	case "cline":
-		return parseClineInput(reader, testLogger())
+		return parseClineInput(reader)
 	case "cursor":
 		return parseCursorInput(reader)
 	default:

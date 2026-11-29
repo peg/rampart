@@ -1212,53 +1212,6 @@ func TestApprovalResolveURL_UnsignedListenerBaseIsSuppressed(t *testing.T) {
 	assert.Empty(t, got)
 }
 
-func TestAutoAllowedRuleCreatedSupportsLegacyAndHashedNames(t *testing.T) {
-	want := "2026-07-28T12:34:56Z"
-	assert.Equal(t, want, autoAllowedRuleCreated("auto-allow-git-push-20260728T123456Z"))
-	assert.Equal(t, want, autoAllowedRuleCreated("auto-allow-git-push-20260728T123456Z-0123456789abcdef01234567"))
-	assert.Empty(t, autoAllowedRuleCreated("auto-allow-git-push-no-time"))
-}
-
-func TestDeleteAutoAllowedRouteUsesExactRuleName(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	policyPath := engine.DefaultAutoAllowedPath()
-	require.NoError(t, os.MkdirAll(filepath.Dir(policyPath), 0o755))
-	const ruleName = "auto allow exact & named rule"
-	require.NoError(t, os.WriteFile(policyPath, []byte(`version: "1"
-policies:
-  - name: "auto allow exact & named rule"
-    match:
-      tool: [exec]
-    rules:
-      - action: allow
-        when:
-          command_matches: ["echo safe"]
-`), 0o600))
-
-	srv, token, _ := setupTestServerWithHome(t, testPolicyYAML, "enforce", home)
-	handler := srv.handler()
-
-	// Array positions are display metadata, not revocation authority.
-	indexRequest := httptest.NewRequest(http.MethodDelete, "/v1/rules/auto-allowed/0", nil)
-	indexRequest.Header.Set("Authorization", "Bearer "+token)
-	indexResponse := httptest.NewRecorder()
-	handler.ServeHTTP(indexResponse, indexRequest)
-	require.Equal(t, http.StatusNotFound, indexResponse.Code)
-
-	request := httptest.NewRequest(http.MethodDelete,
-		"/v1/rules/auto-allowed/"+url.PathEscape(ruleName), nil)
-	request.Header.Set("Authorization", "Bearer "+token)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	assert.JSONEq(t, `{"deleted":true}`, response.Body.String())
-
-	_, err := os.Stat(policyPath)
-	assert.True(t, os.IsNotExist(err), "exactly named final rule should be removed")
-}
-
 func TestApprovalResolveURL_SignedWhenSignerConfigured(t *testing.T) {
 	signer := signing.NewSigner([]byte("0123456789abcdef0123456789abcdef"))
 	expiresAt := time.Now().Add(10 * time.Minute).UTC()
@@ -1401,13 +1354,6 @@ func TestResolveURLBaseFromListenAddr(t *testing.T) {
 	srv.listenAddr = ":8080"
 	srv.resolveBaseURL = ""
 	assert.Equal(t, "http://localhost:8080", srv.resolveURLBase())
-}
-
-func TestResolveURLBaseFromTLSListenAddr(t *testing.T) {
-	eng := buildApprovalEngine(t)
-	srv := New(eng, nil, WithToken("tok"), WithTLS(true))
-	srv.listenAddr = "127.0.0.1:8443"
-	assert.Equal(t, "https://localhost:8443", srv.resolveURLBase())
 }
 
 func TestNewInvalidModeFailsClosedToEnforce(t *testing.T) {
@@ -2277,89 +2223,6 @@ policies: []`
 	}
 }
 
-// TestHandleTest_HTTP covers the POST /v1/test endpoint that powers the policy REPL.
-func TestHandleTest_HTTP(t *testing.T) {
-	srv, token, _ := setupTestServer(t, testPolicyYAML, "enforce")
-	ts := httptest.NewServer(srv.handler())
-	defer ts.Close()
-
-	postTest := func(t *testing.T, body string) *http.Response {
-		t.Helper()
-		req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/test", bytes.NewBufferString(body))
-		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = resp.Body.Close() })
-		return resp
-	}
-
-	t.Run("deny command returns deny action", func(t *testing.T) {
-		resp := postTest(t, `{"command":"rm -rf /","tool":"exec"}`)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var result map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
-		assert.Equal(t, "deny", result["action"])
-		assert.Equal(t, "rm -rf /", result["command"])
-		assert.Equal(t, "exec", result["tool"])
-	})
-
-	t.Run("allowed command returns allow action", func(t *testing.T) {
-		resp := postTest(t, `{"command":"git status","tool":"exec"}`)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var result map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
-		assert.Equal(t, "allow", result["action"])
-	})
-
-	t.Run("defaults to exec tool when omitted", func(t *testing.T) {
-		resp := postTest(t, `{"command":"git status"}`)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var result map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
-		assert.Equal(t, "exec", result["tool"])
-	})
-
-	t.Run("missing command returns 400", func(t *testing.T) {
-		resp := postTest(t, `{"tool":"exec"}`)
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
-	t.Run("invalid JSON returns 400", func(t *testing.T) {
-		resp := postTest(t, `not json`)
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
-	t.Run("no auth returns 401", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/test", bytes.NewBufferString(`{"command":"git status"}`))
-		require.NoError(t, err)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	})
-
-	t.Run("response includes policy_scope field", func(t *testing.T) {
-		resp := postTest(t, `{"command":"git log","tool":"exec"}`)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var result map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
-		assert.Equal(t, "global", result["policy_scope"])
-	})
-
-	t.Run("read tool uses path param", func(t *testing.T) {
-		// Using read tool — command is treated as path.
-		resp := postTest(t, `{"command":"/etc/passwd","tool":"read"}`)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var result map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
-		// action could be allow or deny depending on policy, but the response is valid
-		assert.NotEmpty(t, result["action"])
-	})
-}
-
 // ── W2: Bulk resolve + auto-approve cache ──────────────────────────────────
 
 func TestBulkResolve_ApprovesOnlyReviewedIDs(t *testing.T) {
@@ -2961,4 +2824,69 @@ func grantRun(t *testing.T, srv *Server, call engine.ToolCall) {
 	_, _, installed, err := srv.approvals.AutoApproveRunBeforePublishForRunScopeSnapshot(snapshot, nil)
 	require.NoError(t, err)
 	require.True(t, installed)
+}
+
+func TestHostAllowlist(t *testing.T) {
+	srv := New(buildApprovalEngine(t), nil, WithToken("tok"), WithResolveBaseURL("https://Box.tailnet.ts.net"))
+	h := srv.hostAllowlist(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for host, want := range map[string]int{
+		"localhost":              http.StatusNoContent,
+		"localhost:9090":         http.StatusNoContent,
+		"127.0.0.1:9090":         http.StatusNoContent,
+		"[::1]:9090":             http.StatusNoContent,
+		"[::1]":                  http.StatusNoContent,
+		"box.tailnet.ts.net":     http.StatusNoContent,
+		"box.tailnet.ts.net:443": http.StatusNoContent,
+		"evil.example.com:9090":  http.StatusMisdirectedRequest,
+		"127.0.0.2:9090":         http.StatusMisdirectedRequest,
+		"localhost.evil.com":     http.StatusMisdirectedRequest,
+		"":                       http.StatusMisdirectedRequest,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, want, rec.Code, "host %q", host)
+	}
+
+	noPublic := New(buildApprovalEngine(t), nil, WithToken("tok")).hostAllowlist(http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.Host = "box.tailnet.ts.net"
+	rec := httptest.NewRecorder()
+	noPublic.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusMisdirectedRequest, rec.Code)
+}
+
+// A token created for the retired "paranoid" profile scopes to strict.
+func TestToolCall_TokenForRetiredProfileUsesReplacement(t *testing.T) {
+	home := t.TempDir()
+	policyDir := filepath.Join(home, ".rampart", "policies")
+	require.NoError(t, os.MkdirAll(policyDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "strict.yaml"), []byte(`version: "1"
+policies:
+  - name: strict-allow-status
+    match:
+      tool: exec
+    rules:
+      - action: allow
+        when:
+          command_matches: ["git status"]
+`), 0o600))
+	srv, _, _ := setupTestServerWithHome(t, "version: \"1\"\ndefault_action: allow\n", "enforce", home)
+	tokenStore, err := token.NewStore(filepath.Join(t.TempDir(), "tokens.json"))
+	require.NoError(t, err)
+	legacy, _, err := tokenStore.Create("codex", "paranoid", "", []string{token.ScopeEval}, nil)
+	require.NoError(t, err)
+	srv.tokenStore = tokenStore
+	req := httptest.NewRequest(http.MethodPost, "/v1/tool/exec", strings.NewReader(`{"agent":"codex","session":"s1","params":{"command":"git status"}}`))
+	req.Header.Set("Authorization", "Bearer "+legacy)
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	srv.handler().ServeHTTP(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	result := map[string]any{}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+	assert.Equal(t, true, result["allowed"])
 }

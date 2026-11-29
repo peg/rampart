@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/peg/rampart/internal/audit"
 )
 
 func TestFormatDenyMessage_NoColor(t *testing.T) {
@@ -68,5 +71,39 @@ func TestFormatDenyMessageRedactsPresentationAndOmitsAlteredAllowances(t *testin
 	}
 	if !strings.Contains(suggestions[0], "synthetic-command") {
 		t.Fatal("deny presentation changed its caller's suggestions")
+	}
+}
+
+func TestTestAndLogOmitColorWhenPiped(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	t.Chdir(dir)
+	createTestAuditFile(t, dir, []audit.Event{
+		makeEvent("exec", "git push", "main", "allow", "allowed"),
+		makeEvent("exec", "rm -rf /", "main", "deny", "blocked"),
+	})
+
+	for _, args := range [][]string{
+		{"test", "rm -rf /"},
+		{"test", "git status"},
+		{"log", "--audit-dir", dir},
+	} {
+		stdout, _, _ := runCLI(t, args...)
+		if stdout == "" {
+			t.Fatalf("%v: no output", args)
+		}
+		if strings.Contains(stdout, "\033[") {
+			t.Fatalf("%v: ANSI escapes written to a non-terminal: %q", args, stdout)
+		}
+	}
+}
+
+func TestWriterSupportsColor(t *testing.T) {
+	if writerSupportsColor(&strings.Builder{}) {
+		t.Fatal("non-file writer must not get color")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if writerSupportsColor(os.Stdout) {
+		t.Fatal("NO_COLOR must disable color")
 	}
 }

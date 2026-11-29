@@ -25,8 +25,8 @@ rampart mcp --mode monitor -- npx @modelcontextprotocol/server-filesystem .
 
 !!! warning "Approval limits"
     `rampart mcp` evaluates policies locally. In enforce mode, an `ask` creates
-    a request in the running `rampart serve` queue, shown by `rampart pending`
-    and the dashboard, and holds the call until the request is resolved or
+    a request in the running `rampart serve` queue, shown by `rampart approve --list`
+    and the approvals page, and holds the call until the request is resolved or
     expires under the service's approval timeout, waiting at most five
     minutes. Approval forwards the original request unchanged. Denial, expiry,
     timeout, an unreachable service, a missing token, or any other approval
@@ -96,15 +96,13 @@ non-blocking.
 
 ## Start with a Static Policy
 
-Create the bundled MCP starter policy, then review and customize it for the
-server you intend to proxy:
+Create a policy (the standard profile asks before unclassified MCP tools and
+denies destructive ones), then review and customize it for the server you
+intend to proxy:
 
 ```bash
-rampart init --profile mcp-server
+rampart init
 ```
-
-`rampart mcp scan` remains as a disabled compatibility command. It does not
-start the supplied server or create a policy.
 
 ## MCP Tool Runtime Classification
 
@@ -166,10 +164,10 @@ brew install peg/tap/rampart
 Run this from the directory where the proxy will load `rampart.yaml`:
 
 ```bash
-rampart init --profile mcp-server
+rampart init
 ```
 
-Review the resulting static policy before use. The bundled profile is a
+Review the resulting static policy before use. The standard profile is a
 starting point, not a policy tailored to a server's advertised tools. You can
 also copy the [example template](https://github.com/peg/rampart/blob/main/configs/examples/mcp-server.yaml).
 
@@ -233,7 +231,7 @@ policies:
 See [`configs/examples/mcp-server.yaml`](https://github.com/peg/rampart/blob/main/configs/examples/mcp-server.yaml) for a ready-to-use template.
 
 The `ask` rules above wait in the `rampart serve` approval queue, subject to the
-[approval limits](#usage). See the [support matrix](../getting-started/support-matrix.md#approval-paths-and-limits)
+[approval limits](#usage). See [approval paths](../integrations/index.md#approval-paths-and-limits)
 for how each integration handles approval.
 
 ## Example: Infrastructure MCP Policy

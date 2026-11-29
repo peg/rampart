@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -31,18 +32,13 @@ import (
 	"syscall"
 	"time"
 
-	crypto_tls "crypto/tls"
-
 	"github.com/fsnotify/fsnotify"
 	"github.com/peg/rampart/internal/audit"
-	"github.com/peg/rampart/internal/bridge"
 	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/internal/filetxn"
 	"github.com/peg/rampart/internal/proxy"
 	"github.com/peg/rampart/internal/signing"
-	"github.com/peg/rampart/internal/tlsutil"
 	"github.com/peg/rampart/internal/token"
-	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
 )
 
@@ -59,12 +55,22 @@ const (
 
 var inspectBackgroundServeProcess = isRampartServeProcess
 
-func printServeToken(w io.Writer, token string, interactive bool) {
-	if interactive {
-		fmt.Fprintf(w, "  🔑 Full token : %s\n", token)
-		return
+// printServeAccess prints the approvals page URL. The token rides in the URL
+// fragment, which browsers never send to a server, and is only printed to an
+// interactive terminal, never to a log file.
+func printServeAccess(w io.Writer, token string, port int, publicURL string, interactive bool) {
+	urls := []string{fmt.Sprintf("http://localhost:%d/approvals", port)}
+	if publicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/"); publicURL != "" {
+		urls = append(urls, publicURL+"/approvals")
 	}
-	fmt.Fprintln(w, "  🔑 Token      : saved to ~/.rampart/token")
+	fragment := "#token=" + url.QueryEscape(token)
+	if !interactive {
+		fmt.Fprintln(w, "  🔑 Token      : saved to ~/.rampart/token")
+		fragment = ""
+	}
+	for _, u := range urls {
+		fmt.Fprintf(w, "  🌐 Approvals  : %s%s\n", u, fragment)
+	}
 }
 
 func defaultServeDeps() serveDeps {
@@ -92,23 +98,22 @@ func notifyRequiresSignedApprovalLinks(cfg *engine.NotifyConfig) bool {
 	return false
 }
 
+var removedTLSFlags = []string{"tls-cert", "tls-key", "tls-auto"}
+
+var errServeTLSRemoved = errors.New("serve: Rampart no longer terminates TLS; put it behind `tailscale serve` or a tunnel and set --public-url")
+
 func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	var auditDir string
 	var mode string
 	var port int
 	var listenAddr string
-	var resolveBaseURL string
+	var publicURL string
 	var signingKeyPath string
-	var metrics bool
 	var configDir string
 	var reloadInterval time.Duration
 	var approvalTimeout time.Duration
 	var background bool
 	var logFilePath string
-	var tlsCert string
-	var tlsKey string
-	var tlsAuto bool
-	var noOpenClawBridge bool
 
 	resolvedDeps := defaultServeDeps()
 	if deps != nil {
@@ -133,6 +138,14 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
+			if cmd.Flags().Changed("no-openclaw-bridge") {
+				fmt.Fprintln(cmd.ErrOrStderr(), noOpenClawBridgeNotice)
+			}
+			for _, name := range removedTLSFlags {
+				if cmd.Flags().Changed(name) {
+					return errServeTLSRemoved
+				}
+			}
 			if background {
 				home, err := os.UserHomeDir()
 				if err != nil {
@@ -273,51 +286,31 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				}()
 			}
 
-			// Validate TLS flags.
-			if (tlsCert == "") != (tlsKey == "") {
-				return fmt.Errorf("serve: --tls-cert and --tls-key must be used together")
-			}
-			if tlsCert != "" && tlsAuto {
-				return fmt.Errorf("serve: --tls-cert/--tls-key and --tls-auto are mutually exclusive")
-			}
-
-			// Resolve TLS config.
-			var tlsCfg *crypto_tls.Config
-			var tlsFingerprint string
-			if tlsAuto {
-				var err error
-				tlsCfg, tlsFingerprint, err = tlsutil.LoadOrGenerate(tlsutil.DefaultCertDir())
-				if err != nil {
-					return fmt.Errorf("serve: tls auto: %w", err)
-				}
-			} else if tlsCert != "" {
-				var err error
-				tlsCfg, tlsFingerprint, err = tlsutil.LoadFromFiles(tlsCert, tlsKey)
-				if err != nil {
-					return fmt.Errorf("serve: tls: %w", err)
-				}
-			}
-
 			level := slog.LevelInfo
 			if opts.verbose {
 				level = slog.LevelDebug
 			}
 			logger := audit.NewRedactingLogger(slog.New(slog.NewTextHandler(logOutput, &slog.HandlerOptions{Level: level})))
-			if ip := net.ParseIP(listenAddr); ip != nil && !ip.IsLoopback() && tlsCfg == nil && port > 0 {
-				logger.Warn("serve: listening on a non-loopback interface without TLS; bearer tokens and approval traffic will cross the network in plaintext",
+			if ip := net.ParseIP(listenAddr); ip != nil && !ip.IsLoopback() && port > 0 {
+				logger.Warn("serve: listening on a non-loopback interface; bearer tokens and approval traffic will cross the network in plaintext",
 					"addr", listenAddr,
-					"guidance", "enable --tls-auto/--tls-cert or use a trusted HTTPS reverse proxy",
+					"guidance", "keep --addr on localhost and reach serve through `tailscale serve` or a tunnel, with --public-url set",
 				)
 			}
 
 			// Build policy store: file, dir, or both.
 			// If the default config path is used, the file doesn't exist, and
-			// no --config-dir is set, fall back to the embedded standard policy.
+			// no --config-dir is set, fall back to the built-in policy.
 			var store engine.PolicyStore
 			usingEmbedded := false
 
 			effectiveDir := configDir
 			if effectiveDir == "" {
+				// Copies of built-in profiles that older releases wrote are
+				// moved aside; built-in profiles load from the binary.
+				if err := moveAsideBuiltInCopies(cmd.ErrOrStderr(), false); err != nil {
+					logger.Warn("serve: move aside old built-in policy copies", "error", err)
+				}
 				// Default: include ~/.rampart/policies/ so auto-allowed rules are picked up.
 				if home, hErr := os.UserHomeDir(); hErr == nil {
 					defaultDir := filepath.Join(home, ".rampart", "policies")
@@ -332,27 +325,19 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				configExists = false
 			}
 
-			if !configExists && opts.configPath == "rampart.yaml" && configDir == "" {
-				// No config file and no explicit config-dir: use embedded standard policy.
-				embeddedData, embErr := policies.Profile("standard")
-				if embErr != nil {
-					return fmt.Errorf("serve: load embedded standard policy: %w", embErr)
-				}
+			// Services installed by older releases pass --config
+			// ~/.rampart/policies/standard.yaml; that copy is gone now.
+			if !configExists && configDir == "" && (opts.configPath == "rampart.yaml" || isBuiltInCopyPath(opts.configPath)) {
 				// This is the normal state after `rampart protect`, so do not
 				// suggest that a config file is missing.
+				store = builtInPolicyStore(logger)
 				if effectiveDir != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "serve: using embedded standard policy plus policies in %s\n", effectiveDir)
+					fmt.Fprintf(cmd.ErrOrStderr(), "serve: using %s plus policies in %s\n", describeBuiltInPolicy(), effectiveDir)
+					store = engine.NewMixedStore(store, effectiveDir, logger)
 				} else {
-					fmt.Fprintf(cmd.ErrOrStderr(), "serve: using embedded standard policy\n")
+					fmt.Fprintf(cmd.ErrOrStderr(), "serve: using %s\n", describeBuiltInPolicy())
 				}
 				usingEmbedded = true
-				if effectiveDir != "" {
-					// Combine embedded standard with the ~/.rampart/policies/ dir.
-					memStore := engine.NewMemoryStore(embeddedData, "embedded:standard")
-					store = engine.NewMixedStore(memStore, effectiveDir, logger)
-				} else {
-					store = engine.NewMemoryStore(embeddedData, "embedded:standard")
-				}
 			} else if effectiveDir != "" {
 				store = engine.NewMultiStore(opts.configPath, effectiveDir, logger)
 			} else {
@@ -418,6 +403,19 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				}
 			}
 
+			// The built-in policy follows policy-mode.yaml (mode and packs), which
+			// is replaced atomically, so watch its directory.
+			var selectionAbs string
+			if usingEmbedded {
+				if path, pathErr := policySelectionPath(); pathErr == nil {
+					if err := watcher.Add(filepath.Dir(path)); err != nil {
+						logger.Warn("serve: watch policy-mode.yaml", "error", err)
+					} else {
+						selectionAbs = path
+					}
+				}
+			}
+
 			logger.Info("serve: started",
 				"mode", mode,
 				"policy_count", eng.PolicyCount(),
@@ -445,9 +443,9 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				var proxyOpts []proxy.Option
 				configPathDisplay := opts.configPath
 				if usingEmbedded {
-					configPathDisplay = "embedded:standard"
+					configPathDisplay = builtInPolicyStore(nil).Path()
 				}
-				proxyOpts = append(proxyOpts, proxy.WithMode(mode), proxy.WithLogger(logger), proxy.WithMetrics(metrics), proxy.WithAuditDir(auditDir), proxy.WithConfigPath(configPathDisplay), proxy.WithTLS(tlsCfg != nil))
+				proxyOpts = append(proxyOpts, proxy.WithMode(mode), proxy.WithLogger(logger), proxy.WithAuditDir(auditDir), proxy.WithConfigPath(configPathDisplay))
 				if approvalTimeout > 0 {
 					proxyOpts = append(proxyOpts, proxy.WithApprovalTimeout(approvalTimeout))
 				}
@@ -463,8 +461,8 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 						proxyOpts = append(proxyOpts, proxy.WithToken(tok))
 					}
 				}
-				if resolveBaseURL != "" {
-					proxyOpts = append(proxyOpts, proxy.WithResolveBaseURL(resolveBaseURL))
+				if publicURL != "" {
+					proxyOpts = append(proxyOpts, proxy.WithResolveBaseURL(publicURL))
 				}
 				// Load notify config once so signing requirements and proxy delivery
 				// cannot disagree about whether approval links will be emitted.
@@ -541,63 +539,19 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				// Only print the full token to an interactive terminal, never to
 				// a log file or redirected stderr (background mode redirects stderr to serve.log).
 				interactiveStderr := logFilePath == "" && isTerminal(os.Stderr)
-				printServeToken(cmd.ErrOrStderr(), token, interactiveStderr)
-				scheme := "http"
-				if tlsCfg != nil {
-					scheme = "https"
-				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "  🌐 Dashboard  : %s://localhost:%d/dashboard/\n", scheme, listenPort)
-				if tlsCfg != nil && tlsFingerprint != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "  🔒 TLS        : sha256:%s\n", tlsFingerprint[:23]+"...")
-				}
+				printServeAccess(cmd.ErrOrStderr(), token, listenPort, publicURL, interactiveStderr)
 
-				if metrics {
-					logger.Info("serve: metrics enabled on /metrics")
-				}
-
-				// Write serve state file for discovery by doctor/watch/log.
+				// Write serve state file for discovery by doctor/log.
 				if rampartDir != "" {
-					if err := writeServeState(rampartDir, listenPort, os.Getpid(), tlsCfg != nil); err != nil {
+					if err := writeServeState(rampartDir, listenPort, os.Getpid()); err != nil {
 						logger.Warn("serve: failed to write state file", "error", err)
 					}
 				}
 
 				proxyErrCh = make(chan error, 1)
 				go func() {
-					if tlsCfg != nil {
-						// Wrap the listener with TLS.
-						tlsListener := crypto_tls.NewListener(listener, tlsCfg)
-						proxyErrCh <- proxyServer.Serve(tlsListener)
-					} else {
-						proxyErrCh <- proxyServer.Serve(listener)
-					}
+					proxyErrCh <- proxyServer.Serve(listener)
 				}()
-			}
-
-			// Auto-start OpenClaw bridge if gateway is discoverable.
-			var openclawBridge *bridge.OpenClawBridge
-			if !noOpenClawBridge && mode != "disabled" {
-				gwURL, gwToken, autoResolveAllowDecisions, discoverErr := bridge.DiscoverGatewayConfigForBridge()
-				if discoverErr == nil {
-					openclawBridge = bridge.NewOpenClawBridge(eng, bridge.Config{
-						GatewayURL:                gwURL,
-						GatewayToken:              gwToken,
-						Logger:                    logger,
-						AuditSink:                 sink,
-						AutoResolveAllowDecisions: &autoResolveAllowDecisions,
-						Mode:                      mode,
-					})
-					bridgeCtx, bridgeCancel := context.WithCancel(cmd.Context())
-					defer bridgeCancel()
-					logger.Info("bridge: starting OpenClaw gateway bridge", "url", gwURL)
-					go func() {
-						if err := openclawBridge.Start(bridgeCtx); err != nil && bridgeCtx.Err() == nil {
-							logger.Warn("bridge: OpenClaw bridge stopped", "error", err)
-						}
-					}()
-				} else {
-					logger.Debug("bridge: OpenClaw gateway not discoverable, skipping bridge", "error", discoverErr)
-				}
 			}
 
 			if readyPath != "" {
@@ -614,9 +568,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				select {
 				case <-sigCtx.Done():
 					logger.Info("serve: shutting down...")
-					if openclawBridge != nil {
-						openclawBridge.Close()
-					}
 					if rampartDir != "" {
 						removeServeState(rampartDir)
 					}
@@ -650,7 +601,9 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 					}
 					configChanged := !usingEmbedded && isWriteEvent(event) && samePath(configAbs, event.Name)
 					policyDirChanged := isPolicyDirEvent(event, policyDirAbs)
-					if !configChanged && !policyDirChanged {
+					selectionChanged := selectionAbs != "" && samePath(selectionAbs, event.Name) &&
+						(event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove))
+					if !configChanged && !policyDirChanged && !selectionChanged {
 						continue
 					}
 					now := time.Now()
@@ -687,19 +640,28 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	cmd.Flags().StringVar(&auditDir, "audit-dir", defaultAuditDir, "Directory for audit logs")
 	cmd.Flags().StringVar(&mode, "mode", "enforce", "Mode: enforce | monitor | disabled")
 	cmd.Flags().IntVar(&port, "port", defaultServePort, "Proxy listen port (0 = SDK-only mode)")
-	cmd.Flags().StringVar(&listenAddr, "addr", "127.0.0.1", "Bind address (default: localhost only). Non-loopback addresses require TLS or a trusted HTTPS reverse proxy")
-	cmd.Flags().StringVar(&resolveBaseURL, "resolve-base-url", "", "Base URL for approval resolve links (e.g. https://rampart.example.com:9090)")
+	cmd.Flags().StringVar(&listenAddr, "addr", "127.0.0.1", "Bind address (default: localhost only). Prefer localhost behind tailscale serve or a tunnel")
+	cmd.Flags().StringVar(&publicURL, "public-url", "", "URL people reach this serve at through tailscale serve or a tunnel (e.g. https://box.tailnet.ts.net); used in approval links and allowed as Host")
+	cmd.Flags().StringVar(&publicURL, "resolve-base-url", "", "Deprecated alias for --public-url")
+	_ = cmd.Flags().MarkHidden("resolve-base-url")
 	cmd.Flags().StringVar(&signingKeyPath, "signing-key", "", "Path to HMAC signing key for resolve URLs (default: ~/.rampart/signing.key, auto-generated)")
-	cmd.Flags().BoolVar(&metrics, "metrics", false, "Enable Prometheus metrics endpoint on /metrics")
 	cmd.Flags().BoolVarP(&background, "background", "b", false, "Run serve in background and write logs to ~/.rampart/serve.log")
 	cmd.Flags().StringVar(&logFilePath, "log-file", "", "Write redacted diagnostics to a rotating file (10 MiB, 3 backups)")
 	cmd.Flags().StringVar(&configDir, "config-dir", "", "Directory of additional policy YAML files (default: ~/.rampart/policies/ if it exists)")
 	cmd.Flags().DurationVar(&reloadInterval, "reload-interval", 0, "How often to re-read policy files (0 = disabled; fsnotify handles hot-reload automatically)")
 	cmd.Flags().DurationVar(&approvalTimeout, "approval-timeout", 0, "How long approvals stay pending before expiring (default: 2m, matches OpenClaw)")
-	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "Path to TLS certificate PEM file")
-	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "Path to TLS private key PEM file")
-	cmd.Flags().BoolVar(&tlsAuto, "tls-auto", false, "Auto-generate self-signed TLS certificate")
-	cmd.Flags().BoolVar(&noOpenClawBridge, "no-openclaw-bridge", false, "Disable auto-starting the OpenClaw bridge even if gateway is discoverable")
+	// Removed TLS flags stay registered (hidden) so old invocations fail with
+	// a clear pointer instead of "unknown flag".
+	cmd.Flags().String("tls-cert", "", "")
+	cmd.Flags().String("tls-key", "", "")
+	cmd.Flags().Bool("tls-auto", false, "")
+	for _, name := range removedTLSFlags {
+		_ = cmd.Flags().MarkHidden(name)
+	}
+	// The OpenClaw bridge was removed; the flag stays so existing service
+	// commands that pass it keep starting (see noOpenClawBridgeNotice).
+	cmd.Flags().Bool("no-openclaw-bridge", false, "No effect; the OpenClaw bridge was removed")
+	_ = cmd.Flags().MarkHidden("no-openclaw-bridge")
 
 	cmd.AddCommand(newServeInstallCmd(opts, nil))
 	cmd.AddCommand(newServeUninstallCmd(nil))
@@ -998,7 +960,7 @@ func writeActivePolicyMarkdown(eng *engine.Engine) error {
 	if len(rules) == 0 {
 		b.WriteString("| (none) | - | No active rules loaded |\n")
 	}
-	b.WriteString("\nUse `rampart watch`, `rampart log`, and `rampart approve` for live transparency and approvals.\n")
+	b.WriteString("\nUse `rampart log` and `rampart approve` for live transparency and approvals.\n")
 
 	outPath := filepath.Join(rampartDir, "ACTIVE_POLICY.md")
 	if err := atomicWriteRecoverablePrivateFile(outPath, []byte(b.String())); err != nil {
@@ -1010,3 +972,17 @@ func writeActivePolicyMarkdown(eng *engine.Engine) error {
 func escapeMarkdownCell(v string) string {
 	return strings.ReplaceAll(strings.TrimSpace(v), "|", "\\|")
 }
+
+func setEnvValue(env []string, key, value string) []string {
+	prefix := key + "="
+	filtered := env[:0]
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return append(filtered, key+"="+value)
+}
+
+const noOpenClawBridgeNotice = "serve: --no-openclaw-bridge has no effect: the OpenClaw bridge was removed; run 'rampart setup openclaw' to use the native plugin"

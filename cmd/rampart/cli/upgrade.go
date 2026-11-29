@@ -15,9 +15,7 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -25,12 +23,16 @@ import (
 
 func newUpgradeCmd(_ *rootOptions) *cobra.Command {
 	var dryRun, policiesOnly bool
+	// upgrade is hidden: 'rampart version' prints the upgrade command.
+	// --no-binary stays here because doctor points at it.
 	cmd := &cobra.Command{
-		Use:   "upgrade",
-		Short: "Show how to upgrade Rampart, or refresh built-in policies",
+		Use:    "upgrade",
+		Short:  "Old name for 'rampart version'",
+		Hidden: true,
 		Long: "Print the command that upgrades Rampart for how it was installed.\n" +
-			"After upgrading, run 'rampart upgrade --no-binary' to refresh unmodified\n" +
-			"built-in policy profiles in ~/.rampart/policies.",
+			"Built-in profiles load from the binary. 'rampart upgrade --no-binary' moves\n" +
+			"unedited copies that older releases wrote to ~/.rampart/policies into\n" +
+			"~/.rampart/policies/.old.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if policiesOnly {
@@ -39,14 +41,11 @@ func newUpgradeCmd(_ *rootOptions) *cobra.Command {
 				}
 				return nil
 			}
-			exe, _ := os.Executable()
-			fmt.Fprintf(cmd.OutOrStdout(), "To upgrade Rampart, run:\n  %s\n", upgradeInstruction(runtime.GOOS, exe))
-			fmt.Fprintln(cmd.OutOrStdout(), "Then run 'rampart upgrade --no-binary' to refresh built-in policies and 'rampart protect' to refresh agent integrations.")
-			return nil
+			return writeVersionAndUpgrade(cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().BoolVar(&policiesOnly, "no-binary", false, "Refresh unmodified built-in policy profiles with this binary's versions")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "With --no-binary, show which policies would change")
+	cmd.Flags().BoolVar(&policiesOnly, "no-binary", false, "Move unedited copies of built-in profiles out of ~/.rampart/policies")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "With --no-binary, show which files would move")
 	return cmd
 }
 

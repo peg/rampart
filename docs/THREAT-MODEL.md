@@ -1,6 +1,6 @@
 # Threat Model
 
-> Last reviewed: 2026-11-27 | Applies to: v1.12.0+
+> Last reviewed: 2026-11-29 | Applies to: v1.12.1+
 
 Rampart is a policy engine for AI agents — not a sandbox, not a hypervisor, not a full isolation boundary. This document describes what Rampart protects against, what it doesn't, and why.
 
@@ -48,7 +48,7 @@ Rampart does **not** claim to stop a skilled human who has already compromised y
 
 Policy files are the security boundary. If an attacker can modify policy files,
 Rampart's guarantees do not hold. This is why
-[user separation](https://docs.rampart.sh/deployment/user-separation/) is
+user separation is
 recommended for production.
 
 ## Known Limitations
@@ -57,17 +57,17 @@ recommended for production.
 
 For an exec call that reaches a Rampart integration, Rampart evaluates the
 command string exposed at that integration boundary. Native hooks (Claude
-Code, Codex, Cline, Gemini CLI, GitHub Copilot), wrap mode, preload mode, and
+Code, Codex, Cline, Gemini CLI, GitHub Copilot), wrap mode and
 the HTTP API can all evaluate such a command, but their interception coverage
 differs. If an agent runs `python3 script.py` through a covered boundary,
 Rampart sees and evaluates `python3 script.py` — but cannot inspect what
 `script.py` does internally.
 
 **Mitigations:**
-- **LD_PRELOAD cascade** (v0.1.9+): `rampart preload` intercepts supported child-process calls made by compatible dynamically linked programs. `rampart wrap` is a separate cooperative boundary: it covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
-- **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/paranoid policies.
+- **Cooperative shell boundary:** `rampart wrap` covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
+- **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/strict policies.
 
-**Remaining surface:** LD_PRELOAD cascade applies only to preload mode, not wrap or native hooks (Claude Code, Codex, Cline, Gemini CLI, GitHub Copilot). Programs that use native file I/O without shelling out, or setuid binaries that drop LD_PRELOAD, are not covered.
+**Remaining surface:** Child processes an agent starts are not followed. Programs that use native file I/O without shelling out are not covered.
 
 **Multi-step sequences:** With file tool coverage enabled (native hooks, OpenClaw native plugin, or legacy `--patch-tools`), write-then-execute sequences are evaluated at both steps independently — the write is checked against file policies and the exec against command policies.
 
@@ -94,7 +94,7 @@ unusual secret formats or sensitive source text can still appear in request
 content, so operators must continue to protect audit storage and exports.
 
 **Mitigations:**
-- Run `rampart serve` as a [separate user](https://docs.rampart.sh/deployment/user-separation/) so the agent can't access audit files
+- Run `rampart serve` as a separate user so the agent can't access audit files
 - Forward the JSONL audit log with a log shipper to a separately controlled
   collector to retain events outside the agent's write authority. The shipper
   and collector determine delivery and retention guarantees.
@@ -117,7 +117,7 @@ The `rampart wrap` shim needs a bearer token to authenticate with `rampart serve
 - Run `rampart serve` as a separate user and store the token in that user's home directory with restricted permissions
 - Use native hooks (`rampart setup claude-code`) instead of wrap mode — hooks don't require a token file
 
-**Resolution:** Use [user separation](https://docs.rampart.sh/deployment/user-separation/) for production deployments, or prefer native hooks which don't require a token file.
+**Resolution:** Use user separation for production deployments, or prefer native hooks which don't require a token file.
 
 ### 4. Encoding and Obfuscation
 
@@ -166,7 +166,6 @@ Rampart does **not** behave identically across every integration when policy eva
 
 **Current behavior:**
 - `rampart wrap --mode enforce` runs its own local policy service and denies shell commands when that service cannot confirm enforcement. Monitor mode permits them with a warning. This applies only to commands that reach the cooperative shell boundary.
-- `rampart preload` defaults to **fail-open** for transport and server failures unless explicitly configured fail-closed.
 - The native OpenClaw plugin defaults to fail closed for every tool when its
   policy service is unavailable. Operators can explicitly opt tools into
   degraded fail-open behavior with `failOpenTools` or the deprecated `failOpen`
@@ -200,13 +199,11 @@ Glob matching is bounded separately: values used by glob conditions are limited 
 
 ### 8. TLS on HTTP API
 
-As of v0.7.4, `rampart serve` supports TLS via `--tls-auto` (self-signed ECDSA P-256) or `--tls-cert`/`--tls-key` (bring your own). On localhost, plaintext is still acceptable; for remote or team deployments, enable TLS.
+`rampart serve` speaks plain HTTP and does not terminate TLS. On localhost that is acceptable; for remote access, put it behind `tailscale serve` or a tunnel that provides TLS and set `--public-url`.
 
 **Notes:**
 - Default bind is `127.0.0.1` (localhost only). Use `--addr 0.0.0.0` or another explicit interface only when you intend remote access.
-- `--tls-auto` generates a self-signed cert stored in `~/.rampart/tls/` (1-year validity)
-- The SHA-256 fingerprint is printed on startup for manual verification
-- For production, use proper certs via `--tls-cert`/`--tls-key` or a reverse proxy
+- `serve` rejects requests (421) whose Host header is not loopback or the `--public-url` host, which blocks DNS rebinding against a tunneled serve.
 
 ### 9. Approval Persistence Limits
 
@@ -235,24 +232,23 @@ Project-local `.rampart/policy.yaml` files are loaded automatically when present
 
 ## Integration-Specific Notes
 
-| Integration | Exec Coverage | File Coverage | Response Scanning | Cascade |
-|-------------|--------------|---------------|-------------------|---------|
-| Native hooks (Claude Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse | ❌ |
-| Native hooks (Codex CLI/IDE/desktop) | ✅ | ✅ (via hooks) | ✅ PostToolUse | ❌ |
-| Native hooks (GitHub Copilot CLI/VS Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse | ❌ |
-| Antigravity CLI/IDE plugin | ✅ | ✅ (via PreToolUse) | ❌ host omits result | ❌ |
-| Native hooks (Cline) | ✅ | ✅ (via hooks) | ❌ | ❌ |
-| `rampart wrap` | ✅ cooperative shell calls | ❌ | ❌ | ❌ |
-| `rampart preload` | ✅ | ❌ | ❌ | ✅ LD_PRELOAD |
-| `rampart protect openclaw` | ✅ | ✅ | ❌ | ❌ |
-| `rampart setup openclaw --patch-tools` | ✅ (shim) | ✅ (patched) | ❌ | ❌ |
-| `rampart setup codex` | ✅ (native hooks) | ✅ (native hooks) | ✅ PostToolUse | ❌ |
-| HTTP proxy | ✅ | ✅ | ✅ | ❌ |
-| MCP proxy | ✅ | ✅ | ✅ | ❌ |
+| Integration | Exec Coverage | File Coverage | Response Scanning |
+|-------------|--------------|---------------|-------------------|
+| Native hooks (Claude Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse |
+| Native hooks (Codex CLI/IDE/desktop) | ✅ | ✅ (via hooks) | ✅ PostToolUse |
+| Native hooks (GitHub Copilot CLI/VS Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse |
+| Antigravity CLI/IDE plugin | ✅ | ✅ (via PreToolUse) | ❌ host omits result |
+| Native hooks (Cline) | ✅ | ✅ (via hooks) | ❌ |
+| `rampart wrap` | ✅ cooperative shell calls | ❌ | ❌ |
+| `rampart protect openclaw` | ✅ | ✅ | ❌ |
+| `rampart setup openclaw --patch-tools` | ✅ (shim) | ✅ (patched) | ❌ |
+| `rampart setup codex` | ✅ (native hooks) | ✅ (native hooks) | ✅ PostToolUse |
+| HTTP proxy | ✅ | ✅ | ✅ |
+| MCP proxy | ✅ | ✅ | ✅ |
 
 ### Platform Notes: macOS
 
-v0.4.4 added 17 macOS-specific built-in policies to the standard and paranoid profiles. These cover:
+v0.4.4 added 17 macOS-specific built-in policies to the standard and strict profiles. These cover:
 
 - **Keychain access** — blocks unauthorized reads from the macOS Keychain (`security` tool abuse)
 - **Gatekeeper bypass** — blocks attempts to disable or circumvent Gatekeeper (`spctl`, `xattr -d com.apple.quarantine`)
@@ -260,15 +256,15 @@ v0.4.4 added 17 macOS-specific built-in policies to the standard and paranoid pr
 - **User management** — blocks `dscl` and `sysadminctl` commands that create or elevate user accounts
 - **AppleScript shell execution** — blocks `osascript -e "do shell script …"` patterns used to run commands via AppleScript
 
-These policies are active automatically when using the standard or paranoid profile on macOS.
+These policies are active automatically when using the standard or strict profile on macOS.
 
 ### Platform Notes: Windows
 
 v0.6.6 added Windows policy parity. Key differences from Linux/macOS:
 
-- **No LD_PRELOAD or wrap mode** — `rampart preload` and `rampart wrap` are not available. Use native hooks, the HTTP API, or the MCP proxy instead.
+- **No wrap mode** — `rampart wrap` is not available. Use native hooks, the HTTP API, or the MCP proxy instead.
 - **No POSIX file permissions** — `chmod 0600` is not enforced by the OS. Rampart protects its persisted token with an owner-only Windows DACL derived from the current process SID; other sensitive files need explicit Windows ACL hardening.
-- **Binary upgrade** — Rampart has no in-process self-upgrade. Rerun the checksum-verifying PowerShell installer to replace `rampart.exe`; the Windows binary and installer are not currently code-signed. `rampart upgrade --no-binary` refreshes unmodified built-in policies.
+- **Binary upgrade** — Rampart has no in-process self-upgrade. Rerun the checksum-verifying PowerShell installer to replace `rampart.exe`; the Windows binary and installer are not currently code-signed. Built-in policies load from the binary, so the new rules apply at once.
 - **Path separators** — Rampart normalizes backslashes to forward slashes internally for consistent policy matching.
 - **Service management** — automatic service installation is currently supported on Linux and macOS only. On Windows, run `rampart serve` directly or configure Task Scheduler/NSSM.
 
@@ -300,7 +296,6 @@ The remaining risk is narrower but still real: in same-user deployments, any int
 
 **Where this still matters most:**
 - `rampart wrap`
-- `rampart preload`
 - ad hoc HTTP clients using the shared admin token from `~/.rampart/token`
 
 **Mitigations:**
@@ -332,7 +327,7 @@ Rampart protects its own configuration from agent tampering through two layers:
 1. **Exec-level:** The standard policy blocks `rampart allow`, `rampart block`, `rampart init`, and simple shell commands that change a `.rampart` path: output redirections, file utilities such as `rm`, `cp`, `mv`, `ln`, `mkdir`, `truncate` and `chmod`, in-place `sed` and `perl` edits, `dd of=`, `find -delete`, `cd`, `pushd`, `env -C` and `time -o`. This is a deny list over the command text the agent reports. A glob or variable that stands in for the `.rampart` name, and utilities it does not know, are not covered, so it raises the cost of tampering rather than preventing every way to reach the same effect.
 2. **Write/Edit-level:** The standard policy blocks write and edit tool calls targeting `**/.rampart/**`. This stops file tools from overwriting policy files, config, or audit logs; shell writes rely on the exec-level rules above.
 
-Both layers are active by default in the `standard` and `paranoid` profiles. The `yolo` profile disables these protections — it's named that way for a reason.
+Both layers are active by default in the `standard` and `strict` profiles. The `monitor` profile disables these protections.
 
 **Remaining surface:** An agent with exec access could modify Rampart's binary on disk (if file permissions allow), write `.rampart` through a form the deny list does not cover, or stop the `rampart serve` process. Hooks evaluate policy locally, so deny rules still apply without `rampart serve`, but decisions that need its approval queue (`headless_only` asks) are denied while it is unreachable. User separation mitigates these: run `rampart serve` as a different user than the agent.
 

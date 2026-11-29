@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -96,7 +97,7 @@ func newDoctorCmd() *cobra.Command {
 			if fix {
 				return runDoctorFix(cmd)
 			}
-			return runDoctor(cmd.OutOrStdout(), jsonOut)
+			return runDoctor(statusWriter(cmd.OutOrStdout()), jsonOut)
 		},
 	}
 
@@ -230,11 +231,17 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 
 	// 2. PATH check
 	if _, err := exec.LookPath("rampart"); err != nil {
-		emit("PATH", "fail", "rampart not found in PATH"+hintSep+
-			`export PATH="$PATH:$(go env GOPATH)/bin"`)
+		exe, _ := osExecutable()
+		emit("PATH", "fail", "rampart not found in PATH"+hintSep+doctorPathHint(runtime.GOOS, exe))
 		issues++
 	} else {
 		emit("PATH", "ok", "rampart found in PATH")
+	}
+
+	// Before protect has run, every later check fails for the same reason.
+	if !collect && doctorNotSetUp() {
+		fmt.Fprintln(w, "\nRampart is not set up yet — run `rampart protect`.")
+		return exitCodeError{code: 1}
 	}
 
 	// 3. Token check
@@ -243,9 +250,6 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 
 	// 4. Policy files
 	issues += doctorPolicies(emit)
-	if n := doctorOpenClawPolicyLayering(emit); n > 0 {
-		warnings += n
-	}
 
 	// 5. Hook binary path
 	issues += doctorHookBinary(emit)
@@ -296,13 +300,6 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 		}
 	}
 
-	// 12. Preload health (Linux only)
-	if runtime.GOOS == "linux" {
-		if n := doctorPreload(emit); n > 0 {
-			warnings += n
-		}
-	}
-
 	// 13. File tool patches (OpenClaw only)
 	if n := doctorFileToolPatches(emit); n > 0 {
 		warnings += n
@@ -314,7 +311,7 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 	// 15. Project policy (informational only — not a failure)
 	doctorProjectPolicy(w, emit, collect)
 
-	// 16. OpenClaw plugin health (runs before ask mode — plugin supersedes bridge)
+	// 16. OpenClaw plugin health
 	pluginActive := isOpenClawPluginInstalled()
 	if n := doctorOpenClawPlugin(emit); n > 0 {
 		warnings += n
@@ -333,15 +330,6 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 	}
 	if n := doctorHermesPlugin(emit, serveURL); n > 0 {
 		warnings += n
-	}
-
-	// 17. OpenClaw ask mode — only needed for legacy bridge users.
-	// With the native plugin active, before_tool_call covers all tool calls
-	// and the bridge ask mode config is irrelevant.
-	if !pluginActive {
-		if n := doctorOpenClawAskMode(emit); n > 0 {
-			warnings += n
-		}
 	}
 
 	// 17a. Coverage cross-check — warn if OpenClaw is configured but claude
@@ -392,6 +380,38 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 		return exitCodeError{code: 1}
 	}
 	return nil
+}
+
+// doctorPathHint tells the user how to put the folder holding this rampart
+// binary on PATH. The installers pick that folder (/usr/local/bin,
+// ~/.local/bin, %USERPROFILE%\.rampart\bin, or RAMPART_INSTALL_DIR), so the
+// running executable is the only reliable source.
+func doctorPathHint(goos, exe string) string {
+	if exe == "" {
+		return "add the folder that holds rampart to your PATH"
+	}
+	if goos == "windows" {
+		return fmt.Sprintf(`$env:PATH += ";%s"  (and add it to your user PATH permanently)`, filepath.Dir(exe))
+	}
+	return fmt.Sprintf(`export PATH="%s:$PATH"  (add it to your shell profile)`, path.Dir(filepath.ToSlash(exe)))
+}
+
+// doctorNotSetUp reports a machine where `rampart protect` has never run: no
+// built-in pack enabled, no policy files and no agent integration installed.
+func doctorNotSetUp() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	if sel, err := loadPolicySelection(); err != nil || len(sel.Packs) > 0 || sel.Mode != "" {
+		return false
+	}
+	for _, pattern := range []string{"*.yaml", "*.yml"} {
+		if matches, _ := filepath.Glob(filepath.Join(home, ".rampart", "policies", pattern)); len(matches) > 0 {
+			return false
+		}
+	}
+	return len(detectProtectedAgents()) == 0
 }
 
 func buildDoctorJSONReport(results []checkResult, generatedAt time.Time) doctorJSONReport {
@@ -475,9 +495,8 @@ func printDoctorSummary(w io.Writer, useColor bool) {
 
 	// Next steps
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "  %s→ rampart watch%s    — see policy decisions in real time\n", dim, reset)
-	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history\n", dim, reset)
-	fmt.Fprintf(w, "  %s→ rampart status%s   — dashboard summary\n", dim, reset)
+	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history (--follow for live)\n", dim, reset)
+	fmt.Fprintf(w, "  %s→ rampart status%s   — protection summary\n", dim, reset)
 }
 
 type emitFn func(name, status, msg string)
@@ -495,7 +514,7 @@ func doctorToken(emit emitFn) (issues int, token string) {
 	}
 	// On Windows, token is optional since serve is optional for basic protection
 	if runtime.GOOS == "windows" {
-		emit("Token", "warn", "no token found (optional — only needed for dashboard/approvals)")
+		emit("Token", "warn", "no token found (optional — only needed for approvals)")
 		return 0, ""
 	}
 	emit("Token", "fail", "no token found"+hintSep+"rampart serve install")
@@ -585,24 +604,27 @@ func doctorPolicies(emit emitFn) int {
 	}
 	policyDir := filepath.Join(home, ".rampart", "policies")
 
-	// The hook and serve always load the built-in standard profile, so policy
-	// files are optional additions.
+	// The hook and serve always load the built-in policy from the binary, so
+	// policy files are optional additions.
+	if desc, err := builtInPolicySummary(); err != nil {
+		emit("Policy", "fail", err.Error())
+		issues++
+	} else {
+		emit("Policy", "ok", desc)
+	}
 	entries, err := os.ReadDir(policyDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		emit("Policy", "ok", "built-in standard profile (no files in "+policyDir+")")
-		return 0
+		return issues
 	}
 	if err != nil {
 		emit("Policy", "fail", fmt.Sprintf("%s (%s)", policyDir, err))
 		return 1
 	}
 
-	found := false
 	for _, e := range entries {
 		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
 			continue
 		}
-		found = true
 		path := filepath.Join(policyDir, e.Name())
 		store := engine.NewFileStore(path)
 		cfg, err := store.Load()
@@ -622,84 +644,33 @@ func doctorPolicies(emit emitFn) int {
 		case lintResult.HasErrors():
 			emit("Policy", "fail",
 				fmt.Sprintf("~/%s (%d policies, %d lint error(s))", rel, count, lintResult.Errors)+
-					hintSep+fmt.Sprintf("rampart policy lint %s", path))
+					hintSep+fmt.Sprintf("rampart policy check %s", path))
 			issues++
 		case isManagedEmptyCustom:
 			emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid placeholder)", rel, count))
 		case lintResult.Warnings > 0:
 			emit("Policy", "ok",
-				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run lint for details)", rel, count, lintResult.Warnings))
+				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run rampart policy check on it for details)", rel, count, lintResult.Warnings))
 		default:
-			if builtInProfiles[filepath.Base(path)] {
-				state, stateErr := builtInPolicyState(path)
-				if stateErr != nil {
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid)", rel, count))
-					continue
-				}
-				switch {
-				case state.StaleMessage != "":
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, built-in profile from older Rampart release, %s)", rel, count, state.StaleMessage)+
-						hintSep+"review changes, then run: rampart upgrade --no-binary --dry-run")
-				case state.MatchesCurrent && !state.HasVersionStamp:
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, stock profile without version stamp)", rel, count)+
-						hintSep+"rampart upgrade --no-binary")
-				case state.MatchesCurrent:
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid, stock profile current)", rel, count))
-				default:
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid, customized built-in profile)", rel, count))
+			if data, readErr := os.ReadFile(path); readErr == nil && builtInProfiles[filepath.Base(path)] {
+				if _, unedited := shippedProfileCopy(filepath.Base(path), data); unedited {
+					emit("Policy", "warn", fmt.Sprintf("~/%s (old copy of a built-in profile; built-in profiles now load from the binary)", rel)+
+						hintSep+"rampart upgrade --no-binary  # moves it to ~/.rampart/policies/.old")
+				} else if version, legacy := legacyStampedCopy(filepath.Base(path), data); legacy {
+					emit("Policy", "warn", fmt.Sprintf("~/%s (copy of a built-in profile from Rampart %s that may be edited; its other rules still apply)", rel, version)+
+						hintSep+"review it, then keep only your own rules or move it to ~/.rampart/policies/.old")
+				} else {
+					// Built-in policies win on a name collision, so only an
+					// edited copy's other policies apply.
+					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, edited copy of a built-in profile; rules that reuse a built-in name are ignored)", rel, count)+
+						hintSep+"keep only your own rules in it, or move it aside")
 				}
 			} else {
 				emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid)", rel, count))
 			}
 		}
 	}
-	if !found {
-		emit("Policy", "ok", "built-in standard profile (no files in "+policyDir+")")
-	}
 	return issues
-}
-
-func doctorOpenClawPolicyLayering(emit emitFn) (warnings int) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return 0
-	}
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	openclawPath := filepath.Join(policyDir, "openclaw.yaml")
-	standardPath := filepath.Join(policyDir, "standard.yaml")
-	openclawCfg, err := engine.NewFileStore(openclawPath).Load()
-	if err != nil || strings.ToLower(strings.TrimSpace(openclawCfg.DefaultAction)) != "ask" {
-		return 0
-	}
-	standardCfg, err := engine.NewFileStore(standardPath).Load()
-	if err != nil || !hasPermissiveAllowUnmatched(standardCfg) {
-		return 0
-	}
-	emit("OpenClaw policy layering", "warn",
-		"standard.yaml allow-unmatched can silently allow OpenClaw tool calls that openclaw.yaml intended to send to approval"+
-			hintSep+"remove standard.yaml for strict OpenClaw dogfood, or add explicit ask/deny rules for unmatched OpenClaw tools")
-	return 1
-}
-
-func hasPermissiveAllowUnmatched(cfg *engine.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, p := range cfg.Policies {
-		if p.Name != "allow-unmatched" || !p.IsEnabled() {
-			continue
-		}
-		for _, r := range p.Rules {
-			action, err := r.ParseAction()
-			if err != nil || action != engine.ActionAllow || r.IsExpired() {
-				continue
-			}
-			if r.When.Default || r.When.IsEmpty() {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func doctorHermesPlugin(emit emitFn, serveURL string) (warnings int) {
@@ -759,12 +730,12 @@ func doctorServer(emit emitFn, protected []string) (int, string) {
 	health, err := fetchRampartHealth(context.Background(), client, url)
 	if err != nil {
 		// Hook-based agents (Claude Code, Cline) evaluate policies locally.
-		// Serve is only required for LD_PRELOAD/shim modes and the dashboard.
+		// Serve is only required for shim modes and approvals.
 		hookOnly := isHookBasedOnly(protected)
 		if hookOnly || runtime.GOOS == "windows" {
 			emit("Server", "info",
 				fmt.Sprintf("not reachable at %s (optional — hooks evaluate policies locally)", serveURL)+hintSep+
-					"rampart serve  # for dashboard + approvals")
+					"rampart serve install  # for approvals")
 			return 0, ""
 		}
 
@@ -883,7 +854,7 @@ func doctorPending(emit emitFn, serveURL, token string) int {
 		count = len(pending)
 	}
 	if count > 0 {
-		emit("Pending", "warn", fmt.Sprintf("%d approval(s) pending — check 'rampart approve list'", count))
+		emit("Pending", "warn", fmt.Sprintf("%d approval(s) pending — check 'rampart approve --list'", count))
 		return 1 // warning, not a hard failure
 	}
 	emit("Pending", "ok", "no pending approvals")
@@ -957,7 +928,13 @@ func doctorHooks(emit emitFn) (issues, warnings int) {
 				hintSep+"remove that setting, or install Rampart as a managed Codex hook")
 			issues++
 		} else if codexHooksConfiguredForHome(home) {
-			emit("Hooks", "ok", "Codex (current PreToolUse and PostToolUse in hooks.json; trust in Codex /hooks not checked)")
+			if untrusted, _ := codexUntrustedRampartHooks(home); len(untrusted) > 0 {
+				emit("Hooks", "fail", "Codex has not trusted Rampart's "+strings.Join(untrusted, " and ")+" hooks, so it skips them"+
+					hintSep+"start codex, type /hooks, and trust the Rampart hooks")
+				issues++
+			} else {
+				emit("Hooks", "ok", "Codex (current PreToolUse and PostToolUse in hooks.json, trusted in Codex)")
+			}
 		} else {
 			n, w := doctorHookGap(emit, anyProtected, codexRampartIntegrationPresent(home), "Codex", "codex",
 				fmt.Sprintf("Codex lifecycle hooks missing, stale, incomplete, or unsafe (expected current Rampart hooks in %s)", hooksPath))
@@ -1071,79 +1048,6 @@ func doctorCoverage(emit emitFn, protected []string) int {
 	return 1
 }
 
-// doctorPreload checks if the LD_PRELOAD drop-in is installed and actually
-// loaded in the running OpenClaw gateway process. Catches the case where
-// setup was run but the gateway wasn't restarted through systemd.
-func doctorPreload(emit emitFn) (warnings int) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return 0
-	}
-
-	dropinPath := filepath.Join(home, ".config", "systemd", "user", "openclaw-gateway.service.d", "rampart.conf")
-	if _, err := os.Stat(dropinPath); err != nil {
-		// No drop-in installed — preload not configured, nothing to check
-		return 0
-	}
-
-	// Drop-in exists. Find the OpenClaw gateway process and check its env.
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0
-	}
-
-	foundGateway := false
-	preloadActive := false
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		pid := entry.Name()
-		if pid[0] < '0' || pid[0] > '9' {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
-		if err != nil {
-			continue
-		}
-		if !strings.Contains(string(cmdline), "openclaw") || !strings.Contains(string(cmdline), "gateway") {
-			continue
-		}
-		foundGateway = true
-
-		// Check environment for LD_PRELOAD — read only the var names we need
-		environ, err := os.ReadFile(filepath.Join("/proc", pid, "environ"))
-		if err != nil {
-			// Can't read env (permissions), skip this process
-			continue
-		}
-		// Parse null-delimited env vars, only check for LD_PRELOAD
-		for _, envVar := range strings.Split(string(environ), "\x00") {
-			if strings.HasPrefix(envVar, "LD_PRELOAD=") && strings.Contains(envVar, "librampart") {
-				preloadActive = true
-				break
-			}
-		}
-		if preloadActive {
-			break
-		}
-	}
-
-	if !foundGateway {
-		emit("Preload", "warn", "drop-in installed but OpenClaw gateway not running")
-		return 1
-	}
-	if preloadActive {
-		emit("Preload", "ok", "LD_PRELOAD active in OpenClaw gateway")
-		return 0
-	}
-	emit("Preload", "warn",
-		"drop-in installed but LD_PRELOAD not active — gateway needs a full restart"+
-			hintSep+"systemctl --user restart openclaw-gateway")
-	return 1
-}
-
 // doctorFileToolPatches checks if OpenClaw's file tools (read, write, edit, grep)
 // are patched with Rampart policy checks. If the tools directory exists but files
 // aren't patched, warns the user — this happens after npm upgrades.
@@ -1204,7 +1108,7 @@ func doctorFileToolPatches(emit emitFn) (warnings int) {
 		}
 		if !execPatched {
 			emit("exec patch", "warn",
-				"OpenClaw exec dist patch not present — native bridge/plugin exec ownership should cover approvals; only legacy patched installs need this"+
+				"OpenClaw exec dist patch not present — native plugin exec ownership should cover approvals; only legacy patched installs need this"+
 					hintSep+"If native exec approvals are working, this is expected. If not, rerun rampart setup openclaw and restart the gateway.")
 			warnings++
 		}
@@ -1327,20 +1231,6 @@ func openclawDistCheckPatched(marker string) bool {
 	return false
 }
 
-func openclawToolsPatched() bool {
-	for _, d := range openclawToolsCandidates() {
-		readFile := filepath.Join(d, "read.js")
-		data, err := os.ReadFile(readFile)
-		if err != nil {
-			continue
-		}
-		if strings.Contains(string(data), "RAMPART") {
-			return true
-		}
-	}
-	return false
-}
-
 func doctorAudit(emit emitFn) (issues int, warnings int) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1395,6 +1285,11 @@ func doctorAudit(emit emitFn) (issues int, warnings int) {
 
 	emit("Audit", "ok", fmt.Sprintf("~/%s (%d files, latest: %s)", relHome(auditDir, home), len(files), latest))
 
+	// Windows guards files with ACLs; Go reports every writable file there as
+	// mode 0666, so the mode check below would flag them all.
+	if runtime.GOOS == "windows" {
+		return 0, 0
+	}
 	worldReadable := make([]string, 0, 4)
 	_ = filepath.WalkDir(auditDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
@@ -1998,90 +1893,6 @@ func openclawApprovalHardeningHealthy() bool {
 		return state.PluginApprovalTimeoutAligned
 	}
 	return state.Supported && state.FallbackSafe && state.CompletionAttributionSafe && state.ApprovalTimeoutAligned && state.PluginApprovalTimeoutAligned
-}
-
-// doctorOpenClawAskMode checks the current canonical mode or, on older hosts,
-// the legacy ask setting. If the file doesn't exist, the check is skipped.
-func doctorOpenClawAskMode(emit emitFn) (warnings int) {
-	bin, err := findOpenClawBinary()
-	if err != nil {
-		return 0
-	}
-	_, configPath, err := resolveOpenClawStateDir(bin)
-	if err != nil {
-		return 0
-	}
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		// File doesn't exist — not everyone uses OpenClaw, skip silently.
-		return 0
-	}
-	doc, err := loadOpenClawToolsConfigDocument(configPath)
-	if err != nil {
-		emit("OpenClaw exec mode", "warn", fmt.Sprintf("failed to inspect %s: %v", configPath, err))
-		return 1
-	}
-	var execCfg map[string]any
-	if doc.tools != nil {
-		if value, present := doc.tools["exec"]; present {
-			var ok bool
-			execCfg, ok = value.(map[string]any)
-			if !ok {
-				emit("OpenClaw exec mode", "warn", "tools.exec must be a JSON object")
-				return 1
-			}
-		}
-	}
-	if modeValue, present := execCfg["mode"]; present {
-		mode, valid := validOpenClawExecMode(modeValue)
-		_, hasSecurity := execCfg["security"]
-		_, hasAsk := execCfg["ask"]
-		if !valid || hasSecurity || hasAsk {
-			emit("OpenClaw exec mode", "warn", "invalid or conflicting tools.exec.mode configuration"+hintSep+"Run rampart protect openclaw to repair equivalent legacy fields; resolve conflicting policy values explicitly")
-			return 1
-		}
-		emit("OpenClaw exec mode", "ok", fmt.Sprintf("%s (canonical host policy; Rampart preserves this additional gate)", mode))
-		return 0
-	}
-
-	// ask can be set at top-level OR at tools.exec.ask
-	var cfg struct {
-		Ask string `json:"ask"`
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		emit("OpenClaw ask mode", "warn", fmt.Sprintf("failed to parse %s: %v", configPath, err))
-		return 1
-	}
-
-	askVal := cfg.Ask
-	if askVal == "" && execCfg != nil {
-		if value, present := execCfg["ask"]; present {
-			var ok bool
-			askVal, ok = value.(string)
-			if !ok {
-				emit("OpenClaw ask mode", "warn", "tools.exec.ask must be a string")
-				return 1
-			}
-		}
-	}
-
-	pluginInstalled := isOpenClawPluginInstalled()
-	switch askVal {
-	case "off":
-		if pluginInstalled {
-			emit("OpenClaw ask mode", "ok", "off (expected for Rampart plugin mode; plugin approvals own prompts instead of the legacy exec bridge)")
-			return 0
-		}
-		fallthrough
-	case "on-miss", "always":
-		emit("OpenClaw ask mode", "ok", fmt.Sprintf("%s (exec approvals will reach Rampart bridge)", askVal))
-		return 0
-	default:
-		emit("OpenClaw ask mode", "warn",
-			"not configured for exec interception"+hintSep+
-				"Set tools.exec.ask to \"off\" for native plugin mode or \"on-miss\" for bridge-first exec mode, then restart OpenClaw")
-		return 1
-	}
 }
 
 type hermesDoctorConfig struct {

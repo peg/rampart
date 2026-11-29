@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	hermesplugin "github.com/peg/rampart/internal/plugin/hermes"
-	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
 )
 
@@ -24,33 +23,11 @@ var osExecutable = os.Executable
 var detectOpenClawVersionForSetup = detectOpenClawVersion
 var runSetupOpenClawPluginForSetup = runSetupOpenClawPlugin
 
-// hasInstalledPolicy reports whether ~/.rampart/policies holds a complete base
-// profile. custom.yaml is an empty managed placeholder and guard.yaml is a
-// supplemental layer with no default_action, so a home containing only these
-// files still needs a base profile.
-func hasInstalledPolicy() bool {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return false
-	}
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	entries, err := os.ReadDir(policyDir)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := strings.ToLower(e.Name())
-		if name == "custom.yaml" || name == "guard.yaml" {
-			continue
-		}
-		if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
-			return true
-		}
-	}
-	return false
+// openClawPackEnabled reports whether policy-mode.yaml layers the built-in
+// openclaw profile on the mode.
+func openClawPackEnabled() bool {
+	sel, err := loadPolicySelection()
+	return err == nil && containsString(sel.Packs, "openclaw")
 }
 
 // resolveRampartHookBinary returns the executable that managed hook files
@@ -119,17 +96,14 @@ func claudeSettingsPath(home string) string {
 	return filepath.Join(claudeConfigDir(home), "settings.json")
 }
 
-const setupWizardDeprecation = "Deprecated: bare `rampart setup` will be removed in 2.0; use `rampart protect` for managed onboarding and verification."
+const setupBarePointer = "Run `rampart protect` to set up Rampart, or `rampart setup <agent>` for a single integration."
 
 func newSetupCmd(opts *rootOptions) *cobra.Command {
-	var force bool
-
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Set up Rampart integrations with AI agents",
 		Long: `Set up Rampart integrations with supported AI agents.
 
-The bare interactive wizard is deprecated and will be removed in Rampart 2.0.
 Use "rampart protect" for managed onboarding and verification. Integration-
 specific setup subcommands remain supported for advanced operations.
 
@@ -157,12 +131,10 @@ Supported AI Agents:
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.ErrOrStderr(), setupWizardDeprecation)
-			return runInteractiveSetup(cmd, opts)
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), setupBarePointer)
+			return err
 		},
 	}
-
-	cmd.Flags().BoolVar(&force, "force", false, "Deprecated: skip confirmations during interactive setup")
 
 	cmd.AddCommand(newSetupClaudeCodeCmd(opts))
 	cmd.AddCommand(newSetupHermesCmd())
@@ -462,18 +434,6 @@ Use --remove to uninstall the Rampart hooks from Claude Code settings.`,
 			fmt.Fprintln(cmd.OutOrStdout(), "  Run 'claude' normally — no wrapper needed.")
 			fmt.Fprintln(cmd.OutOrStdout(), "")
 
-			// Tell the user whether dashboard auth is wired up.
-			if tok, _ := readPersistedToken(); tok != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "  Dashboard: token auto-detected from ~/.rampart/token ✓")
-				fmt.Fprintln(cmd.OutOrStdout(), "  Events will appear in the dashboard automatically.")
-			} else if os.Getenv("RAMPART_TOKEN") != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "  Dashboard: token detected from RAMPART_TOKEN env ✓")
-				fmt.Fprintln(cmd.OutOrStdout(), "  Events will appear in the dashboard automatically.")
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "  Dashboard: no token found — running in local-only mode.")
-				fmt.Fprintln(cmd.OutOrStdout(), "  Run 'rampart serve install' first to enable the dashboard.")
-			}
-
 			fmt.Fprintln(cmd.OutOrStdout(), "Tip: export RAMPART_SESSION=my-project in your shell profile to tag audit events with a project name.")
 
 			// Check if rampart is in system PATH.
@@ -611,7 +571,7 @@ Default behavior on current OpenClaw builds (>= 2026.3.28):
 
 Legacy compatibility options still exist for older OpenClaw setups:
   - --shim-only uses the legacy shell shim path
-  - --no-preload / --patch-tools keep the older bridge and dist-patching flow
+  - --patch-tools also patches OpenClaw's file tools
 
 Use --remove to uninstall (preserves policies and audit logs).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -621,6 +581,7 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 			if runtime.GOOS == "windows" {
 				return fmt.Errorf("setup openclaw: not supported on Windows")
 			}
+			patchTools = patchTools || noPreload
 			if plugin {
 				return runSetupOpenClawPluginForSetup(cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
@@ -630,17 +591,17 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 			// The default path must be selected positively. A missing or malformed
 			// version must never downgrade protection into legacy shim/dist patching.
 			// Operators can still choose that compatibility path explicitly.
-			if !patchTools && !patchToolsOnly && !shimOnly && !noPreload {
+			if !patchTools && !patchToolsOnly && !shimOnly {
 				ver, err := detectOpenClawVersionForSetup()
 				if err != nil {
-					return fmt.Errorf("setup openclaw: cannot safely select an integration because OpenClaw version detection failed: %w; upgrade OpenClaw or explicitly select a legacy compatibility mode with --shim-only, --no-preload, or --patch-tools", err)
+					return fmt.Errorf("setup openclaw: cannot safely select an integration because OpenClaw version detection failed: %w; upgrade OpenClaw or explicitly select a legacy compatibility mode with --shim-only or --patch-tools", err)
 				}
 				ok, err := openclawVersionAtLeast(ver, openclawMinVersion)
 				if err != nil {
-					return fmt.Errorf("setup openclaw: cannot safely compare detected OpenClaw version %q: %w; upgrade OpenClaw or explicitly select a legacy compatibility mode with --shim-only, --no-preload, or --patch-tools", ver, err)
+					return fmt.Errorf("setup openclaw: cannot safely compare detected OpenClaw version %q: %w; upgrade OpenClaw or explicitly select a legacy compatibility mode with --shim-only or --patch-tools", ver, err)
 				}
 				if !ok {
-					return fmt.Errorf("setup openclaw: detected OpenClaw %s, but native protection requires >= %s; upgrade OpenClaw or explicitly select a legacy compatibility mode with --shim-only, --no-preload, or --patch-tools", ver, openclawMinVersion)
+					return fmt.Errorf("setup openclaw: detected OpenClaw %s, but native protection requires >= %s; upgrade OpenClaw or explicitly select a legacy compatibility mode with --shim-only or --patch-tools", ver, openclawMinVersion)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "✓ OpenClaw %s detected — using native plugin integration\n", ver)
 				return runSetupOpenClawPluginForSetup(cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -731,15 +692,6 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 				}
 			}
 
-			// Copy default policy if none exists
-			policyPath := filepath.Join(home, ".rampart", "policies", "standard.yaml")
-			if _, err := os.Stat(policyPath); os.IsNotExist(err) {
-				if err := os.WriteFile(policyPath, []byte(defaultPolicyContent()), 0o600); err != nil {
-					return fmt.Errorf("setup: write default policy: %w", err)
-				}
-				fmt.Fprintf(out, "✓ Default policy written to %s\n", policyPath)
-			}
-
 			// Create user-overrides.yaml if it doesn't exist.
 			// This file holds allow-always rules and is never overwritten by upgrades.
 			overridesPath := filepath.Join(home, ".rampart", "policies", "user-overrides.yaml")
@@ -764,30 +716,16 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 			}
 
 			// Create Rampart proxy service (rampart serve)
-			if err := installService(cmd, home, rampartBin, policyPath, token, port); err != nil {
+			if err := installService(cmd, home, rampartBin, token, port); err != nil {
 				return err
 			}
 
-			// ── Preload enforcement (default) ──
-			// Detect OpenClaw service and install LD_PRELOAD drop-in
-			preloadInstalled := false
-			if !shimOnly {
-				preloadInstalled, err = installOpenClawPreload(cmd, home, rampartBin, token, port, noPreload, force)
-				if err != nil {
-					fmt.Fprintf(errOut, "⚠ LD_PRELOAD not available — falling back to shell shim.\n")
-					fmt.Fprintf(errOut, "  Sub-agents (Codex, Claude Code) will NOT be intercepted.\n")
-					fmt.Fprintf(errOut, "  Reason: %v\n", err)
-				}
+			// ── Shell shim ──
+			shimContent := generateShimContent(realShell, port, token)
+			if err := os.WriteFile(shimPath, []byte(shimContent), 0o700); err != nil {
+				return fmt.Errorf("setup: write shim: %w", err)
 			}
-
-			// ── Shell shim (fallback or --shim-only) ──
-			if !preloadInstalled || shimOnly {
-				shimContent := generateShimContent(realShell, port, token)
-				if err := os.WriteFile(shimPath, []byte(shimContent), 0o700); err != nil {
-					return fmt.Errorf("setup: write shim: %w", err)
-				}
-				fmt.Fprintf(out, "✓ Shell shim installed at %s\n", shimPath)
-			}
+			fmt.Fprintf(out, "✓ Shell shim installed at %s\n", shimPath)
 
 			// Start service (OS-specific)
 			if err := startService(cmd); err != nil {
@@ -796,63 +734,28 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 				fmt.Fprintln(out, "✓ Rampart proxy service started")
 			}
 
-			// Patch file tools immediately (also runs on every restart via ExecStartPre)
-			if patchTools || preloadInstalled {
+			if patchTools {
 				if err := patchOpenClawTools(cmd, fmt.Sprintf("http://127.0.0.1:%d", port), token); err != nil {
 					fmt.Fprintf(errOut, "⚠ Could not patch file tools: %v\n", err)
-					fmt.Fprintln(errOut, "  File tools will be patched on next OpenClaw restart.")
 				}
 			}
 
-			// Print coverage summary
 			fmt.Fprintln(out, "")
-			if preloadInstalled {
-				fmt.Fprintln(out, "Coverage:")
-				fmt.Fprintln(out, "  [P] Shell commands (OpenClaw + all sub-agents)  — LD_PRELOAD")
-				if openclawDistPatched() {
-					fmt.Fprintln(out, "  [P] File operations (read/write/edit/grep)       — dist patched")
-				} else if patchTools && openclawToolsPatched() {
-					fmt.Fprintln(out, "  [P] File operations (read/write/edit/grep)       — patched")
-				} else if patchTools {
-					fmt.Fprintln(out, "  [!] File operations (read/write/edit/grep)       — patch failed (check warnings above)")
-				} else {
-					fmt.Fprintln(out, "  [ ] File operations (read/write/edit/grep)       — use --patch-tools")
-				}
-				if openclawWebFetchPatched() {
-					fmt.Fprintln(out, "  [P] Network fetch (web_fetch)                    — dist patched")
-				} else {
-					fmt.Fprintln(out, "  [ ] Network fetch (web_fetch tool)               — use --patch-tools")
-				}
-				if openclawBrowserPatched() {
-					fmt.Fprintln(out, "  [P] Browser automation (browser)                 — dist patched")
-				} else {
-					fmt.Fprintln(out, "  [ ] Browser automation (browser tool)            — use --patch-tools")
-				}
-				if openclawMessagePatched() {
-					fmt.Fprintln(out, "  [P] Outbound messaging (message)                 — dist patched")
-				} else {
-					fmt.Fprintln(out, "  [ ] Outbound messaging (message tool)            — use --patch-tools")
-				}
+			fmt.Fprintln(out, "Next steps:")
+			fmt.Fprintf(out, "  1. Set SHELL=%s in your OpenClaw gateway config\n", shimPath)
+			fmt.Fprintln(out, "  2. Restart the OpenClaw gateway")
+			fmt.Fprintln(out, "  3. Every command will now go through Rampart's policy engine")
+			if !patchTools {
 				fmt.Fprintln(out, "")
-				fmt.Fprintln(out, "Restart the OpenClaw gateway to activate:")
-				fmt.Fprintln(out, "  systemctl --user restart openclaw-gateway.service")
-			} else {
-				fmt.Fprintln(out, "Next steps:")
-				fmt.Fprintf(out, "  1. Set SHELL=%s in your OpenClaw gateway config\n", shimPath)
-				fmt.Fprintln(out, "  2. Restart the OpenClaw gateway")
-				fmt.Fprintln(out, "  3. Every command will now go through Rampart's policy engine")
-				if !patchTools {
-					fmt.Fprintln(out, "")
-					fmt.Fprintln(out, "  Optional: Run with --patch-tools to also protect file reads/writes/edits.")
-				}
+				fmt.Fprintln(out, "  Optional: Run with --patch-tools to also protect file reads/writes/edits.")
 			}
 			fmt.Fprintln(out, "")
-			fmt.Fprintf(out, "Policy: %s\n", policyPath)
+			fmt.Fprintf(out, "Policy: %s\n", describeBuiltInPolicy())
 			fmt.Fprintf(out, "Audit:  %s\n", filepath.Join(home, ".rampart", "audit"))
-			fmt.Fprintf(out, "Watch:  rampart watch\n")
-			if !hasInstalledPolicy() {
+			fmt.Fprintf(out, "Log:    rampart log --follow\n")
+			if !openClawPackEnabled() {
 				fmt.Fprintln(out, "")
-				fmt.Fprintln(out, "💡 No policy installed yet. For OpenClaw, the openclaw profile is recommended:")
+				fmt.Fprintln(out, "💡 For OpenClaw, the openclaw profile is recommended:")
 				fmt.Fprintln(out, "   rampart init --profile openclaw")
 			}
 
@@ -862,175 +765,17 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing configuration")
 	cmd.Flags().BoolVar(&remove, "remove", false, "Remove Rampart integration (preserves policies and audit logs)")
-	cmd.Flags().BoolVar(&patchTools, "patch-tools", false, "Patch file tools even in shim-only mode")
+	cmd.Flags().BoolVar(&patchTools, "patch-tools", false, "Use the legacy shell shim and also patch OpenClaw's file tools")
 	cmd.Flags().BoolVar(&patchToolsOnly, "patch-tools-only", false, "Only re-patch file tools (used internally by ExecStartPre)")
 	_ = cmd.Flags().MarkHidden("patch-tools-only")
-	cmd.Flags().BoolVar(&noPreload, "no-preload", false, "Skip LD_PRELOAD but still auto-patch file tools via systemd drop-in")
-	cmd.Flags().BoolVar(&shimOnly, "shim-only", false, "Use legacy shell shim only (no systemd drop-in, no sub-agent coverage)")
+	// --no-preload predates the removal of LD_PRELOAD; it now means --patch-tools.
+	cmd.Flags().BoolVar(&noPreload, "no-preload", false, "Deprecated alias for --patch-tools")
+	_ = cmd.Flags().MarkHidden("no-preload")
+	cmd.Flags().BoolVar(&shimOnly, "shim-only", false, "Use the legacy shell shim (no sub-agent coverage)")
 	cmd.Flags().IntVar(&port, "port", defaultServePort, "Port for Rampart policy server")
 	cmd.Flags().BoolVar(&plugin, "plugin", false, "Install the Rampart native OpenClaw plugin (requires OpenClaw >= "+openclawMinVersion+")")
 	cmd.Flags().BoolVar(&migrate, "migrate", false, "Migrate from legacy dist-patch/bridge integration to native plugin")
 	return cmd
-}
-
-// installOpenClawPreload creates a systemd drop-in (Linux) or patches the
-// launchd plist (macOS) to wrap the OpenClaw gateway with LD_PRELOAD/DYLD
-// syscall interception. Returns true if preload was successfully installed.
-func installOpenClawPreload(cmd *cobra.Command, home, rampartBin, token string, port int, noPreload, force bool) (bool, error) {
-	out := cmd.OutOrStdout()
-
-	// Resolve the preload library path (only required when preload is enabled)
-	var libPath string
-	if !noPreload {
-		var resolveErr error
-		_, libPath, resolveErr = resolvePreloadLibrary()
-		if resolveErr != nil {
-			return false, fmt.Errorf("librampart not found: %w\n  Install it to ~/.rampart/lib/ or /usr/local/lib/\n  Or use --no-preload to skip LD_PRELOAD and only patch file tools", resolveErr)
-		}
-	}
-
-	url := fmt.Sprintf("http://127.0.0.1:%d", port)
-
-	if runtime.GOOS == "darwin" {
-		return installOpenClawPreloadDarwin(cmd, home, rampartBin, libPath, token, url, noPreload, force)
-	}
-
-	// ── Linux: systemd drop-in ──
-	serviceFile := filepath.Join(home, ".config", "systemd", "user", "openclaw-gateway.service")
-	if _, err := os.Stat(serviceFile); os.IsNotExist(err) {
-		return false, fmt.Errorf("OpenClaw service not found at %s — is OpenClaw installed as a systemd service?", serviceFile)
-	}
-
-	dropinDir := filepath.Join(home, ".config", "systemd", "user", "openclaw-gateway.service.d")
-	if err := os.MkdirAll(dropinDir, 0o700); err != nil {
-		return false, fmt.Errorf("create drop-in dir: %w", err)
-	}
-
-	// Build drop-in content
-	var lines []string
-	lines = append(lines, "# Rampart enforcement drop-in — managed by 'rampart setup openclaw'")
-	lines = append(lines, "# Survives OpenClaw upgrades (npm install -g openclaw does not touch this file)")
-	lines = append(lines, "[Service]")
-
-	// ExecStartPre: re-patch file tools on every restart (survives upgrades).
-	// Uses --patch-tools-only to avoid writing drop-ins or starting services
-	// during an active systemd unit transition (which could deadlock).
-	// The - prefix means failure is non-fatal (OpenClaw still starts).
-	lines = append(lines, fmt.Sprintf("ExecStartPre=-\"%s\" setup openclaw --patch-tools-only --port %d", systemdEnvEscape(rampartBin), port))
-
-	if !noPreload {
-		// LD_PRELOAD enforcement — hooks execve/execvp/system/popen for all child processes
-		lines = append(lines, fmt.Sprintf("Environment=LD_PRELOAD=\"%s\"", systemdEnvEscape(libPath)))
-	}
-
-	// Rampart connection env vars (inherited by all child processes via LD_PRELOAD)
-	lines = append(lines, fmt.Sprintf("Environment=RAMPART_URL=\"%s\"", systemdEnvEscape(url)))
-	lines = append(lines, fmt.Sprintf("Environment=RAMPART_TOKEN=\"%s\"", systemdEnvEscape(token)))
-	lines = append(lines, "Environment=RAMPART_MODE=enforce")
-	lines = append(lines, "Environment=RAMPART_FAIL_OPEN=1")
-	lines = append(lines, "Environment=RAMPART_AGENT=openclaw")
-	lines = append(lines, "")
-
-	dropinPath := filepath.Join(dropinDir, "rampart.conf")
-	content := strings.Join(lines, "\n")
-	if err := os.WriteFile(dropinPath, []byte(content), 0o600); err != nil {
-		return false, fmt.Errorf("write drop-in: %w", err)
-	}
-
-	if noPreload {
-		fmt.Fprintf(out, "✓ Systemd drop-in installed (file tool patching only)\n")
-		fmt.Fprintf(out, "  %s\n", dropinPath)
-	} else {
-		fmt.Fprintf(out, "✓ Systemd drop-in installed (LD_PRELOAD + file tool patching)\n")
-		fmt.Fprintf(out, "  %s\n", dropinPath)
-		fmt.Fprintf(out, "  Library: %s\n", libPath)
-	}
-
-	// Note: daemon-reload is called by startService() which runs after us.
-	return true, nil
-}
-
-// installOpenClawPreloadDarwin patches the OpenClaw launchd plist to add
-// DYLD_INSERT_LIBRARIES for preload enforcement on macOS.
-func installOpenClawPreloadDarwin(cmd *cobra.Command, home, rampartBin, libPath, token, url string, noPreload, force bool) (bool, error) {
-	out := cmd.OutOrStdout()
-	plistPath := filepath.Join(home, "Library", "LaunchAgents", "com.openclaw.gateway.plist")
-
-	// Try alternative names
-	if _, err := os.Stat(plistPath); os.IsNotExist(err) {
-		alt := filepath.Join(home, "Library", "LaunchAgents", "openclaw-gateway.plist")
-		if _, err := os.Stat(alt); err == nil {
-			plistPath = alt
-		} else {
-			return false, fmt.Errorf("OpenClaw LaunchAgent not found — is OpenClaw installed as a launchd service?")
-		}
-	}
-
-	content, err := os.ReadFile(plistPath)
-	if err != nil {
-		return false, fmt.Errorf("read plist: %w", err)
-	}
-
-	plistStr := string(content)
-
-	// Check if already patched
-	if strings.Contains(plistStr, "RAMPART_URL") && !force {
-		fmt.Fprintln(out, "✓ LaunchAgent already patched with Rampart environment")
-		return true, nil
-	}
-
-	// Build environment dict entries to inject
-	var envEntries string
-	if !noPreload {
-		envEntries += fmt.Sprintf(`        <key>DYLD_INSERT_LIBRARIES</key>
-        <string>%s</string>
-        <key>DYLD_FORCE_FLAT_NAMESPACE</key>
-        <string>1</string>
-`, plistXMLEscape(libPath))
-	}
-	envEntries += fmt.Sprintf(`        <key>RAMPART_URL</key>
-        <string>%s</string>
-        <key>RAMPART_TOKEN</key>
-        <string>%s</string>
-        <key>RAMPART_MODE</key>
-        <string>enforce</string>
-        <key>RAMPART_FAIL_OPEN</key>
-        <string>1</string>
-        <key>RAMPART_AGENT</key>
-        <string>openclaw</string>
-`, plistXMLEscape(url), plistXMLEscape(token))
-
-	// Inject into existing EnvironmentVariables dict, or create one
-	original := plistStr
-	if strings.Contains(plistStr, "<key>EnvironmentVariables</key>") {
-		// Insert after the <dict> that follows EnvironmentVariables
-		plistStr = strings.Replace(plistStr,
-			"<key>EnvironmentVariables</key>\n    <dict>\n",
-			"<key>EnvironmentVariables</key>\n    <dict>\n"+envEntries, 1)
-	} else {
-		// Insert before </dict></plist>
-		plistStr = strings.Replace(plistStr,
-			"</dict>\n</plist>",
-			"    <key>EnvironmentVariables</key>\n    <dict>\n"+envEntries+"    </dict>\n</dict>\n</plist>", 1)
-	}
-
-	if plistStr == original {
-		return false, fmt.Errorf("could not inject Rampart environment into plist %s — unexpected XML formatting. Patch it manually or use --shim-only", plistPath)
-	}
-
-	// Backup original
-	backupPath := plistPath + ".rampart-backup"
-	if _, err := os.Stat(backupPath); os.IsNotExist(err) {
-		_ = os.WriteFile(backupPath, content, 0o600)
-	}
-
-	if err := os.WriteFile(plistPath, []byte(plistStr), 0o600); err != nil {
-		return false, fmt.Errorf("write plist: %w", err)
-	}
-
-	fmt.Fprintf(out, "✓ LaunchAgent patched with Rampart environment\n")
-	fmt.Fprintf(out, "  %s\n", plistPath)
-	return true, nil
 }
 
 // generateShimContent produces the shell shim script for the legacy approach.
@@ -1199,7 +944,7 @@ func removeOpenClaw(cmd *cobra.Command) error {
 			}
 		}
 
-		// Remove preload drop-in
+		// Remove the gateway drop-in older releases installed
 		dropinPath := filepath.Join(home, ".config", "systemd", "user", "openclaw-gateway.service.d", "rampart.conf")
 		if _, err := os.Stat(dropinPath); err == nil {
 			if err := os.Remove(dropinPath); err == nil {
@@ -1261,11 +1006,11 @@ func removeOpenClaw(cmd *cobra.Command) error {
 	return nil
 }
 
-func installService(cmd *cobra.Command, home, rampartBin, policyPath, token string, port int) error {
+func installService(cmd *cobra.Command, home, rampartBin, token string, port int) error {
 	if runtime.GOOS == "darwin" {
-		return installLaunchd(cmd, home, rampartBin, policyPath, token, port)
+		return installLaunchd(cmd, home, rampartBin, token, port)
 	}
-	return installSystemd(cmd, home, rampartBin, policyPath, token, port)
+	return installSystemd(cmd, home, rampartBin, token, port)
 }
 
 // plistXMLEscape escapes a string for safe embedding inside a plist <string>
@@ -1288,7 +1033,7 @@ func systemdEnvEscape(s string) string {
 	return s
 }
 
-func installSystemd(cmd *cobra.Command, home, rampartBin, policyPath, token string, port int) error {
+func installSystemd(cmd *cobra.Command, home, rampartBin, token string, port int) error {
 	serviceDir := filepath.Join(home, ".config", "systemd", "user")
 	if err := os.MkdirAll(serviceDir, 0o700); err != nil {
 		return fmt.Errorf("setup: create systemd dir: %w", err)
@@ -1299,7 +1044,7 @@ Description=Rampart Policy Proxy
 Before=openclaw-gateway.service
 
 [Service]
-ExecStart=%s serve --port %d --config %s
+ExecStart=%s serve --port %d
 Restart=always
 RestartSec=3
 Environment=HOME="%s"
@@ -1307,7 +1052,7 @@ Environment=RAMPART_TOKEN="%s"
 
 [Install]
 WantedBy=default.target
-`, rampartBin, port, policyPath, home, systemdEnvEscape(token))
+`, rampartBin, port, home, systemdEnvEscape(token))
 
 	// 0o600: unit file contains RAMPART_TOKEN — must not be world-readable.
 	// Chmod after write because os.WriteFile only applies the mode on creation.
@@ -1319,7 +1064,7 @@ WantedBy=default.target
 	return nil
 }
 
-func installLaunchd(cmd *cobra.Command, home, rampartBin, policyPath, token string, port int) error {
+func installLaunchd(cmd *cobra.Command, home, rampartBin, token string, port int) error {
 	agentDir := filepath.Join(home, "Library", "LaunchAgents")
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		return fmt.Errorf("setup: create LaunchAgents dir: %w", err)
@@ -1338,8 +1083,6 @@ func installLaunchd(cmd *cobra.Command, home, rampartBin, policyPath, token stri
         <string>serve</string>
         <string>--port</string>
         <string>%d</string>
-        <string>--config</string>
-        <string>%s</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -1361,7 +1104,6 @@ func installLaunchd(cmd *cobra.Command, home, rampartBin, policyPath, token stri
 `,
 		plistXMLEscape(rampartBin),
 		port,
-		plistXMLEscape(policyPath),
 		plistXMLEscape(home),
 		plistXMLEscape(token),
 		plistXMLEscape(logPath),
@@ -1398,14 +1140,6 @@ func startService(cmd *cobra.Command) error {
 	enable := osexec.Command("systemctl", "--user", "enable", "--now", "rampart-proxy")
 	enable.Stderr = cmd.ErrOrStderr()
 	return enable.Run()
-}
-
-func defaultPolicyContent() string {
-	b, err := policies.Profile("standard")
-	if err != nil {
-		panic("embedded standard policy missing: " + err.Error())
-	}
-	return string(b)
 }
 
 // toGitBashPath converts a Windows path to Git Bash compatible format.

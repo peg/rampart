@@ -51,58 +51,9 @@ func TestNewInitCmd_WithProfile(t *testing.T) {
 	}
 }
 
-func TestNewInitCmd_DetectEnv(t *testing.T) {
-	dir := t.TempDir()
-	testSetHome(t, dir)
-	p := filepath.Join(dir, "rampart.yaml")
+// --- followAuditDir with data (audit.go) ---
 
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"init", "--config", p, "--detect"})
-	err := root.Execute()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-// --- policy test command alias ---
-
-func TestPolicyTestCmd_Basic(t *testing.T) {
-	dir := t.TempDir()
-	testSetHome(t, dir)
-	p := filepath.Join(dir, "rampart.yaml")
-	if err := os.WriteFile(p, []byte(`version: "1"
-default_action: deny
-policies:
-  - name: allow-echo
-    match:
-      tool: exec
-    rules:
-      - action: allow
-        when:
-          command_matches: ["echo *"]
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"policy", "test", "--config", p, "--tool", "exec", "--json", "echo hello"})
-	if err := root.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	var got bareCmdJSONResult
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("decode decision: %v; output: %s", err, &out)
-	}
-	if got.Command != "echo hello" || got.Action != "allow" || len(got.MatchedPolicies) != 1 || got.MatchedPolicies[0] != "allow-echo" {
-		t.Fatalf("unexpected alias decision: %+v", got)
-	}
-}
-
-// --- followAuditFile with data (audit.go) ---
-
-func TestFollowAuditFile_WithEvents(t *testing.T) {
+func TestFollowAuditDir_WithEvents(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "audit.jsonl")
@@ -127,7 +78,11 @@ func TestFollowAuditFile_WithEvents(t *testing.T) {
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		done := make(chan error, 1)
-		go func() { done <- followAuditFile(cmd, dir, path, true) }()
+		go func() {
+			done <- followAuditDir(cmd, dir, func(e audit.Event) error {
+				return writePrettyEvents(cmd.OutOrStdout(), []audit.Event{e}, true)
+			})
+		}()
 		// Wait until the follower has captured the initial offset and is polling.
 		synctest.Wait()
 		event.ID = "appended"
@@ -147,69 +102,14 @@ func TestFollowAuditFile_WithEvents(t *testing.T) {
 	})
 }
 
-// --- runReport success path (report.go) ---
+// --- removed preload command stub ---
 
-func TestRunReport_WithEvents(t *testing.T) {
-	dir := t.TempDir()
-
-	// Create events within the last 24h
-	events := []audit.Event{
-		{
-			ID:        "evt1",
-			Timestamp: time.Now().Add(-1 * time.Hour),
-			Tool:      "exec",
-			Agent:     "claude",
-			Decision:  audit.EventDecision{Action: "allow", MatchedPolicies: []string{"default"}},
-			Request:   map[string]any{"command": "ls"},
-		},
-		{
-			ID:        "evt2",
-			Timestamp: time.Now().Add(-30 * time.Minute),
-			Tool:      "read",
-			Agent:     "claude",
-			Decision:  audit.EventDecision{Action: "deny", Message: "blocked"},
-			Request:   map[string]any{"path": "/etc/shadow"},
-		},
-	}
-
-	// Write events to a JSONL file
-	today := time.Now().UTC().Format("2006-01-02")
-	f, _ := os.Create(filepath.Join(dir, "audit-"+today+".jsonl"))
-	enc := json.NewEncoder(f)
-	for _, e := range events {
-		enc.Encode(e)
-	}
-	f.Close()
-
-	outFile := filepath.Join(dir, "report.html")
-	err := runReport(&reportOptions{
-		last:     "24h",
-		auditDir: dir,
-		output:   outFile,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Verify report was created
-	info, err := os.Stat(outFile)
-	if err != nil {
-		t.Fatalf("report not created: %v", err)
-	}
-	if info.Size() == 0 {
-		t.Error("report file is empty")
-	}
-}
-
-// --- preload command arg validation ---
-
-func TestNewPreloadCmd_NoArgs(t *testing.T) {
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"preload"})
+func TestPreloadStubFailsClosed(t *testing.T) {
+	root := NewRootCmd(context.Background(), &bytes.Buffer{}, &bytes.Buffer{})
+	root.SetArgs([]string{"preload", "--mode", "monitor", "--", "true"})
 	err := root.Execute()
-	if err == nil {
-		t.Error("expected error for missing command")
+	if err == nil || !strings.Contains(err.Error(), "rampart setup codex") {
+		t.Fatalf("preload stub error = %v, want pointer to rampart setup codex", err)
 	}
 }
 

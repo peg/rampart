@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/peg/rampart/policies"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,4 +50,23 @@ policies:
 			require.NotContains(t, stdout+stderr, "rampart allow")
 		})
 	}
+}
+
+// The hook prefixes every reason with "Rampart: ", so policy messages must not
+// repeat it ("Rampart: Rampart canary: ...").
+func TestCanaryDenialHasSingleRampartPrefix(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	guard, err := policies.FS.ReadFile("guard.yaml")
+	require.NoError(t, err)
+	policyPath := filepath.Join(home, "guard.yaml")
+	require.NoError(t, os.WriteFile(policyPath, guard, 0o600))
+
+	payload := `{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"` + protectCanaryCommand + `"}}`
+	stdout, _, err := runHookWithStdin(t, &rootOptions{configPath: policyPath}, payload,
+		"--format", "claude-code", "--mode", "enforce", "--audit-dir", filepath.Join(home, "audit"))
+	require.NoError(t, err)
+	require.Contains(t, stdout, `"permissionDecision":"deny"`)
+	require.Contains(t, stdout, "Rampart: canary: protection is active")
+	require.NotContains(t, stdout, "Rampart: Rampart")
 }

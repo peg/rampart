@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -145,8 +146,10 @@ func (s *MultiStore) Load() (*Config, error) {
 		return nil, err
 	}
 	if primary == nil {
+		applyStrictestDefault(directory, directory.unmatchedDefault)
 		return directory, nil
 	}
+	strictest := stricterDefault(unmatchedDefault(primary), directory.unmatchedDefault)
 
 	// MultiStore is an explicit layering construct: the primary file wins on
 	// name collisions, matching Rampart's historical behavior. Directory files
@@ -167,6 +170,7 @@ func (s *MultiStore) Load() (*Config, error) {
 	if primary.DefaultAction == "" {
 		primary.DefaultAction = directory.DefaultAction
 	}
+	applyStrictestDefault(primary, strictest)
 	if primary.Notify == nil {
 		primary.Notify = directory.Notify
 	}
@@ -190,8 +194,9 @@ func (s *MultiStore) Path() string {
 	return s.dir + "/"
 }
 
-// MixedStore combines a primary PolicyStore (e.g. MemoryStore) with additional
-// YAML files from a directory. Useful when the primary config is not file-based.
+// MixedStore combines a primary PolicyStore (e.g. the built-in policy) with
+// additional YAML files from a directory. The primary wins on name
+// collisions. Useful when the primary config is not file-based.
 type MixedStore struct {
 	primary PolicyStore
 	dir     string
@@ -260,41 +265,21 @@ func (s *MixedStore) Load() (*Config, error) {
 		return nil, fmt.Errorf("engine: load config dir %q: %w", absDir, err)
 	}
 
+	strictest := stricterDefault(unmatchedDefault(merged), dirCfg.unmatchedDefault)
 	if merged.DefaultAction == "" && dirCfg.DefaultAction != "" {
 		merged.DefaultAction = dirCfg.DefaultAction
 	}
 	if merged.Notify == nil && dirCfg.Notify != nil {
 		merged.Notify = dirCfg.Notify
 	}
-	// On-disk policies override embedded ones with the same name.
-	// Rationale: if a user (or `rampart upgrade`) placed a policy file on disk,
-	// it should take effect. An attacker with write access to the policies dir
-	// can already add new catch-all allow rules, so protecting embedded names
-	// provides no real security benefit while breaking upgrade workflows.
-	dirNames := make(map[string]bool)
-	for _, p := range dirCfg.Policies {
-		dirNames[p.Name] = true
-	}
-	// Remove embedded policies that are superseded by on-disk versions.
-	if len(dirNames) > 0 {
-		filtered := merged.Policies[:0]
-		for _, p := range merged.Policies {
-			if dirNames[p.Name] {
-				s.logger.Debug("engine: on-disk policy overrides embedded", "name", p.Name)
-				continue
-			}
-			filtered = append(filtered, p)
-		}
-		merged.Policies = filtered
-		// Rebuild seen set after filtering.
-		seen = make(map[string]bool)
-		for _, p := range merged.Policies {
-			seen[p.Name] = true
-		}
-	}
+	mergeProtectedTargets(merged, dirCfg.ProtectedTargets)
+	// The primary store is the floor (the built-in policy): a directory file
+	// can add policies but never replace one, so a policy that reuses a
+	// built-in name is ignored.
 	for _, p := range dirCfg.Policies {
 		if seen[p.Name] {
-			continue // shouldn't happen, but guard against dir-internal dupes
+			s.logger.Warn("engine: ignored policy that reuses a built-in policy name", "name", p.Name, "file", p.FilePath)
+			continue
 		}
 		seen[p.Name] = true
 		merged.Policies = append(merged.Policies, p)
@@ -305,8 +290,121 @@ func (s *MixedStore) Load() (*Config, error) {
 	for k, v := range dirCfg.responseRegexCache {
 		merged.responseRegexCache[k] = v
 	}
+	applyStrictestDefault(merged, strictest)
 
 	return merged, nil
+}
+
+// EmbeddedDoc is a named in-memory policy document, such as a built-in
+// profile. Its policies record "embedded:<Name>" as their source.
+type EmbeddedDoc struct {
+	Name string
+	Data []byte
+}
+
+// EmbeddedStore merges in-memory policy documents the way a policy directory
+// is merged. The docs function runs on every Load, so a change to which
+// documents are active applies on the next reload.
+type EmbeddedStore struct {
+	docs   func() ([]EmbeddedDoc, error)
+	logger *slog.Logger
+}
+
+// NewEmbeddedStore creates a store over the documents docs returns.
+func NewEmbeddedStore(docs func() ([]EmbeddedDoc, error), logger *slog.Logger) *EmbeddedStore {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &EmbeddedStore{docs: docs, logger: logger}
+}
+
+// Load merges the current documents.
+func (s *EmbeddedStore) Load() (*Config, error) {
+	docs, err := s.docs()
+	if err != nil {
+		return nil, err
+	}
+	sources := make([]policyDoc, 0, len(docs))
+	for _, doc := range docs {
+		sources = append(sources, policyDoc{path: "embedded:" + doc.Name, data: doc.Data})
+	}
+	merged, err := mergePolicyDocs(sources, s.logger)
+	if err != nil {
+		return nil, err
+	}
+	applyStrictestDefault(merged, merged.unmatchedDefault)
+	return merged, nil
+}
+
+// Path names the documents, for example "embedded:standard+guard".
+func (s *EmbeddedStore) Path() string {
+	docs, err := s.docs()
+	if err != nil {
+		return "embedded"
+	}
+	names := make([]string, 0, len(docs))
+	for _, doc := range docs {
+		names = append(names, doc.Name)
+	}
+	return "embedded:" + strings.Join(names, "+")
+}
+
+// catchAllPolicy is the standard profile's lowest-priority allow-everything
+// policy. It stands in for default_action: allow, so the file that carries it
+// allows unmatched calls whatever its default_action says.
+const catchAllPolicy = "allow-unmatched"
+
+// unmatchedDefault is what one policy file does with a call none of its rules
+// match: allow if it carries the catch-all, otherwise its default_action
+// ("" when the file leaves the default to others).
+func unmatchedDefault(cfg *Config) string {
+	for _, p := range cfg.Policies {
+		if p.Name == catchAllPolicy {
+			return "allow"
+		}
+	}
+	return cfg.DefaultAction
+}
+
+func defaultRank(action string) int {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "":
+		return -1
+	case "allow":
+		return 0
+	case "watch", "log":
+		return 1
+	case "ask", "require_approval":
+		return 2
+	default: // deny, and anything invalid fails closed
+		return 3
+	}
+}
+
+func stricterDefault(a, b string) string {
+	if defaultRank(b) > defaultRank(a) {
+		return b
+	}
+	return a
+}
+
+// applyStrictestDefault makes the strictest unmatched default among the
+// loaded files win. The catch-all is an allow rule, and a rule always beats
+// the default, so left in place it would turn another file's default_action
+// deny or ask (paranoid, openclaw) into allow. When a stricter default is
+// loaded the catch-all is dropped and that default applies.
+func applyStrictestDefault(merged *Config, strictest string) {
+	if defaultRank(strictest) <= defaultRank("allow") {
+		return
+	}
+	kept := merged.Policies[:0]
+	for _, p := range merged.Policies {
+		if p.Name != catchAllPolicy {
+			kept = append(kept, p)
+		}
+	}
+	merged.Policies = kept
+	merged.DefaultAction = strictest
 }
 
 // Path returns a description of this store's sources.
@@ -318,13 +416,7 @@ func (s *MixedStore) Path() string {
 // The first file that specifies default_action wins. Present invalid files fail
 // the load so malformed restrictions are never silently omitted.
 func mergeYAMLFiles(files []string, logger *slog.Logger) (*Config, error) {
-	merged := &Config{
-		Version:            "1",
-		responseRegexCache: make(map[string]*regexp.Regexp),
-	}
-	seen := make(map[string]string) // policy name -> first source path
-	var loadedFiles []string
-
+	docs := make([]policyDoc, 0, len(files))
 	for _, f := range files {
 		// Check file size before reading to avoid loading huge files into memory.
 		if info, statErr := os.Stat(f); statErr == nil && info.Size() > maxPolicyFileSize {
@@ -334,7 +426,27 @@ func mergeYAMLFiles(files []string, logger *slog.Logger) (*Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("engine: read policy %q: %w", f, err)
 		}
+		docs = append(docs, policyDoc{path: f, data: data})
+	}
+	return mergePolicyDocs(docs, logger)
+}
 
+type policyDoc struct {
+	path string
+	data []byte
+}
+
+// mergePolicyDocs merges parsed policy documents in order; see mergeYAMLFiles.
+func mergePolicyDocs(docs []policyDoc, logger *slog.Logger) (*Config, error) {
+	merged := &Config{
+		Version:            "1",
+		responseRegexCache: make(map[string]*regexp.Regexp),
+	}
+	seen := make(map[string]string) // policy name -> first source path
+	var loadedFiles []string
+
+	for _, doc := range docs {
+		f, data := doc.path, doc.data
 		var cfg Config
 		if err := safeUnmarshal(data, &cfg); err != nil {
 			return nil, fmt.Errorf("engine: parse policy %q: %w", f, err)
@@ -347,6 +459,8 @@ func mergeYAMLFiles(files []string, logger *slog.Logger) (*Config, error) {
 		if merged.DefaultAction == "" && cfg.DefaultAction != "" {
 			merged.DefaultAction = cfg.DefaultAction
 		}
+		mergeProtectedTargets(merged, cfg.ProtectedTargets)
+		merged.unmatchedDefault = stricterDefault(merged.unmatchedDefault, unmatchedDefault(&cfg))
 
 		// Take notify from first file that specifies one.
 		if merged.Notify == nil && cfg.Notify != nil {
@@ -462,10 +576,20 @@ func (s *LayeredStore) Path() string {
 
 // mergeProjectPolicy merges project policies into the base config.
 // Base wins for DefaultAction and Notify. Duplicate policy names are skipped with a warning.
+// The result keeps the global layers' config, so the engine can hold every
+// decision to at least what they decide alone.
 func mergeProjectPolicy(base, project *Config, projectPath string, logger *slog.Logger) *Config {
 	result := *base
+	result.global = base
+	if base.global != nil {
+		result.global = base.global
+	}
 	result.Policies = make([]Policy, len(base.Policies))
-	copy(result.Policies, base.Policies)
+	for i, p := range base.Policies {
+		// Own rule slices: protected targets resolve separately for each config.
+		p.Rules = append([]Rule(nil), p.Rules...)
+		result.Policies[i] = p
+	}
 
 	seen := make(map[string]bool, len(base.Policies))
 	for _, p := range base.Policies {
@@ -484,6 +608,7 @@ func mergeProjectPolicy(base, project *Config, projectPath string, logger *slog.
 		}
 		result.Policies = append(result.Policies, p)
 	}
+	mergeProtectedTargets(&result, project.ProtectedTargets)
 	// Deep-copy responseRegexCache to avoid aliasing base's map.
 	newCache := make(map[string]*regexp.Regexp, len(base.responseRegexCache)+len(project.responseRegexCache))
 	for k, v := range base.responseRegexCache {

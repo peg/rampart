@@ -1,48 +1,45 @@
 ---
-title: Windows Setup Guide
+title: Windows
 description: Install Rampart on Windows and configure its tested native hook paths.
 ---
 
-# Windows Setup Guide
+# Windows
 
-Rampart builds and tests its policy engine plus Claude Code, Codex, Cline,
-Cursor, Copilot, and Antigravity setup paths on Windows CI. Physical Windows
-host E2E is still pending, and Unix-specific integration modes remain unavailable.
-
-## Quick Install
+Install, protect, launch, the same as elsewhere:
 
 ```powershell
 irm https://rampart.sh/install.ps1 | iex
+rampart protect
+rampart launch claude --model qwen3-coder
 ```
 
-This downloads and validates the latest release, transactionally installs it
-to `~\.rampart\bin`, and adds that directory to your user PATH. It deliberately
-does not modify agent configuration. Run `rampart protect` afterward to detect,
-configure, and behaviorally verify supported installed agents.
+The installer checks the release, installs to `~\.rampart\bin`, and adds it
+to your user PATH. It does not touch agent configuration; `rampart protect`
+does that. Manual install: download the `.zip` from
+[GitHub Releases](https://github.com/peg/rampart/releases) and put
+`rampart.exe` on your PATH.
 
-**Manual install:** Download the `.zip` from [GitHub Releases](https://github.com/peg/rampart/releases), extract `rampart.exe`, and add to your PATH.
+What differs on Windows:
 
-## Setup Claude Code
+- **No Claude Code sandbox.** Claude Code's Bash sandbox is not available on
+  native Windows (it is under WSL2), so `rampart launch claude` prints a note
+  and only Rampart's checks apply. Codex still gets `--sandbox
+  workspace-write`. Running the agent as a separate local user keeps it away
+  from your saved passwords and browser data.
+- **OpenCode** is not supported on Windows; use Claude Code or Codex.
+- **`rampart wrap`** is Unix only.
+- **`rampart serve`** runs as a login-time background process, not a boot
+  service.
 
-```powershell
-rampart setup claude-code
-```
-
-This adds lifecycle hooks to `~\.claude\settings.json`. Claude Code routes
-hook-visible Bash and PowerShell calls through Rampart.
-
-## Basic Hook Protection Is Configured
-
-After setup, matched hook-visible calls can be denied locally without
-`rampart serve`. This does not create an OS sandbox or cover host actions that
-Claude does not emit to hooks.
+Rampart's policy engine and the Claude Code, Codex, Cline, Cursor, Copilot
+and Antigravity setup paths are tested on Windows CI. Physical Windows host
+end-to-end tests are still pending.
 
 ## Optional: Policy Server
 
 Run `rampart serve` if you want:
-- **Live dashboard** — `rampart watch` shows real-time decisions
 - **External/headless approval flow** — Claude's native `ask` prompt itself does not require serve
-- **Centralized audit** — stream events to the dashboard
+- **Approvals page** — approve or deny pending requests in a browser
 
 ```powershell
 rampart serve
@@ -75,7 +72,6 @@ rampart test "rm -rf /"
 | `rampart setup` / `rampart protect` | ✅ Claude Code, Codex, Cline, Cursor, Copilot, and Antigravity |
 | `rampart hook` | ✅ Works |
 | `rampart test` | ✅ Works |
-| `rampart watch` | ✅ Works |
 | `rampart mcp` | ✅ Works |
 | Path-based policies | ✅ Works (auto-converts `\` to `/`) |
 
@@ -85,7 +81,6 @@ rampart test "rm -rf /"
 |---------|--------|-------|
 | `rampart serve install` | ❌ | Use Task Scheduler or NSSM for automatic startup |
 | `rampart wrap` | ❌ Unix only | Uses `$SHELL` |
-| `rampart preload` | ❌ Unix only | Source-built native library; macOS SIP and hardened-runtime limits apply |
 
 For every binary upgrade, rerun `irm https://rampart.sh/install.ps1 | iex`.
 The installer verifies the archive checksum and embedded version in a staging
@@ -197,6 +192,6 @@ irm https://rampart.sh/install.ps1 | iex
 
 ## Next Steps
 
-- [Customizing Policy](customizing-policy.md) — customize what's allowed
-- [Native Ask Prompt](native-ask.md) — inline approval dialogs for sensitive commands
-- [Live Dashboard](../getting-started/how-it-works.md) — monitor in real-time with `rampart watch`
+- [How policy works](../features/policy-engine.md): change what is allowed
+- [Approvals](../features/approvals.md) — what happens on an `ask` rule
+- [How it works](../getting-started/how-it-works.md)

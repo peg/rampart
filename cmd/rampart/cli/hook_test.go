@@ -43,34 +43,43 @@ func TestDeriveGitContext_NoGit(t *testing.T) {
 	}
 }
 
-func TestDeriveGitContextAt_UsesSingleGitProcess(t *testing.T) {
-	if os.PathSeparator == '\\' {
-		t.Skip("shell-based process-count fixture is Unix-only")
-	}
+func TestDeriveGitContextAtReadsRepositoryWithoutGit(t *testing.T) {
 	t.Setenv("RAMPART_SESSION", "")
-	dir := t.TempDir()
-	logPath := filepath.Join(dir, "calls")
-	gitPath := filepath.Join(dir, "git")
-	script := "#!/bin/sh\n" +
-		"printf 'call\\n' >> \"$RAMPART_GIT_CALL_LOG\"\n" +
-		"[ \"$2\" = \"/workspace/repository \" ] || exit 1\n" +
-		"printf '/workspace/repository \\nmain\\n'\n"
-	if err := os.WriteFile(gitPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	t.Setenv("RAMPART_GIT_CALL_LOG", logPath)
-
-	ctx := deriveGitContextAt("/workspace/repository ")
-	if ctx.root != "/workspace/repository " || ctx.session != "repository /main" {
-		t.Fatalf("unexpected git context: %+v", ctx)
-	}
-	calls, err := os.ReadFile(logPath)
+	t.Setenv("PATH", t.TempDir()) // no git binary
+	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(string(calls), "call\n"); got != 1 {
-		t.Fatalf("git process count = %d, want 1", got)
+	repo = filepath.Join(repo, "repository")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/feature/x\n")
+	sub := filepath.Join(repo, "src", "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ctx := deriveGitContextAt(sub); ctx.root != repo || ctx.session != "repository/feature/x" {
+		t.Fatalf("branch checkout: %+v", ctx)
+	}
+
+	write(filepath.Join(repo, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n")
+	if ctx := deriveGitContextAt(repo); ctx.session != "repository/detached" {
+		t.Fatalf("detached HEAD: %+v", ctx)
+	}
+
+	// A linked worktree's .git file points at its own HEAD.
+	worktree := filepath.Join(filepath.Dir(repo), "wt")
+	write(filepath.Join(repo, ".git", "worktrees", "wt", "HEAD"), "ref: refs/heads/topic\n")
+	write(filepath.Join(worktree, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", "wt")+"\n")
+	if ctx := deriveGitContextAt(worktree); ctx.root != worktree || ctx.session != "wt/topic" {
+		t.Fatalf("worktree: %+v", ctx)
 	}
 }
 
@@ -105,7 +114,7 @@ func TestParseClaudeCodeInput_Mappings(t *testing.T) {
 				t.Fatalf("marshal input: %v", err)
 			}
 
-			result, err := parseClaudeCodeInput(strings.NewReader(string(data)), testLogger())
+			result, err := parseClaudeCodeInput(strings.NewReader(string(data)))
 			if err != nil {
 				t.Fatalf("parseClaudeCodeInput error: %v", err)
 			}
@@ -139,7 +148,7 @@ func TestParseClaudeCodeInputRejectsMalformedKnownPreTools(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.toolName, func(t *testing.T) {
 			payload := `{"hook_event_name":"PreToolUse","tool_name":"` + testCase.toolName + `","tool_input":` + testCase.toolInput + `}`
-			if _, err := parseClaudeCodeInput(strings.NewReader(payload), testLogger()); err == nil || !strings.Contains(err.Error(), "requires") {
+			if _, err := parseClaudeCodeInput(strings.NewReader(payload)); err == nil || !strings.Contains(err.Error(), "requires") {
 				t.Fatalf("error = %v, want required-field rejection", err)
 			}
 		})
@@ -189,7 +198,7 @@ policies:
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			parsed, err := parseClaudeCodeInput(strings.NewReader(testCase.payload), testLogger())
+			parsed, err := parseClaudeCodeInput(strings.NewReader(testCase.payload))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -234,7 +243,7 @@ func TestParseClaudeCodeInputRejectsUnresolvedOrConflictingPathAliases(t *testin
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, err := parseClaudeCodeInput(strings.NewReader(testCase.payload), testLogger())
+			_, err := parseClaudeCodeInput(strings.NewReader(testCase.payload))
 			if err == nil || !strings.Contains(err.Error(), testCase.wantError) {
 				t.Fatalf("error = %v, want %q", err, testCase.wantError)
 			}
@@ -244,7 +253,7 @@ func TestParseClaudeCodeInputRejectsUnresolvedOrConflictingPathAliases(t *testin
 
 func TestParseClaudeCodeInputPostToolKeepsScanningMalformedKnownInput(t *testing.T) {
 	payload := `{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{},"tool_response":{"stdout":"scan me"}}`
-	result, err := parseClaudeCodeInput(strings.NewReader(payload), testLogger())
+	result, err := parseClaudeCodeInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +296,7 @@ func TestParseClaudeCodeInputAcceptsPostToolResponseShapes(t *testing.T) {
 				testCase.event,
 				testCase.response,
 			)
-			result, err := parseClaudeCodeInput(strings.NewReader(payload), testLogger())
+			result, err := parseClaudeCodeInput(strings.NewReader(payload))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -337,14 +346,14 @@ func TestParseClaudeCodeInput_UnknownPreToolFailsClosed(t *testing.T) {
 		"tool_input":{"target":"outside"},
 		"tool_use_id":"toolu_future_1"
 	}`
-	_, err := parseClaudeCodeInput(strings.NewReader(input), testLogger())
+	_, err := parseClaudeCodeInput(strings.NewReader(input))
 	if err == nil || !strings.Contains(err.Error(), "unsupported Claude Code tool_name") {
 		t.Fatalf("expected unsupported-tool error, got %v", err)
 	}
 }
 
 func TestParseClaudeCodeInput_InvalidJSON(t *testing.T) {
-	_, err := parseClaudeCodeInput(strings.NewReader("{"), testLogger())
+	_, err := parseClaudeCodeInput(strings.NewReader("{"))
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 	}
@@ -352,7 +361,7 @@ func TestParseClaudeCodeInput_InvalidJSON(t *testing.T) {
 
 func TestParseClaudeCodeInput_RejectsUnknownEvent(t *testing.T) {
 	input := `{"hook_event_name":"SessionStart","tool_name":"Bash","tool_input":{}}`
-	_, err := parseClaudeCodeInput(strings.NewReader(input), testLogger())
+	_, err := parseClaudeCodeInput(strings.NewReader(input))
 	if err == nil || !strings.Contains(err.Error(), "unsupported Claude Code hook_event_name") {
 		t.Fatalf("expected unsupported-event error, got %v", err)
 	}
@@ -379,7 +388,7 @@ func TestParseClaudeCodeInput_MonitorWebSocketUsesNetworkPolicy(t *testing.T) {
 		"tool_input":{"ws":{"url":"wss://events.example.com/feed"},"timeout_ms":1000},
 		"tool_use_id":"toolu_monitor_1"
 	}`
-	result, err := parseClaudeCodeInput(strings.NewReader(input), testLogger())
+	result, err := parseClaudeCodeInput(strings.NewReader(input))
 	if err != nil {
 		t.Fatalf("parseClaudeCodeInput error: %v", err)
 	}
@@ -445,7 +454,7 @@ func TestParseClineInput_Mappings(t *testing.T) {
 				t.Fatalf("marshal input: %v", err)
 			}
 
-			result, err := parseClineInput(strings.NewReader(string(data)), testLogger())
+			result, err := parseClineInput(strings.NewReader(string(data)))
 			if err != nil {
 				t.Fatalf("parseClineInput error: %v", err)
 			}
@@ -477,7 +486,7 @@ func TestParseClineInput_CurrentAndLegacyToolFields(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := parseClineInput(strings.NewReader(test.payload), testLogger())
+			result, err := parseClineInput(strings.NewReader(test.payload))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -504,7 +513,7 @@ func TestParseClineInputRejectsMalformedKnownPreTools(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			payload := `{"hookName":"PreToolUse","taskId":"task-1","preToolUse":{"toolName":"` + testCase.toolName + `","parameters":` + testCase.toolInput + `}}`
-			if _, err := parseClineInput(strings.NewReader(payload), testLogger()); err == nil {
+			if _, err := parseClineInput(strings.NewReader(payload)); err == nil {
 				t.Fatal("expected malformed known tool to be rejected")
 			}
 		})
@@ -513,7 +522,7 @@ func TestParseClineInputRejectsMalformedKnownPreTools(t *testing.T) {
 
 func TestParseClineInput_CurrentCLIToolCallEnvelope(t *testing.T) {
 	payload := `{"clineVersion":"4.0.0","hookName":"tool_call","taskId":"task-cli","preToolUse":{"toolName":"run_commands","parameters":{"commands":"[\"pwd\",\"rm -rf /\"]"}},"tool_call":{"id":"call_123","name":"run_commands","input":{"commands":["pwd","rm -rf /"]}}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +536,7 @@ func TestParseClineInput_CurrentCLIToolCallEnvelope(t *testing.T) {
 
 func TestParseClineInput_CurrentCLIToolResultEnvelope(t *testing.T) {
 	payload := `{"clineVersion":"4.0.0","hookName":"tool_result","taskId":"task-cli","postToolUse":{"toolName":"read_files","parameters":{"files":"[{\"path\":\"README.md\"}]"},"success":true},"tool_result":{"id":"call_123","name":"read_files","input":{"files":[{"path":"README.md"}]},"output":{"content":"credential-shaped output"}}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +550,7 @@ func TestParseClineInput_CurrentCLIToolResultEnvelope(t *testing.T) {
 
 func TestParseClineInput_CurrentCLIBatchedFilePaths(t *testing.T) {
 	payload := `{"hookName":"tool_call","taskId":"task-cli","preToolUse":{"toolName":"read_files","parameters":{}},"tool_call":{"id":"call_paths","name":"read_files","input":{"files":[{"path":"safe.txt"},{"path":".env"}]}}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +561,7 @@ func TestParseClineInput_CurrentCLIBatchedFilePaths(t *testing.T) {
 
 func TestParseClineInput_CurrentCLIApplyPatchPaths(t *testing.T) {
 	payload := `{"hookName":"tool_call","taskId":"task-cli","preToolUse":{"toolName":"apply_patch","parameters":{}},"tool_call":{"id":"call_patch","name":"apply_patch","input":{"input":"*** Begin Patch\n*** Update File: safe.txt\n@@\n-old\n+new\n*** Delete File: .env\n*** End Patch"}}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +572,7 @@ func TestParseClineInput_CurrentCLIApplyPatchPaths(t *testing.T) {
 
 func TestParseClineInput_CurrentCLIMultiURLFailsClosed(t *testing.T) {
 	payload := `{"hookName":"tool_call","taskId":"task-cli","preToolUse":{"toolName":"fetch_web_content","parameters":{}},"tool_call":{"id":"call_web","name":"fetch_web_content","input":{"requests":[{"url":"https://example.com","prompt":"read"},{"url":"https://other.example","prompt":"read"}]}}}`
-	if _, err := parseClineInput(strings.NewReader(payload), testLogger()); err == nil || !strings.Contains(err.Error(), "multiple URLs") {
+	if _, err := parseClineInput(strings.NewReader(payload)); err == nil || !strings.Contains(err.Error(), "multiple URLs") {
 		t.Fatalf("expected multi-URL rejection, got %v", err)
 	}
 }
@@ -584,7 +593,7 @@ func TestMapClineToolCurrentEditorAndCLISurfaces(t *testing.T) {
 
 func TestParseClineInput_CurrentPostResult(t *testing.T) {
 	payload := `{"clineVersion":"3.17.0","hookName":"PostToolUse","taskId":"task-1","postToolUse":{"tool":"read_file","parameters":{"path":"README.md"},"result":"credential-shaped output","success":true,"durationMs":12}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +604,7 @@ func TestParseClineInput_CurrentPostResult(t *testing.T) {
 
 func TestParseClineInput_FailsClosedForUnknownPreTool(t *testing.T) {
 	payload := `{"clineVersion":"3.17.0","hookName":"PreToolUse","taskId":"task-1","preToolUse":{"tool":"future_remote_mutator","parameters":{}}}`
-	_, err := parseClineInput(strings.NewReader(payload), testLogger())
+	_, err := parseClineInput(strings.NewReader(payload))
 	if err == nil || !strings.Contains(err.Error(), "unsupported Cline tool") {
 		t.Fatalf("error = %v", err)
 	}
@@ -608,7 +617,7 @@ func TestParseClineInput_ValidatesHookIdentity(t *testing.T) {
 		`{"hookName":"PreToolUse","taskId":"task-1","preToolUse":{"tool":"read_file"},"postToolUse":{"tool":"read_file"}}`,
 		`{"hookName":"PreToolUse","taskId":"task-1","preToolUse":{"tool":"read_file","toolName":"execute_command"}}`,
 	} {
-		if _, err := parseClineInput(strings.NewReader(payload), testLogger()); err == nil {
+		if _, err := parseClineInput(strings.NewReader(payload)); err == nil {
 			t.Fatalf("expected identity error for %s", payload)
 		}
 	}
@@ -616,7 +625,7 @@ func TestParseClineInput_ValidatesHookIdentity(t *testing.T) {
 
 func TestParseClineInput_ClassifiesWrappedMCPTool(t *testing.T) {
 	payload := `{"clineVersion":"3.17.0","hookName":"PreToolUse","taskId":"task-1","preToolUse":{"tool":"use_mcp_tool","parameters":{"server_name":"filesystem","tool_name":"delete_file","arguments":{"path":"important.txt"}}}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +636,7 @@ func TestParseClineInput_ClassifiesWrappedMCPTool(t *testing.T) {
 
 func TestParseClineInput_ClassifiesCurrentCLIMCPToolName(t *testing.T) {
 	payload := `{"hookName":"tool_call","taskId":"task-cli","preToolUse":{"toolName":"filesystem__delete_file","parameters":{}},"tool_call":{"id":"call_mcp","name":"filesystem__delete_file","input":{"path":"important.txt"}}}`
-	result, err := parseClineInput(strings.NewReader(payload), testLogger())
+	result, err := parseClineInput(strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,13 +646,13 @@ func TestParseClineInput_ClassifiesCurrentCLIMCPToolName(t *testing.T) {
 }
 
 func TestParseClineInput_Errors(t *testing.T) {
-	_, err := parseClineInput(strings.NewReader("{"), testLogger())
+	_, err := parseClineInput(strings.NewReader("{"))
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 	}
 
 	data := `{"clineVersion":"1.0","hookName":"PreToolUse","timestamp":"2026-01-01T00:00:00Z","taskId":"task-1"}`
-	_, err = parseClineInput(strings.NewReader(data), testLogger())
+	_, err = parseClineInput(strings.NewReader(data))
 	if err == nil {
 		t.Fatal("expected error when no preToolUse/postToolUse present")
 	}
@@ -891,7 +900,7 @@ func TestPostToolUseFailure_ShortCircuit(t *testing.T) {
 			"session_id":      "sess-abc",
 		}
 		data, _ := json.Marshal(input)
-		result, err := parseClaudeCodeInput(strings.NewReader(string(data)), testLogger())
+		result, err := parseClaudeCodeInput(strings.NewReader(string(data)))
 		if err != nil {
 			t.Fatalf("parseClaudeCodeInput error: %v", err)
 		}

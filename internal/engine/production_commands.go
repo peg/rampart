@@ -16,8 +16,7 @@ package engine
 import "strings"
 
 // These aliases describe a small set of literal CLI mutations. They are used
-// only by restrictive rules, including production-guard and existing guard /
-// community policies. They never authorize a command or replace its identity.
+// only by restrictive rules, such as the guard profile and the packs. They never authorize a command or replace its identity.
 // Unknown options, expansions and package-runner forms produce no alias.
 func visitProductionCommandAliases(command string, visit func(string) bool) {
 	if len(command) > maxGlobInputLen {

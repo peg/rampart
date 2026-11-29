@@ -15,12 +15,10 @@ package proxy
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -133,124 +131,10 @@ func TestAuditEvents(t *testing.T) {
 	})
 }
 
-func TestAuditDates(t *testing.T) {
-	dir := t.TempDir()
-	writeAuditFile(t, dir, "2026-02-18", []map[string]any{{"id": "01"}})
-	writeAuditFile(t, dir, "2026-02-17", []map[string]any{{"id": "02"}})
-
-	ts, token := setupAuditTestServer(t, dir)
-
-	resp := doGet(t, ts, token, "/v1/audit/dates")
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body map[string]any
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	dates := body["dates"].([]any)
-	assert.Equal(t, 2, len(dates))
-	// Most recent first
-	assert.Equal(t, "2026-02-18", dates[0])
-	assert.Equal(t, true, body["configured"])
-}
-
-func TestAuditExport(t *testing.T) {
-	dir := t.TempDir()
-	writeAuditFile(t, dir, "2026-02-18", []map[string]any{
-		{"id": "01", "tool": "exec"},
-		{"id": "02", "tool": "read"},
-	})
-
-	ts, token := setupAuditTestServer(t, dir)
-
-	t.Run("success", func(t *testing.T) {
-		resp := doGet(t, ts, token, "/v1/audit/export?date=2026-02-18")
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Equal(t, "application/jsonl", resp.Header.Get("Content-Type"))
-		assert.Contains(t, resp.Header.Get("Content-Disposition"), "rampart-audit-2026-02-18.jsonl")
-
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		lines := strings.Split(strings.TrimSpace(string(body)), "\n")
-		assert.Equal(t, 2, len(lines))
-	})
-
-	t.Run("missing_date", func(t *testing.T) {
-		resp := doGet(t, ts, token, "/v1/audit/export")
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
-	t.Run("not_found", func(t *testing.T) {
-		resp := doGet(t, ts, token, "/v1/audit/export?date=2020-01-01")
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-	})
-}
-
-func TestAuditExportRefusesSymlink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation commonly requires elevated Windows privileges")
-	}
-
-	dir := t.TempDir()
-	target := filepath.Join(t.TempDir(), "secret")
-	require.NoError(t, os.WriteFile(target, []byte("must-not-leak\n"), 0o600))
-	require.NoError(t, os.Symlink(target, filepath.Join(dir, "2026-02-18.jsonl")))
-
-	ts, token := setupAuditTestServer(t, dir)
-	resp := doGet(t, ts, token, "/v1/audit/export?date=2026-02-18")
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.NotContains(t, string(body), "must-not-leak")
-}
-
-func TestAuditStats(t *testing.T) {
-	dir := t.TempDir()
-	writeAuditFile(t, dir, "2026-02-17", []map[string]any{
-		{"id": "01", "agent": "claude", "tool": "exec", "decision": map[string]any{"action": "allow"}},
-		{"id": "02", "agent": "claude", "tool": "read", "decision": map[string]any{"action": "deny"}},
-	})
-	writeAuditFile(t, dir, "2026-02-18", []map[string]any{
-		{"id": "03", "agent": "other", "tool": "exec", "decision": map[string]any{"action": "allow"}},
-	})
-
-	ts, token := setupAuditTestServer(t, dir)
-
-	resp := doGet(t, ts, token, "/v1/audit/stats?from=2026-02-17&to=2026-02-18")
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body map[string]any
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Equal(t, float64(3), body["total_events"])
-
-	byAction := body["by_action"].(map[string]any)
-	assert.Equal(t, float64(2), byAction["allow"])
-	assert.Equal(t, float64(1), byAction["deny"])
-
-	byTool := body["by_tool"].(map[string]any)
-	assert.Equal(t, float64(2), byTool["exec"])
-	assert.Equal(t, float64(1), byTool["read"])
-
-	byAgent := body["by_agent"].(map[string]any)
-	assert.Equal(t, float64(2), byAgent["claude"])
-	assert.Equal(t, float64(1), byAgent["other"])
-}
-
-func TestAuditStatsRejectsUnboundedRange(t *testing.T) {
-	ts, token := setupAuditTestServer(t, t.TempDir())
-	resp := doGet(t, ts, token, "/v1/audit/stats?from=0001-01-01&to=9999-12-31")
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-}
-
 func TestAuditNoDir(t *testing.T) {
 	ts, token := setupAuditTestServer(t, "")
 
-	for _, path := range []string{"/v1/audit/events", "/v1/audit/dates", "/v1/audit/export?date=2026-01-01", "/v1/audit/stats"} {
+	for _, path := range []string{"/v1/audit/events"} {
 		resp := doGet(t, ts, token, path)
 		resp.Body.Close()
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "path: %s", path)
@@ -267,26 +151,6 @@ func writeHookAuditFile(t *testing.T, dir, date string, events []map[string]any)
 		lines = append(lines, string(b))
 	}
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
-}
-
-func TestAuditDates_WithHookFiles(t *testing.T) {
-	dir := t.TempDir()
-	// Serve writes one date, hook writes another — both should appear.
-	writeAuditFile(t, dir, "2026-02-17", []map[string]any{{"id": "serve-01"}})
-	writeHookAuditFile(t, dir, "2026-02-18", []map[string]any{{"id": "hook-01"}})
-
-	ts, token := setupAuditTestServer(t, dir)
-
-	resp := doGet(t, ts, token, "/v1/audit/dates")
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body map[string]any
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	dates := body["dates"].([]any)
-	assert.Equal(t, 2, len(dates), "expected both serve and hook dates")
-	assert.Equal(t, "2026-02-18", dates[0])
-	assert.Equal(t, "2026-02-17", dates[1])
 }
 
 func TestAuditEvents_HookFilesIncluded(t *testing.T) {
@@ -335,29 +199,4 @@ func TestAuditEvents_SessionFilter(t *testing.T) {
 		m := e.(map[string]any)
 		assert.Equal(t, "rampart/staging", m["session"], "all returned events should match session filter")
 	}
-}
-
-func TestAuditStats_BySession(t *testing.T) {
-	dir := t.TempDir()
-	today := time.Now().UTC().Format("2006-01-02")
-
-	events := []map[string]any{
-		{"id": "01", "agent": "claude", "session": "rampart/staging", "tool": "exec", "decision": map[string]any{"action": "allow"}},
-		{"id": "02", "agent": "claude", "session": "myrepo/main", "tool": "exec", "decision": map[string]any{"action": "deny"}},
-		{"id": "03", "agent": "claude", "session": "rampart/staging", "tool": "read", "decision": map[string]any{"action": "allow"}},
-	}
-	writeAuditFile(t, dir, today, events)
-
-	ts, token := setupAuditTestServer(t, dir)
-
-	resp := doGet(t, ts, token, "/v1/audit/stats")
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body map[string]any
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	bySession, ok := body["by_session"].(map[string]any)
-	require.True(t, ok, "by_session should be present in stats response")
-	assert.Equal(t, float64(2), bySession["rampart/staging"], "rampart/staging should have 2 events")
-	assert.Equal(t, float64(1), bySession["myrepo/main"], "myrepo/main should have 1 event")
 }

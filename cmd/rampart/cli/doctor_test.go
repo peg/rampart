@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,10 @@ import (
 )
 
 func TestRunDoctor(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	if _, err := enableGuardPack(io.Discard); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
 	err := runDoctor(&buf, false)
 	if err != nil && err.Error() != "exit status 1" {
@@ -46,33 +51,6 @@ func TestRunDoctor(t *testing.T) {
 	}
 	if !strings.Contains(out, "System:") {
 		t.Error("missing system info")
-	}
-}
-
-func TestDoctorOpenClawAskModeAcceptsCanonicalMode(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test uses a POSIX executable fixture")
-	}
-	stateDir := t.TempDir()
-	t.Setenv("OPENCLAW_STATE_DIR", stateDir)
-	bin := filepath.Join(t.TempDir(), "openclaw")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("RAMPART_OPENCLAW_BIN", bin)
-	if err := openclawplugin.Extract(filepath.Join(stateDir, openclawPluginDir)); err != nil {
-		t.Fatal(err)
-	}
-	config := []byte(`{"plugins":{"allow":["rampart"],"entries":{"rampart":{"enabled":true}}},"tools":{"exec":{"mode":"auto"}}}`)
-	if err := os.WriteFile(filepath.Join(stateDir, "openclaw.json"), config, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var gotName, gotStatus, gotMessage string
-	warnings := doctorOpenClawAskMode(func(name, status, message string) {
-		gotName, gotStatus, gotMessage = name, status, message
-	})
-	if warnings != 0 || gotName != "OpenClaw exec mode" || gotStatus != "ok" || !strings.Contains(gotMessage, "auto") {
-		t.Fatalf("doctor result = warnings %d, %q %q %q", warnings, gotName, gotStatus, gotMessage)
 	}
 }
 
@@ -503,6 +481,7 @@ func TestDoctorHooksUnprotectedAgentWarnsOnceAnotherIsProtected(t *testing.T) {
 		marker, err := integrationSetupMarkerPath("codex")
 		requireNoErr(t, err)
 		requireNoErr(t, os.Remove(marker)) // as an install from an earlier release has it
+		trustCodexHooksForTest(t, os.Getenv("HOME"))
 		if _, _, codex := codexStatus(t); codex.Status != "ok" {
 			t.Fatalf("codex=%+v, want current hooks reported ok", codex)
 		}
@@ -564,7 +543,7 @@ func TestDoctorPoliciesWithoutFilesUsesBuiltInProfile(t *testing.T) {
 				results = append(results, checkResult{Name: name, Status: status, Message: msg})
 			})
 			if issues != 0 || len(results) != 1 || results[0].Status != "ok" ||
-				!strings.Contains(results[0].Message, "built-in standard profile") {
+				results[0].Message != "built-in standard (embedded)" {
 				t.Fatalf("issues=%d results=%+v, want one ok naming the built-in profile", issues, results)
 			}
 		})
@@ -590,185 +569,48 @@ func TestDoctorPolicies_EmptyCustomPlaceholderIsNotWarn(t *testing.T) {
 	if len(results) == 0 {
 		t.Fatal("expected at least one result")
 	}
-	if results[0].Status != "ok" {
-		t.Fatalf("expected ok status for empty custom placeholder, got %q (%s)", results[0].Status, results[0].Message)
+	last := results[len(results)-1]
+	if last.Status != "ok" || !strings.Contains(last.Message, "custom.yaml") {
+		t.Fatalf("expected ok status for empty custom placeholder, got %q (%s)", last.Status, last.Message)
 	}
-	if strings.Contains(results[0].Message, "lint warning") {
-		t.Fatalf("expected lint warning to be suppressed, got %q", results[0].Message)
+	if strings.Contains(last.Message, "lint warning") {
+		t.Fatalf("expected lint warning to be suppressed, got %q", last.Message)
 	}
 }
 
-func TestDoctorPolicies_BuiltInWithoutVersionStampWarnsAsStock(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
+// Unedited copies of built-in profiles are reported until serve, protect or
+// upgrade moves them aside; edited ones are reported as overriding the
+// built-in rules. Neither is a hard issue.
+func TestDoctorPolicies_ReportsBuiltInCopies(t *testing.T) {
 	standard, err := policies.Profile("standard")
 	requireNoErr(t, err)
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), standard, 0o644))
+	for name, tc := range map[string]struct {
+		content []byte
+		want    string
+	}{
+		"unstamped stock": {standard, "old copy of a built-in profile"},
+		"stamped stock":   {stampManagedPolicy(standard, "0.0.1"), "old copy of a built-in profile"},
+		"edited":          {append(stampManagedPolicy(standard, "0.0.1"), []byte("\n# local customization\n")...), "edited copy of a built-in profile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			testSetHome(t, home)
+			writePolicyFile(t, home, "standard.yaml", tc.content)
 
-	var results []checkResult
-	emit := func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	}
-
-	issues := doctorPolicies(emit)
-	if issues != 0 {
-		t.Fatalf("expected no hard issues, got %d", issues)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Status != "warn" {
-		t.Fatalf("expected warn status, got %q (%s)", results[0].Status, results[0].Message)
-	}
-	if !strings.Contains(results[0].Message, "stock profile without version stamp") {
-		t.Fatalf("expected stock-profile warning, got %q", results[0].Message)
-	}
-}
-
-func TestDoctorPolicies_StaleBuiltInDoesNotPretendItsCustomized(t *testing.T) {
-	if build.Version == "dev" {
-		t.Skip("stale-version detection disabled for dev builds")
-	}
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
-	standard, err := policies.Profile("standard")
-	requireNoErr(t, err)
-	stale := append([]byte("# rampart-policy-version: 0.0.1\n"), standard...)
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), stale, 0o644))
-
-	var results []checkResult
-	emit := func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	}
-
-	issues := doctorPolicies(emit)
-	if issues != 0 {
-		t.Fatalf("expected no hard issues, got %d", issues)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Status != "warn" {
-		t.Fatalf("expected warn status, got %q (%s)", results[0].Status, results[0].Message)
-	}
-	if !strings.Contains(results[0].Message, "older Rampart release") {
-		t.Fatalf("expected older-release note, got %q", results[0].Message)
-	}
-	if strings.Contains(results[0].Message, "customized built-in profile") {
-		t.Fatalf("did not expect stale stock profile to be labeled customized: %q", results[0].Message)
-	}
-}
-
-func TestDoctorPolicies_CustomizedBuiltInIsReportedClearly(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
-	standard, err := policies.Profile("standard")
-	requireNoErr(t, err)
-	customized := append([]byte("# rampart-policy-version: "+build.Version+"\n"), standard...)
-	customized = append(customized, []byte("\n# local customization\n")...)
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), customized, 0o644))
-
-	var results []checkResult
-	emit := func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	}
-
-	issues := doctorPolicies(emit)
-	if issues != 0 {
-		t.Fatalf("expected no hard issues, got %d", issues)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Status != "ok" {
-		t.Fatalf("expected ok status, got %q (%s)", results[0].Status, results[0].Message)
-	}
-	if !strings.Contains(results[0].Message, "customized built-in profile") {
-		t.Fatalf("expected customization note, got %q", results[0].Message)
-	}
-}
-
-func TestDoctorOpenClawPolicyLayeringWarnsOnStandardAllowUnmatched(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "openclaw.yaml"), []byte(`version: "1"
-default_action: ask
-policies:
-  - name: openclaw-safe
-    match:
-      tool: [exec]
-    rules:
-      - action: allow
-        when:
-          command_matches: ["echo *"]
-`), 0o644))
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte(`version: "1"
-default_action: deny
-policies:
-  - name: allow-unmatched
-    priority: 10000
-    rules:
-      - action: allow
-        when:
-          default: true
-        message: "No matching standard policy rule"
-`), 0o644))
-
-	var results []checkResult
-	warnings := doctorOpenClawPolicyLayering(func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	})
-
-	if warnings != 1 {
-		t.Fatalf("expected one warning, got %d (%+v)", warnings, results)
-	}
-	if len(results) != 1 || results[0].Status != "warn" {
-		t.Fatalf("expected warn result, got %+v", results)
-	}
-	if !strings.Contains(results[0].Message, "allow-unmatched") {
-		t.Fatalf("expected allow-unmatched warning, got %q", results[0].Message)
-	}
-}
-
-func TestDoctorOpenClawPolicyLayeringSkipsStrictStandard(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "openclaw.yaml"), []byte(`version: "1"
-default_action: ask
-policies:
-  - name: openclaw-safe
-    rules:
-      - action: allow
-        when:
-          command_matches: ["echo *"]
-`), 0o644))
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte(`version: "1"
-default_action: deny
-policies:
-  - name: ask-unmatched
-    rules:
-      - action: ask
-        when:
-          default: true
-`), 0o644))
-
-	var results []checkResult
-	warnings := doctorOpenClawPolicyLayering(func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	})
-
-	if warnings != 0 || len(results) != 0 {
-		t.Fatalf("expected no warning, got warnings=%d results=%+v", warnings, results)
+			var results []checkResult
+			issues := doctorPolicies(func(name, status, msg string) {
+				results = append(results, checkResult{Name: name, Status: status, Message: msg})
+			})
+			if issues != 0 || len(results) != 2 {
+				t.Fatalf("issues=%d results=%+v", issues, results)
+			}
+			if results[0].Message != "built-in standard (embedded)" {
+				t.Fatalf("first line = %q", results[0].Message)
+			}
+			if results[1].Status != "warn" || !strings.Contains(results[1].Message, tc.want) {
+				t.Fatalf("file line = %q (%s), want warn containing %q", results[1].Status, results[1].Message, tc.want)
+			}
+		})
 	}
 }
 
@@ -1375,5 +1217,50 @@ func requireNoErr(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunDoctorBeforeSetupSaysRunProtect(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	var buf bytes.Buffer
+	err := runDoctor(&buf, false)
+	var exitErr exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.code != 1 {
+		t.Fatalf("runDoctor error = %v, want exit code 1", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "Rampart is not set up yet — run `rampart protect`.") {
+		t.Fatalf("missing not-set-up message:\n%s", out)
+	}
+	for _, unwanted := range []string{"Token:", "Audit:", "Server:", "issues found"} {
+		if strings.Contains(out, unwanted) {
+			t.Fatalf("not-set-up doctor still prints %q:\n%s", unwanted, out)
+		}
+	}
+}
+
+func TestRunDoctorAfterProtectRunsFullChecks(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	if _, err := enableGuardPack(io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	_ = runDoctor(&buf, false)
+	if strings.Contains(buf.String(), "not set up yet") || !strings.Contains(buf.String(), "Server:") {
+		t.Fatalf("doctor after protect skipped its checks:\n%s", buf.String())
+	}
+}
+
+func TestDoctorPathHintUsesExecutableFolder(t *testing.T) {
+	unix := doctorPathHint("linux", "/home/u/.local/bin/rampart")
+	if !strings.HasPrefix(unix, `export PATH="/home/u/.local/bin:$PATH"`) || strings.Contains(unix, "GOPATH") {
+		t.Fatalf("unix hint = %q", unix)
+	}
+	dir := filepath.Join("C:", "Users", "u", ".rampart", "bin")
+	win := doctorPathHint("windows", filepath.Join(dir, "rampart.exe"))
+	if !strings.Contains(win, `$env:PATH += ";`+dir+`"`) {
+		t.Fatalf("windows hint = %q", win)
 	}
 }

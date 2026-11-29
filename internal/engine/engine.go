@@ -65,6 +65,9 @@ func New(store PolicyStore, logger *slog.Logger) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := cfg.resolveProtectedTargets(); err != nil {
+		return nil, err
+	}
 
 	e := &Engine{
 		config:         cfg,
@@ -118,6 +121,36 @@ type EvalOptions struct {
 	// DefaultDeny overrides the engine's default action with deny when set.
 	// Useful for agent tokens that should fail-closed on unmatched calls.
 	DefaultDeny bool
+
+	// scriptDepth counts script files being checked inside one evaluation,
+	// so a script that runs itself cannot recurse forever.
+	scriptDepth int
+}
+
+// evaluateScript checks the text of a shell script as commands: as a whole
+// when it fits the matching limit, and line by line otherwise. It reports a
+// deny from any of them.
+func (e *Engine) evaluateScript(script, prefix string, call ToolCall, opts EvalOptions) (Decision, bool) {
+	if opts.scriptDepth >= 3 {
+		return Decision{Action: ActionDeny, Message: prefix + "scripts nest too deeply to check; failing closed"}, true
+	}
+	opts.scriptDepth++
+	commands := []string{script}
+	if len(script) > maxGlobInputLen {
+		commands = strings.Split(script, "\n")
+	}
+	for _, command := range commands {
+		if strings.TrimSpace(command) == "" {
+			continue
+		}
+		exec := ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
+			Tool: "exec", WorkDir: call.WorkingDirectory(), Params: map[string]any{"command": command}}
+		if decision := e.EvaluateWith(exec, opts); decision.Action == ActionDeny {
+			decision.Message = prefix + decision.Message
+			return decision, true
+		}
+	}
+	return Decision{}, false
 }
 
 func (e *Engine) Evaluate(call ToolCall) Decision {
@@ -159,6 +192,53 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		defaultAction = ActionDeny
 	}
 
+	if script := scriptWriteCommand(call); script != "" {
+		if decision, denied := e.evaluateScript(script, "Writing a script that runs a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
+	if expanded := expandShellVariables(call.Command()); expanded != "" && call.Tool == "exec" {
+		if decision, denied := e.evaluateScript(expanded, "", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
+	for _, script := range scriptsRunBy(call) {
+		if decision, denied := e.evaluateScript(script, "Running a script that contains a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
+
+	decision := e.decide(cfg, defaultAction, call, opts, start)
+	// A project policy can only tighten: the decision is never looser than
+	// the one the global layers reach on their own.
+	if cfg.global != nil {
+		if global := e.decide(cfg.global, defaultAction, call, opts, start); defaultRank(global.Action.String()) > defaultRank(decision.Action.String()) {
+			return global
+		}
+	}
+	return decision
+}
+
+// decide evaluates call against the rules of cfg.
+func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts EvalOptions, start time.Time) Decision {
+	pathDecision := e.commandPathDecision(cfg, call, opts)
+	if pathDecision.Action == ActionDeny {
+		pathDecision.EvalDuration = time.Since(start)
+		return pathDecision
+	}
+	// A command that writes a file the write tool asks about asks too, unless
+	// the decision is already stricter or a durable allow covers it.
+	atLeastPathAsk := func(d Decision) Decision {
+		if pathDecision.Action == ActionAsk && defaultRank(d.Action.String()) < defaultRank("ask") {
+			pathDecision.EvalDuration = time.Since(start)
+			return pathDecision
+		}
+		return d
+	}
+
 	// Collect matching policies, sorted by priority.
 	matching := e.collectMatching(cfg, call)
 
@@ -171,7 +251,7 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 	// overrides are intentionally checked before this filter so human-approved
 	// carve-outs stay global rather than disappearing under token profile scoping.
 	if opts.PolicyFilter != "" {
-		matching = filterByProfile(matching, opts.PolicyFilter)
+		matching = filterByProfile(cfg.Policies, matching, opts.PolicyFilter)
 	}
 	if call.Path() != "" {
 		if _, resolved := cleanPathsAt(call.Path(), call.WorkingDirectory()); resolved == "" &&
@@ -188,28 +268,27 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		if hasDurableAllow {
 			return durableAllow
 		}
-		return Decision{
+		return atLeastPathAsk(Decision{
 			Action:       defaultAction,
 			Message:      "no matching policy; using default action",
 			EvalDuration: time.Since(start),
-		}
+		})
 	}
 
 	// Evaluate rules across all matching policies.
 	// Deny wins. Then log. Then allow.
 	// If policies match scope but no rules fire, fall through to default action.
 	var (
-		finalAction        = ActionAllow
-		finalMessage       string
-		finalAudit         bool
-		finalHeadlessOnly  bool
-		finalFromProject   bool
-		matched            []string
-		anyRuleFired       bool
-		anyGlobalRuleFired bool
-		consumedOnce       bool
-		consumedPolicy     string
-		consumedRuleIdx    int
+		finalAction       = ActionAllow
+		finalMessage      string
+		finalAudit        bool
+		finalHeadlessOnly bool
+		finalFromProject  bool
+		matched           []string
+		anyRuleFired      bool
+		consumedOnce      bool
+		consumedPolicy    string
+		consumedRuleIdx   int
 	)
 
 	for _, p := range matching {
@@ -220,9 +299,6 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 
 		action, message, rule := res.action, res.message, res.rule
 		anyRuleFired = true
-		if p.Source != "project" {
-			anyGlobalRuleFired = true
-		}
 		matched = append(matched, p.Name)
 
 		switch action {
@@ -287,50 +363,21 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		return durableAllow
 	}
 
-	// Repository-local policies are additive. If no global rule fired, they
-	// must not turn a restrictive global default into a less restrictive
-	// outcome. This matters most for default_action: deny: a checked-in allow
-	// rule must never create authority the user's global policy did not grant.
-	if !anyGlobalRuleFired {
-		switch defaultAction {
-		case ActionDeny:
-			return Decision{
-				Action:          ActionDeny,
-				MatchedPolicies: matched,
-				Message:         "project policy cannot weaken global default deny",
-				EvalDuration:    time.Since(start),
-				Suggestions:     GenerateSuggestions(call),
-			}
-		case ActionAsk:
-			return Decision{
-				Action:          ActionAsk,
-				MatchedPolicies: matched,
-				Message:         "project policy cannot weaken global default ask",
-				EvalDuration:    time.Since(start),
-			}
-		case ActionWatch:
-			if finalAction == ActionAllow {
-				return Decision{
-					Action:          ActionWatch,
-					MatchedPolicies: matched,
-					Message:         "project policy cannot weaken global default watch",
-					EvalDuration:    time.Since(start),
-				}
-			}
-		}
-	}
-
 	// If policies matched scope but no rules actually fired,
 	// fall through to the configured default action.
 	if !anyRuleFired {
-		return Decision{
+		decision := Decision{
 			Action:       defaultAction,
 			Message:      "no matching rule; using default action",
 			EvalDuration: time.Since(start),
 		}
+		if defaultAction == ActionDeny {
+			decision.Suggestions = GenerateSuggestions(call)
+		}
+		return atLeastPathAsk(decision)
 	}
 
-	return Decision{
+	return atLeastPathAsk(Decision{
 		Action:             finalAction,
 		Audit:              finalAudit,
 		HeadlessOnly:       finalHeadlessOnly,
@@ -341,7 +388,7 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		ConsumedOnce:       consumedOnce,
 		ConsumedRulePolicy: consumedPolicy,
 		ConsumedRuleIndex:  consumedRuleIdx,
-	}
+	})
 }
 
 // Enforce records an actual host tool invocation and atomically consumes any
@@ -719,6 +766,9 @@ func (e *Engine) reloadLocked(allowPolicyWipe bool) error {
 	if err != nil {
 		return fmt.Errorf("engine: reload failed: %w", err)
 	}
+	if err := cfg.resolveProtectedTargets(); err != nil {
+		return fmt.Errorf("engine: reload failed: %w", err)
+	}
 
 	// Reject empty or clearly broken configs from hot-reload.
 	// File watchers can fire on truncated files before new content is written.
@@ -951,10 +1001,12 @@ func (e *Engine) policiesNeedPathResolution(policies []Policy, call ToolCall) bo
 			if err != nil {
 				break // Ordinary evaluation reports the invalid rule.
 			}
-			if len(rule.When.PathMatches) > 0 {
+			if len(rule.When.PathMatches) > 0 || len(rule.When.ProtectedTarget) > 0 {
 				remaining := rule.When
 				remaining.PathMatches = nil
 				remaining.PathNotMatches = nil
+				remaining.ProtectedTarget = nil
+				remaining.targets = nil
 				if matchConditionForAction(remaining, call, e.callCounter, action) {
 					return true
 				}
@@ -970,15 +1022,28 @@ func (e *Engine) policiesNeedPathResolution(policies []Policy, call ToolCall) bo
 
 // filterByProfile keeps only policies whose source file matches the given profile name.
 // A profile name "paranoid" matches policies loaded from files named "paranoid.yaml",
-// or embedded stores with path "embedded:paranoid".
-func filterByProfile(policies []Policy, profile string) []Policy {
+// or embedded stores with path "embedded:paranoid". Built-in profiles such as
+// openclaw are overlays on standard, so when the profile is loaded (has a
+// policy in all) standard's policies are kept too. A profile that is not
+// loaded keeps nothing.
+func filterByProfile(all, policies []Policy, profile string) []Policy {
+	loaded := false
+	for _, p := range all {
+		if p.FilePath != "" && strings.EqualFold(profileNameFromPath(p.FilePath), profile) {
+			loaded = true
+			break
+		}
+	}
+	if !loaded {
+		return nil
+	}
 	var filtered []Policy
 	for _, p := range policies {
 		if p.FilePath == "" {
 			continue // skip unknown-origin policies
 		}
 		name := profileNameFromPath(p.FilePath)
-		if strings.EqualFold(name, profile) {
+		if strings.EqualFold(name, profile) || name == "standard" {
 			filtered = append(filtered, p)
 		}
 	}

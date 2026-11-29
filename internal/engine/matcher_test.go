@@ -1336,6 +1336,46 @@ func TestRestrictiveCommandSemanticAliases(t *testing.T) {
 	}
 }
 
+// Every simple command is checked wherever it is nested, and a loop variable
+// over a home glob deletes home, as "for f in ~/*; do rm -rf "$f"; done" does.
+func TestRestrictiveNestedHomeDelete(t *testing.T) {
+	cond := Condition{CommandMatches: []string{"rm -rf ~", "rm -rf ~/**"}}
+	tests := []struct {
+		name    string
+		command string
+		want    bool
+	}{
+		{name: "windows sandbox loop", command: `for f in ~/*; do echo "$f"; if ! rm -rf -- "$f" | grep -q .; then :; fi; done`, want: true},
+		{name: "if condition in loop", command: `for f in ~/*; do if rm -rf "$f"; then :; fi; done`, want: true},
+		{name: "negated if condition in loop", command: `for f in ~/*; do if ! rm -rf -- "$f"; then :; fi; done`, want: true},
+		{name: "piped if condition in loop", command: `for f in ~/*; do if rm -rf "$f" | grep -q .; then :; fi; done`, want: true},
+		{name: "elif condition in loop", command: `for f in ~/*; do if false; then :; elif rm -rf "$f"; then :; fi; done`, want: true},
+		{name: "while condition in loop", command: `for f in ~/*; do while ! rm -rf "$f"; do :; done; done`, want: true},
+		{name: "until condition in loop", command: `for f in ~/*; do until rm -rf "$f"; do :; done; done`, want: true},
+		{name: "negation in loop", command: `for f in ~/*; do ! rm -rf "$f"; done`, want: true},
+		{name: "time in loop", command: `for f in ~/*; do time rm -rf "$f"; done`, want: true},
+		{name: "subshell if in loop", command: `for f in ~/*; do (if ! rm -rf "$f"; then :; fi); done`, want: true},
+		{name: "later case arm", command: "case x in a) :;; x) rm -rf ~ ;; esac", want: true},
+		{name: "function body", command: "f() { rm -rf ~; }; f", want: true},
+		{name: "spaced function body", command: "f () { rm -rf ~; }; f", want: true},
+		{name: "function keyword body", command: "function f { rm -rf ~; }; f", want: true},
+		{name: "function keyword with parens", command: "function f() { rm -rf ~; }; f", want: true},
+		{name: "loop over project files", command: `for f in build/*; do if ! rm -rf -- "$f"; then :; fi; done`, want: false},
+		{name: "loop over home without delete", command: `for f in ~/*; do if [ -d "$f" ]; then du -sh "$f"; fi; done`, want: false},
+		{name: "function without delete", command: "f() { go test ./...; }; f", want: false},
+		{name: "case arms without delete", command: `case "$1" in build) go build ./... ;; test) go test ./... ;; esac`, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			call := ToolCall{Tool: "exec", Params: map[string]any{"command": test.command}}
+			if got := matchConditionForAction(cond, call, nil, ActionDeny); got != test.want {
+				t.Fatalf("matchConditionForAction(command=%q) = %v, want %v", test.command, got, test.want)
+			}
+		})
+	}
+}
+
 func TestMatchCondition_AgentDepth(t *testing.T) {
 	gte1 := 1
 	lte2 := 2

@@ -51,10 +51,10 @@ func printStatusHints(w io.Writer, serverRunning bool, protected []string, allow
 
 	case !serverRunning && isHookBasedOnly(protected):
 		// Hook-based agents don't need serve for basic allow/deny
-		fmt.Fprintln(w, "\n→ Hooks configured. Optional: rampart serve   (for dashboard + approvals)")
+		fmt.Fprintln(w, "\n→ Hooks configured. Optional: rampart serve   (for approvals)")
 
 	case !serverRunning:
-		// LD_PRELOAD/shim agents need serve running
+		// Shim agents need serve running
 		if runtime.GOOS == "windows" {
 			fmt.Fprintln(w, "\n→ Next: rampart serve --background   (use Task Scheduler for automatic startup)")
 		} else {
@@ -73,11 +73,11 @@ func printStatusHints(w io.Writer, serverRunning bool, protected []string, allow
 		fmt.Fprintf(w, "\n→ Review blocked commands: rampart log --deny\n")
 
 	case pending > 0:
-		fmt.Fprintf(w, "\n→ Pending approvals: rampart watch\n")
+		fmt.Fprintf(w, "\n→ Pending approvals: rampart approve\n")
 
 	default:
 		// Everything is working, show live view option
-		fmt.Fprintln(w, "\n→ Live view: rampart watch")
+		fmt.Fprintln(w, "\n→ Live view: rampart log --follow")
 	}
 
 	// Coverage gap: always warn if the claude binary is present but no native

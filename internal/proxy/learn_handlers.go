@@ -159,15 +159,6 @@ func (s *Server) handleLearnRule(w http.ResponseWriter, r *http.Request) {
 
 	s.logger.Info("proxy: learned rule", "rule", result.Name, "tool", req.Tool, "pattern", result.Pattern, "decision", req.Decision)
 
-	// Broadcast SSE event.
-	s.broadcastSSE(map[string]any{
-		"type":      "rule.learned",
-		"rule_name": result.Name,
-		"tool":      req.Tool,
-		"pattern":   result.Pattern,
-		"decision":  req.Decision,
-	})
-
 	writeJSON(w, http.StatusCreated, learnResponse{
 		RuleName: result.Name,
 		Tool:     req.Tool,

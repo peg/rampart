@@ -16,7 +16,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,73 +27,38 @@ import (
 
 const tailPollInterval = 200 * time.Millisecond
 
-func newAuditCmd(_ *rootOptions) *cobra.Command {
+// newAuditCmd is the hidden 'rampart audit' alias kept for scripts written
+// before its subcommands moved into 'rampart log'.
+func newAuditCmd(opts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "audit",
-		Short: "Audit trail inspection commands",
+		Use:    "audit",
+		Short:  "Old name for 'rampart log'",
+		Hidden: true,
 	}
-
-	cmd.AddCommand(newAuditTailCmd())
-	cmd.AddCommand(newAuditVerifyCmd())
-	cmd.AddCommand(newAuditStatsCmd())
-	cmd.AddCommand(newAuditSearchCmd())
-	cmd.AddCommand(newAuditReplayCmd())
-
+	tail := newLogCmd(opts)
+	tail.Use = "tail"
+	tail.Args = cobra.NoArgs
+	tail.RemoveCommand(tail.Commands()...)
+	search := newLogCmd(opts)
+	search.Use = "search <query>"
+	search.Args = cobra.ExactArgs(1)
+	search.RemoveCommand(search.Commands()...)
+	cmd.AddCommand(tail, search, newLogVerifyCmd())
 	return cmd
 }
 
-func newAuditTailCmd() *cobra.Command {
-	var auditDir string
-	var lines int
-	var follow bool
-	var noColor bool
-
-	cmd := &cobra.Command{
-		Use:   "tail",
-		Short: "Show recent audit events",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if lines <= 0 {
-				return fmt.Errorf("audit: --lines must be > 0")
-			}
-
-			file, err := findLatestAuditFile(auditDir)
-			if err != nil {
-				return err
-			}
-
-			events, err := readAuditEvents(file)
-			if err != nil {
-				return err
-			}
-
-			start := max(0, len(events)-lines)
-			for _, event := range events[start:] {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), renderAuditEventLine(event, noColor)); err != nil {
-					return fmt.Errorf("audit: write tail output: %w", err)
-				}
-			}
-
-			if !follow {
-				return nil
-			}
-
-			return followAuditFile(cmd, auditDir, file, noColor)
-		},
-	}
-
-	cmd.Flags().StringVar(&auditDir, "audit-dir", "~/.rampart/audit", "Directory containing audit JSONL files")
-	cmd.Flags().IntVar(&lines, "lines", 20, "Number of events to print")
-	cmd.Flags().BoolVar(&follow, "follow", false, "Follow new events")
-	cmd.Flags().BoolVar(&noColor, "no-color", false, "Disable color output")
-
-	return cmd
-}
-
-func followAuditFile(cmd *cobra.Command, auditDir, startFile string, noColor bool) error {
-	currentFile := startFile
-	offset, err := fileSize(currentFile)
-	if err != nil {
-		return err
+// followAuditDir calls emit for each event appended to the newest audit file
+// in auditDir, switching files when a newer one appears, until the command's
+// context ends.
+func followAuditDir(cmd *cobra.Command, auditDir string, emit func(audit.Event) error) error {
+	currentFile, _ := findLatestAuditFile(auditDir)
+	var offset int64
+	if currentFile != "" {
+		size, err := fileSize(currentFile)
+		if err != nil {
+			return err
+		}
+		offset = size
 	}
 
 	ticker := time.NewTicker(tailPollInterval)
@@ -110,6 +74,9 @@ func followAuditFile(cmd *cobra.Command, auditDir, startFile string, noColor boo
 				currentFile = latest
 				offset = 0
 			}
+			if currentFile == "" {
+				continue
+			}
 
 			events, newOffset, readErr := readAuditEventsFromOffset(currentFile, offset)
 			var malformed *audit.MalformedRecordsError
@@ -123,8 +90,8 @@ func followAuditFile(cmd *cobra.Command, auditDir, startFile string, noColor boo
 			}
 
 			for _, event := range events {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), renderAuditEventLine(event, noColor)); err != nil {
-					return fmt.Errorf("audit: write tail follow output: %w", err)
+				if err := emit(event); err != nil {
+					return fmt.Errorf("log: write follow output: %w", err)
 				}
 			}
 			offset = newOffset
@@ -132,7 +99,7 @@ func followAuditFile(cmd *cobra.Command, auditDir, startFile string, noColor boo
 	}
 }
 
-func newAuditVerifyCmd() *cobra.Command {
+func newLogVerifyCmd() *cobra.Command {
 	var auditDir string
 	var since string
 
@@ -149,7 +116,7 @@ Use --since to skip files before a given date (useful when older files have
 a known break in the chain from a previous dev session).
 
 Example:
-  rampart audit verify --since 2026-03-20`,
+  rampart log verify --since 2026-03-20`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var sinceDate *time.Time
 			files, err := listAuditFiles(auditDir)
@@ -353,135 +320,6 @@ func collectAuditHashes(files []string) (map[string]string, error) {
 		}
 	}
 	return hashesByID, nil
-}
-
-func newAuditStatsCmd() *cobra.Command {
-	var auditDir string
-	var since string
-	var noColor bool
-
-	cmd := &cobra.Command{
-		Use:   "stats",
-		Short: "Show audit summary statistics",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			events, err := readAllAuditEvents(auditDir)
-			if err != nil {
-				return err
-			}
-
-			filtered, windowLabel, err := filterEventsBySince(events, since)
-			if err != nil {
-				return err
-			}
-
-			stats := computeAuditStats(filtered)
-			output := formatAuditStats(stats, windowLabel, noColor)
-			if _, err := fmt.Fprint(cmd.OutOrStdout(), output); err != nil {
-				return fmt.Errorf("audit: write stats output: %w", err)
-			}
-			return nil
-		},
-	}
-
-	cmd.Flags().StringVar(&auditDir, "audit-dir", "~/.rampart/audit", "Directory containing audit JSONL files")
-	cmd.Flags().StringVar(&since, "since", "", "Only include events within this duration (e.g. 24h, 7d, 1h30m)")
-	cmd.Flags().BoolVar(&noColor, "no-color", false, "Disable color output")
-	return cmd
-}
-
-func newAuditSearchCmd() *cobra.Command {
-	var auditDir string
-	var tool string
-	var agent string
-	var decision string
-	var noColor bool
-
-	cmd := &cobra.Command{
-		Use:   "search <query>",
-		Short: "Search audit events",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			query := strings.ToLower(args[0])
-			events, err := readAllAuditEvents(auditDir)
-			if err != nil {
-				return err
-			}
-
-			count := 0
-			for _, event := range events {
-				if !matchesAuditFilters(event, tool, agent, decision) {
-					continue
-				}
-				if !eventMatchesQuery(event, query) {
-					continue
-				}
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), renderAuditEventLine(event, noColor)); err != nil {
-					return fmt.Errorf("audit: write search output: %w", err)
-				}
-				count++
-			}
-
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Found %d matching events\n", count); err != nil {
-				return fmt.Errorf("audit: write search count: %w", err)
-			}
-			return nil
-		},
-	}
-
-	cmd.Flags().StringVar(&auditDir, "audit-dir", "~/.rampart/audit", "Directory containing audit JSONL files")
-	cmd.Flags().StringVar(&tool, "tool", "", "Filter by tool")
-	cmd.Flags().StringVar(&agent, "agent", "", "Filter by agent")
-	cmd.Flags().StringVar(&decision, "decision", "", "Filter by decision (allow|deny|log)")
-	cmd.Flags().BoolVar(&noColor, "no-color", false, "Disable color output")
-	return cmd
-}
-
-func newAuditReplayCmd() *cobra.Command {
-	var auditDir string
-	var speed float64
-	var noColor bool
-
-	cmd := &cobra.Command{
-		Use:   "replay",
-		Short: "Replay audit events with timing",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if speed < 0 {
-				return fmt.Errorf("audit: --speed must be >= 0")
-			}
-
-			events, err := readAllAuditEvents(auditDir)
-			if err != nil {
-				return err
-			}
-
-			total := len(events)
-			for i, event := range events {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "[%d/%d] %s\n", i+1, total, renderAuditEventLine(event, noColor)); err != nil {
-					return fmt.Errorf("audit: write replay output: %w", err)
-				}
-
-				if i == total-1 || speed == 0 {
-					continue
-				}
-
-				delta := events[i+1].Timestamp.Sub(event.Timestamp)
-				if delta <= 0 {
-					continue
-				}
-
-				sleepFor := time.Duration(math.Round(float64(delta) / speed))
-				if sleepFor > 0 {
-					time.Sleep(sleepFor)
-				}
-			}
-			return nil
-		},
-	}
-
-	cmd.Flags().StringVar(&auditDir, "audit-dir", "~/.rampart/audit", "Directory containing audit JSONL files")
-	cmd.Flags().Float64Var(&speed, "speed", 1, "Replay speed multiplier (0 = no delay)")
-	cmd.Flags().BoolVar(&noColor, "no-color", false, "Disable color output")
-	return cmd
 }
 
 func listAuditFiles(auditDir string) ([]string, error) {

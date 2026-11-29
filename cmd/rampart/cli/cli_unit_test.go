@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peg/rampart/internal/audit"
 	"github.com/spf13/cobra"
 )
 
@@ -87,62 +88,6 @@ func TestExtractToolResponse(t *testing.T) {
 	}
 }
 
-// --- isPreloadRuntimeReady (preload.go) ---
-
-func TestIsPreloadRuntimeReady(t *testing.T) {
-	t.Run("healthy", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/healthz" {
-				writeTestRampartHealth(w)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-		}))
-		defer srv.Close()
-		if !isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected true for healthy server")
-		}
-	})
-
-	t.Run("unrelated HTTP 200 service", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		}))
-		defer srv.Close()
-		if isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected false for a non-Rampart health endpoint")
-		}
-	})
-
-	t.Run("legacy Rampart health payload", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "ok", "mode": "monitor", "uptime_seconds": 1, "version": "v1.3.0",
-			})
-		}))
-		defer srv.Close()
-		if !isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected a pre-service-marker Rampart daemon to remain compatible")
-		}
-	})
-
-	t.Run("unhealthy", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}))
-		defer srv.Close()
-		if isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected false for unhealthy server")
-		}
-	})
-
-	t.Run("unreachable", func(t *testing.T) {
-		if isPreloadRuntimeReady(context.Background(), "http://127.0.0.1:1") {
-			t.Error("expected false for unreachable server")
-		}
-	})
-}
-
 // --- waitForProxyReady (wrap.go) ---
 
 func TestWaitForProxyReady(t *testing.T) {
@@ -192,7 +137,7 @@ func TestResolveApproval(t *testing.T) {
 		testSetHome(t, t.TempDir()) // Avoid picking up real ~/.rampart/token
 		t.Setenv("RAMPART_TOKEN", "")
 		cmd := testCobraCmd(context.Background())
-		err := resolveApproval(cmd, "http://localhost", "", "abc12345678", true)
+		err := resolveApproval(cmd, "http://localhost", "", []string{"abc12345678"}, true)
 		if err == nil || !strings.Contains(err.Error(), "token required") {
 			t.Fatalf("expected token error, got: %v", err)
 		}
@@ -200,6 +145,10 @@ func TestResolveApproval(t *testing.T) {
 
 	t.Run("success approved", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				json.NewEncoder(w).Encode(map[string]any{"approvals": []map[string]any{{"id": "abc12345678"}}})
+				return
+			}
 			if r.Method != http.MethodPost {
 				t.Errorf("expected POST, got %s", r.Method)
 			}
@@ -215,7 +164,7 @@ func TestResolveApproval(t *testing.T) {
 		defer srv.Close()
 
 		cmd := testCobraCmd(context.Background())
-		err := resolveApproval(cmd, srv.URL, "testtoken", "abc12345678", true)
+		err := resolveApproval(cmd, srv.URL, "testtoken", []string{"abc12345678"}, true)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -223,13 +172,17 @@ func TestResolveApproval(t *testing.T) {
 
 	t.Run("server error", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				json.NewEncoder(w).Encode(map[string]any{"approvals": []map[string]any{{"id": "abc12345678"}}})
+				return
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			fmt.Fprint(w, "internal error")
 		}))
 		defer srv.Close()
 
 		cmd := testCobraCmd(context.Background())
-		err := resolveApproval(cmd, srv.URL, "testtoken", "abc12345678", false)
+		err := resolveApproval(cmd, srv.URL, "testtoken", []string{"abc12345678"}, false)
 		if err == nil || !strings.Contains(err.Error(), "500") {
 			t.Fatalf("expected 500 error, got: %v", err)
 		}
@@ -345,32 +298,9 @@ func TestLoadLogEvents(t *testing.T) {
 
 // --- writeJSONEvents / writePrettyEvents (log.go) ---
 
-// --- runReport (report.go) ---
+// --- followAuditDir (audit.go) ---
 
-func TestRunReport(t *testing.T) {
-	t.Run("invalid duration", func(t *testing.T) {
-		err := runReport(&reportOptions{last: "invalid"})
-		if err == nil || !strings.Contains(err.Error(), "invalid duration") {
-			t.Fatalf("expected invalid duration error, got: %v", err)
-		}
-	})
-
-	t.Run("empty audit dir", func(t *testing.T) {
-		dir := t.TempDir()
-		err := runReport(&reportOptions{
-			last:     "24h",
-			auditDir: dir,
-			output:   filepath.Join(dir, "report.html"),
-		})
-		if err == nil || !strings.Contains(err.Error(), "no audit events") {
-			t.Fatalf("expected no events error, got: %v", err)
-		}
-	})
-}
-
-// --- followAuditFile (audit.go) ---
-
-func TestFollowAuditFile_ContextCancel(t *testing.T) {
+func TestFollowAuditDir_ContextCancel(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "audit.jsonl")
 	os.WriteFile(f, []byte{}, 0o644)
@@ -380,7 +310,7 @@ func TestFollowAuditFile_ContextCancel(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- followAuditFile(cmd, dir, f, true)
+		done <- followAuditDir(cmd, dir, func(audit.Event) error { return nil })
 	}()
 
 	// Cancel immediately
@@ -392,7 +322,7 @@ func TestFollowAuditFile_ContextCancel(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("followAuditFile did not return after context cancel")
+		t.Fatal("followAuditDir did not return after context cancel")
 	}
 }
 

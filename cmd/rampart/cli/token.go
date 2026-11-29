@@ -33,6 +33,9 @@ func newTokenShowCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Manage authentication tokens",
+		// Hidden from root help: few users need the token directly, and
+		// 'rampart serve' prints the approvals page link with it.
+		Hidden: true,
 		Long: `Manage authentication tokens for the Rampart proxy.
 
 Without a subcommand, prints the current admin bearer token.
@@ -79,7 +82,7 @@ self-approve or mutate policies).`,
 			return nil
 		},
 	}
-	rotateCmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompt")
+	addYesFlag(rotateCmd, &force, "Skip confirmation prompt", "force")
 	cmd.AddCommand(rotateCmd)
 
 	// Per-agent token management subcommands.
@@ -144,7 +147,7 @@ tool calls but cannot approve requests or reload policies).
 
 Examples:
   rampart token create --agent codex
-  rampart token create --agent codex --policy paranoid --note "CI restricted"
+  rampart token create --agent codex --policy strict --note "CI restricted"
   rampart token create --agent claude-code --expires 30d
   rampart token create --agent admin-bot --scope eval --scope admin`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -224,7 +227,7 @@ Examples:
 	}
 
 	cmd.Flags().StringVar(&agent, "agent", "", "Agent name (required, e.g., codex, claude-code, openclaw)")
-	cmd.Flags().StringVar(&policy, "policy", "", "Policy profile to apply (e.g., paranoid, standard); empty = global policies")
+	cmd.Flags().StringVar(&policy, "policy", "", "Policy profile to apply (e.g., strict, standard); empty = global policies")
 	cmd.Flags().StringVar(&note, "note", "", "Human-readable note")
 	cmd.Flags().StringSliceVar(&scopes, "scope", nil, "Token scopes (eval, admin); default: eval only")
 	cmd.Flags().StringVar(&expires, "expires", "", "Token expiry (e.g., 24h, 7d, 30d)")
@@ -395,3 +398,19 @@ func tokenStatus(t token.Token) string {
 }
 
 // parseDuration is defined in report.go — reused here for --expires flag.
+
+// parseDuration parses durations with support for days (d) suffix.
+func parseDuration(s string) (time.Duration, error) {
+	// Handle custom "d" suffix for days
+	if strings.HasSuffix(s, "d") {
+		daysStr := strings.TrimSuffix(s, "d")
+		duration, err := time.ParseDuration(daysStr + "h")
+		if err != nil {
+			return 0, err
+		}
+		return duration * 24, nil
+	}
+
+	// Use standard Go duration parsing for other formats
+	return time.ParseDuration(s)
+}

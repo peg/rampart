@@ -40,7 +40,7 @@ Use --yes to skip confirmation prompts.`,
 		},
 	}
 
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompts")
+	addYesFlag(cmd, &yes, "Skip confirmation prompts")
 	return cmd
 }
 
@@ -245,6 +245,13 @@ func removeManagedServeServices(home, goos string, runner commandRunner) (remove
 				continue
 			}
 			removed = append(removed, "LaunchAgent service "+service.Label)
+		}
+
+	case "windows":
+		if ok, err := removeWindowsServeTask(runner); err != nil {
+			failed = append(failed, fmt.Sprintf("remove scheduled task %s: %v", windowsTaskName, err))
+		} else if ok {
+			removed = append(removed, "scheduled task "+windowsTaskName)
 		}
 
 	case "linux":

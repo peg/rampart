@@ -18,6 +18,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestServeRemovedBridgeFlagPointsToSetupOpenClaw(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := newServeCmd(&rootOptions{}, nil)
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&stderr)
+	// --tls-auto is rejected right after the notice, so serve never starts.
+	cmd.SetArgs([]string{"--no-openclaw-bridge", "--tls-auto"})
+	cmd.PreRunE = nil
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected the removed TLS flag to stop serve")
+	}
+	if !strings.Contains(stderr.String(), "rampart setup openclaw") {
+		t.Fatalf("stderr = %q, want a pointer to rampart setup openclaw", stderr.String())
+	}
+}
+
 func TestNotifyRequiresSignedApprovalLinks(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -154,7 +170,7 @@ func TestServeRejectsSecondApprovalStateOwner(t *testing.T) {
 func TestServeTokenOutputRedactsWhenNonInteractive(t *testing.T) {
 	const token = "secret-token-value"
 	var buf bytes.Buffer
-	printServeToken(&buf, token, false)
+	printServeAccess(&buf, token, 9090, "https://box.example.ts.net/", false)
 	got := buf.String()
 	if strings.Contains(got, token) {
 		t.Fatalf("non-interactive output leaked full token: %q", got)
@@ -162,15 +178,25 @@ func TestServeTokenOutputRedactsWhenNonInteractive(t *testing.T) {
 	if !strings.Contains(got, "saved to ~/.rampart/token") {
 		t.Fatalf("non-interactive output should point to token file, got: %q", got)
 	}
+	for _, want := range []string{"http://localhost:9090/approvals\n", "https://box.example.ts.net/approvals\n"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("non-interactive output missing %q, got: %q", want, got)
+		}
+	}
 }
 
 func TestServeTokenOutputPrintsForInteractiveTerminal(t *testing.T) {
 	const token = "secret-token-value"
 	var buf bytes.Buffer
-	printServeToken(&buf, token, true)
+	printServeAccess(&buf, token, 9090, "https://box.example.ts.net", true)
 	got := buf.String()
-	if !strings.Contains(got, token) {
-		t.Fatalf("interactive output should include full token, got: %q", got)
+	want := "  🌐 Approvals  : http://localhost:9090/approvals#token=" + token + "\n" +
+		"  🌐 Approvals  : https://box.example.ts.net/approvals#token=" + token + "\n"
+	if got != want {
+		t.Fatalf("interactive output = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "?token=") {
+		t.Fatalf("token must never be in a query string: %q", got)
 	}
 }
 
@@ -379,7 +405,7 @@ func TestServeStatePublishesPrivateExecutableIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	const pid = 4242
-	if err := writeServeState(dir, 19090, pid, false); err != nil {
+	if err := writeServeState(dir, 19090, pid); err != nil {
 		t.Fatal(err)
 	}
 	want, err := os.Executable()
@@ -532,4 +558,31 @@ func TestWriteActivePolicyMarkdownReplacesSymlinkWithoutFollowingIt(t *testing.T
 	if info.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("ACTIVE_POLICY.md remained a symlink")
 	}
+}
+
+func TestServeRemovedTLSFlagsFailWithPointer(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	for _, args := range [][]string{
+		{"--tls-auto"},
+		{"--tls-cert", "cert.pem", "--tls-key", "key.pem"},
+		{"--tls-key", "key.pem"},
+	} {
+		cmd := newServeCmd(&rootOptions{configPath: "rampart.yaml"}, nil)
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		require.ErrorIs(t, err, errServeTLSRemoved, "args %v", args)
+		require.Contains(t, err.Error(), "tailscale serve")
+	}
+	cmd := newServeCmd(&rootOptions{}, nil)
+	for _, name := range append(removedTLSFlags, "resolve-base-url") {
+		require.True(t, cmd.Flags().Lookup(name).Hidden, "%s should be hidden", name)
+	}
+}
+
+func TestServeResolveBaseURLIsAliasForPublicURL(t *testing.T) {
+	cmd := newServeCmd(&rootOptions{}, nil)
+	require.NoError(t, cmd.ParseFlags([]string{"--resolve-base-url", "https://box.tailnet.ts.net"}))
+	require.Equal(t, "https://box.tailnet.ts.net", cmd.Flags().Lookup("public-url").Value.String())
 }

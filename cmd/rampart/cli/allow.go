@@ -104,12 +104,12 @@ Changes take effect immediately if 'rampart serve' is running.`,
 }
 
 func addAllowBlockFlags(cmd *cobra.Command, opts *allowBlockOptions) {
-	cmd.Flags().BoolVar(&opts.global, "global", false, "Write to global policy (~/.rampart/policies/custom.yaml)")
+	cmd.Flags().BoolVar(&opts.global, "global", false, "Write to the global tier in ~/.rampart/policies/ (command allows go to user-overrides.yaml, other rules to custom.yaml)")
 	cmd.Flags().BoolVar(&opts.project, "project", false, "Write to project policy (.rampart/policy.yaml)")
 	cmd.Flags().StringVar(&opts.tool, "tool", "", "Tool type: exec, read, write, edit (default: auto-detect)")
 	cmd.Flags().StringVar(&opts.message, "message", "", "Optional reason displayed when the rule matches")
-	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
-	cmd.Flags().StringVar(&opts.apiAddr, "api", "", "Rampart API address override for reload (default: auto-discover via url/config/state)")
+	addYesFlag(cmd, &opts.yes, "Skip confirmation prompt")
+	addServeURLFlag(cmd, &opts.apiAddr, "Rampart service URL override for reload (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&opts.token, "token", "", "API auth token (or set RAMPART_TOKEN)")
 	cmd.Flags().StringVar(&opts.forDur, "for", "", "Rule expires after duration (e.g. 1h, 30m, 24h)")
 	cmd.Flags().BoolVar(&opts.once, "once", false, "Single-use rule — removed after first match")

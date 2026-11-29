@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,9 @@ func newStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show Rampart protection status",
-		Long:  "Display a quick dashboard of Rampart protection status, mode, and today's events.",
+		Long:  "Display a quick summary of Rampart protection status, mode, and today's events.",
+		// inventory is the old name of this command; it was merged into status.
+		Aliases: []string{"inventory"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runStatus(cmd.OutOrStdout(), jsonOut)
 		},
@@ -56,6 +59,7 @@ type statusSnapshot struct {
 	integrations  []integrationAssuranceStatus
 	mode          string
 	defaultAction string
+	policy        string
 	serverRunning bool
 	hookOnly      bool
 	allow         int
@@ -101,7 +105,7 @@ func runStatus(w io.Writer, jsonOut bool) error {
 	box := buildStatusBox(
 		snapshot.protected,
 		snapshot.mode,
-		snapshot.defaultAction,
+		snapshot.policy,
 		snapshot.allow,
 		snapshot.deny,
 		snapshot.pending,
@@ -137,6 +141,7 @@ func collectStatusSnapshot(generatedAt time.Time) statusSnapshot {
 		integrations:  collectIntegrationAssuranceStatuses(generatedAt, serverRunning),
 		mode:          mode,
 		defaultAction: defaultAction,
+		policy:        describeLocalPolicy(),
 		serverRunning: serverRunning,
 		hookOnly:      isHookBasedOnly(protected),
 		allow:         allow,
@@ -229,7 +234,7 @@ func configuredServiceHealth() (rampartHealthResponse, error) {
 // buildStatusBox renders the full status panel.
 func buildStatusBox(
 	protected []string,
-	mode, defaultAction string,
+	mode, policy string,
 	allow, deny, pending int,
 	serverRunning bool,
 	hookOnly bool,
@@ -321,7 +326,7 @@ func buildStatusBox(
 	// ── Mode ────────────────────────────────────────────────────────────────
 
 	modeLine := lbl("Service mode") + mode
-	defaultLine := lbl("Policy") + "default: " + defaultAction
+	defaultLine := lbl("Policy") + policy
 
 	// ── Today's stats ───────────────────────────────────────────────────────
 
@@ -388,18 +393,14 @@ func detectProtectedAgents() []string {
 func openClawProtectionState(home string) string {
 	openclawDropIn := filepath.Join(home, ".config", "systemd", "user", "openclaw-gateway.service.d", "rampart.conf")
 	openclawShim := filepath.Join(home, ".local", "bin", "rampart-shim")
-	openclawConfig := filepath.Join(home, ".openclaw", "openclaw.json")
 	if isOpenClawPluginConfigured() {
 		return "OpenClaw (plugin)"
 	}
 	if _, err := os.Stat(openclawDropIn); err == nil {
-		return "OpenClaw (preload+bridge)"
+		return "OpenClaw (legacy drop-in)"
 	}
 	if _, err := os.Stat(openclawShim); err == nil {
-		return "OpenClaw (shim+bridge)"
-	}
-	if data, err := os.ReadFile(openclawConfig); err == nil && hasLegacyOpenClawBridgeConfig(data) {
-		return "OpenClaw (bridge)"
+		return "OpenClaw (shim)"
 	}
 	return ""
 }
@@ -500,49 +501,50 @@ func stringListContains(values []string, want string) bool {
 	return false
 }
 
-func hasLegacyOpenClawBridgeConfig(data []byte) bool {
-	var cfg map[string]any
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return false
-	}
-	for _, key := range []string{"rampart", "rampartBridge", "rampart_bridge", "rampartUrl", "rampart_url"} {
-		if _, ok := cfg[key]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 // detectPolicyDefault describes local policy configuration, not whether a
 // running service or a host hook is enforcing its decisions.
 func detectPolicyDefault() string {
-	home, err := os.UserHomeDir()
+	dir, err := rampartDir()
 	if err != nil {
 		return "unknown"
 	}
-	policyDir := filepath.Join(home, ".rampart", "policies")
-
-	entries, err := os.ReadDir(policyDir)
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store := engine.NewMixedStore(builtInPolicyStore(quiet), filepath.Join(dir, "policies"), quiet)
+	cfg, err := store.Load()
 	if err != nil {
 		return "unknown"
 	}
+	// The standard profile allows unmatched calls with a catch-all rule.
+	for _, p := range cfg.Policies {
+		if p.Name == "allow-unmatched" {
+			return "allow"
+		}
+	}
+	if cfg.DefaultAction == "" {
+		return "deny"
+	}
+	return cfg.DefaultAction
+}
 
+// describeLocalPolicy names the built-in policy and the user's own files in
+// ~/.rampart/policies, for example
+// "built-in standard + guard (embedded) + custom.yaml".
+func describeLocalPolicy() string {
+	desc := describeBuiltInPolicy()
+	dir, err := rampartDir()
+	if err != nil {
+		return desc
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "policies"))
+	if err != nil {
+		return desc
+	}
 	for _, e := range entries {
-		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
-			continue
+		if !e.IsDir() && isPolicyYAMLFile(e.Name()) {
+			desc += " + " + e.Name()
 		}
-		store := engine.NewFileStore(filepath.Join(policyDir, e.Name()))
-		cfg, err := store.Load()
-		if err != nil {
-			continue
-		}
-		da := cfg.DefaultAction
-		if da == "" {
-			da = "deny"
-		}
-		return da
 	}
-	return "unknown"
+	return desc
 }
 
 // todayEvents returns today's allow/deny/pending counts and the most recent deny event.

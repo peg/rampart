@@ -342,21 +342,50 @@ func matchPathGlob(pattern, name string) bool {
 //	"**pastebin.com**"  matches "https://pastebin.com/raw/abc"
 //	"**/café/**"        matches "/home/user/café/notes.txt"
 func matchDoubleGlob(pattern, name string) bool {
-	tokens, ok := tokenizeDoubleStarGlob(pattern)
-	if !ok {
-		return false
-	}
-	if runGlobNFA(tokens, name) {
-		return true
+	if globLiteralsIn(pattern, name) {
+		tokens, ok := tokenizeDoubleStarGlob(pattern)
+		if !ok {
+			return false
+		}
+		if runGlobNFA(tokens, name) {
+			return true
+		}
 	}
 
 	// Preserve the established gitignore-style zero-depth behavior for a
 	// leading "**/": it matches both "project/.env" and bare ".env".
-	if strings.HasPrefix(pattern, "**/") {
-		trimmed, ok := tokenizeDoubleStarGlob(pattern[len("**/"):])
+	if rest, ok := strings.CutPrefix(pattern, "**/"); ok && globLiteralsIn(rest, name) {
+		trimmed, ok := tokenizeDoubleStarGlob(rest)
 		return ok && runGlobNFA(trimmed, name)
 	}
 	return false
+}
+
+// globLiteralsIn reports whether every literal run of pattern (the text
+// between wildcards and classes) occurs in name, which any match needs. It
+// lets a path skip the glob matcher for the many patterns it cannot match.
+func globLiteralsIn(pattern, name string) bool {
+	for pattern != "" {
+		end := strings.IndexAny(pattern, "*?[")
+		if end < 0 {
+			end = len(pattern)
+		}
+		if end > 0 && !strings.Contains(name, pattern[:end]) {
+			return false
+		}
+		pattern = pattern[end:]
+		if strings.HasPrefix(pattern, "[") {
+			// Skip the class; a "]" right after "[" or "[^" is a member.
+			close := strings.IndexByte(pattern[min(len(pattern), 2):], ']')
+			if close < 0 {
+				return true // malformed: let the matcher decide
+			}
+			pattern = pattern[min(len(pattern), 2)+close+1:]
+			continue
+		}
+		pattern = strings.TrimLeft(pattern, "*?")
+	}
+	return true
 }
 
 type globTokenKind uint8
@@ -533,12 +562,24 @@ func foldCommandHead(command string) string {
 // filesystem or mixed-case spellings can bypass a lowercase deny pattern.
 // Case-sensitive macOS volumes may consequently over-match, which is the safe
 // failure mode for an enforcement boundary.
+// isDrivePath reports a Windows drive path (C:\ or C:/), whose names are
+// case-insensitive on whatever host Rampart runs.
+func isDrivePath(path string) bool {
+	return len(path) >= 3 && path[1] == ':' && isASCIILetter(path[0]) && (path[2] == '/' || path[2] == '\\')
+}
+
 func platformUsesCaseInsensitiveNames(goos string) bool {
 	return goos == "windows" || goos == "darwin"
 }
 
+// wslHost reports Linux under WSL, which loads the Windows rules and runs
+// Windows programs, whose names and switches ignore case, through interop.
+// Deny command rules match case-insensitively there, as on Windows. Ask rules
+// keep Linux matching: a folded ask would replace strict mode's default deny.
+var wslHost = runtime.GOOS == "linux" && os.Getenv("WSL_DISTRO_NAME") != ""
+
 func matchCommandAnyForAction(patterns []string, command string, action Action) bool {
-	return matchCommandAnyForActionOS(patterns, command, runtime.GOOS, action)
+	return matchCommandFirstForAction(patterns, command, action) != ""
 }
 
 func matchCommandAnyForActionOS(patterns []string, command, goos string, action Action) bool {
@@ -546,7 +587,11 @@ func matchCommandAnyForActionOS(patterns []string, command, goos string, action 
 }
 
 func matchCommandFirstForAction(patterns []string, command string, action Action) string {
-	return matchCommandFirstForActionOS(patterns, command, runtime.GOOS, action)
+	goos := runtime.GOOS
+	if wslHost && action == ActionDeny {
+		goos = "windows"
+	}
+	return matchCommandFirstForActionOS(patterns, command, goos, action)
 }
 
 func matchCommandFirstForActionOS(patterns []string, command, goos string, action Action) string {
@@ -642,6 +687,9 @@ func matchRestrictiveCommandCandidateFirst(patterns []string, command string, ac
 	if matched := matchRestrictiveAlternateCommandFirst(patterns, command, action); matched != "" {
 		return matched
 	}
+	if matched := matchGlobOperandFirst(patterns, command, action); matched != "" {
+		return matched
+	}
 	return matchPerOperandReaderFirst(patterns, command, action)
 }
 
@@ -681,7 +729,10 @@ func mayBePerOperandReader(fields []string) bool {
 // restrictivePOSIXBodyCandidates exposes commands behind ordinary POSIX shell
 // grouping and control words. The transformation is deliberately restrictive-
 // only and operates at component boundaries, so quoted prose is left intact.
-func restrictivePOSIXBodyCandidates(component string) []string {
+// With definitions it also exposes function bodies and case arms after the
+// first. Only deny rules see those: an ask or watch rule that newly fires
+// there would replace strict's default deny.
+func restrictivePOSIXBodyCandidates(component string, definitions bool) []string {
 	original := strings.TrimSpace(component)
 	if original == "" {
 		return nil
@@ -699,6 +750,7 @@ func restrictivePOSIXBodyCandidates(component string) []string {
 
 	candidate := original
 	changed := false
+strip:
 	for {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" {
@@ -710,13 +762,18 @@ func restrictivePOSIXBodyCandidates(component string) []string {
 			continue
 		}
 		word, rest := leadingShellWord(candidate)
-		switch word {
-		case "if", "elif", "while", "until", "then", "do", "else", "!", "time":
-			candidate = rest
-			changed = true
-			continue
+		switch {
+		case pipelineShellKeywords[word]:
+		case definitions && word == "function": // function name { body; }
+			_, rest = leadingShellWord(rest)
+		case definitions && strings.HasPrefix(rest, "()"): // name () { body; }
+			rest = rest[2:]
+		case definitions && strings.HasSuffix(word, ")"): // name() { body; }, or a case arm: pattern) body
+		default:
+			break strip
 		}
-		break
+		candidate = rest
+		changed = true
 	}
 	if changed {
 		appendCandidate(trimRestrictiveShellClosers(candidate))
@@ -795,9 +852,19 @@ func suffixAfterUnquotedByte(value string, target byte) string {
 	return ""
 }
 
-func restrictiveCommandCandidates(command string) ([]string, bool) {
+func restrictiveCommandCandidates(command string, action Action) ([]string, bool) {
+	candidates, _, overflow := commandCandidates(command, action == ActionDeny)
+	return candidates, overflow
+}
+
+// commandCandidates returns restrictiveCommandCandidates and the files the
+// command writes, creates or removes. Directories it only moves into (cd,
+// pushd) are candidates but not writes.
+func commandCandidates(command string, definitions bool) ([]string, []string, bool) {
 	seen := make(map[string]bool)
 	candidates := make([]string, 0, 4)
+	var written []string
+	synthetic := make(map[string]bool)
 	overflow := false
 	var appendCandidate func(string, int)
 	appendCandidate = func(candidate string, depth int) {
@@ -817,7 +884,7 @@ func restrictiveCommandCandidates(command string) ([]string, bool) {
 		for _, component := range SplitCompoundCommand(candidate) {
 			appendCandidate(component, depth+1)
 		}
-		for _, body := range restrictivePOSIXBodyCandidates(candidate) {
+		for _, body := range restrictivePOSIXBodyCandidates(candidate, definitions) {
 			appendCandidate(body, depth+1)
 		}
 		words := stripLeadingEnvAssignments(tokenizeForOS(candidate, "posix"))
@@ -832,6 +899,19 @@ func restrictiveCommandCandidates(command string) ([]string, bool) {
 		for _, nested := range launcherPayloads(tokens) {
 			appendCandidate(nested, depth+1)
 		}
+		if definitions {
+			// Deny rules only: an ask on "python -c" for C:\Python\python.exe -c
+			// would replace strict mode's default deny.
+			for _, alias := range executableNameAliases(candidate) {
+				appendCandidate(alias, depth+1)
+			}
+		}
+		for _, payload := range append(runtimeCodeCandidates(candidate), shellRuntimeCodeCandidate(tokens)) {
+			if payload == powerShellRuntimeCode || payload == shellRuntimeCode {
+				synthetic[payload] = true
+			}
+			appendCandidate(payload, depth+1)
+		}
 		// Files a command writes, and directories it moves into, are offered
 		// as "tee <path>" so one tee rule covers every way of naming the same
 		// change. Redirections are read from the quote-masked text so a quoted
@@ -839,26 +919,39 @@ func restrictiveCommandCandidates(command string) ([]string, bool) {
 		// simple command; a compound candidate's components are candidates in
 		// their own right, so an operand of one never borrows another's verb.
 		writes := redirectWriteTargets(tokenizeForOS(maskLiteralRedirects(candidate), "posix"))
+		var dirs []string
 		if len(SplitCompoundCommand(candidate)) <= 1 {
 			// Comments are found in the quoted text, so a quoted or escaped
 			// "#" operand is still an operand.
 			raw := stripLeadingEnvAssignments(shellWords(stripUnquotedShellComment(candidate)))
 			writes = append(writes, executorWriteTargets(raw)...)
-			writes = append(writes, pathChangeTargets(unwrapRestrictiveExecutor(raw))...)
+			utility := unwrapRestrictiveExecutor(raw)
+			if len(utility) > 0 && (shellWrapperBasename(utility[0]) == "cd" || shellWrapperBasename(utility[0]) == "pushd") {
+				dirs = pathChangeTargets(utility)
+			} else {
+				writes = append(writes, pathChangeTargets(utility)...)
+			}
 		}
-		for _, target := range writes {
-			appendCandidate("tee "+joinPOSIXWords([]string{target}), depth+1)
+		if !synthetic[candidate] {
+			written = append(written, writes...)
+		}
+		for _, target := range append(writes, dirs...) {
+			tee := "tee " + joinPOSIXWords([]string{target})
+			if !seen[tee] {
+				synthetic[tee] = true
+			}
+			appendCandidate(tee, depth+1)
 		}
 	}
 	appendCandidate(command, 0)
 	for _, subcommand := range ExtractSubcommands(command) {
 		appendCandidate(subcommand, 0)
 	}
-	return candidates, overflow
+	return candidates, written, overflow
 }
 
 func matchRestrictiveCommandFirst(patterns []string, command string, action Action) string {
-	candidates, overflow := restrictiveCommandCandidates(command)
+	candidates, overflow := restrictiveCommandCandidates(command, action)
 	if overflow && len(patterns) > 0 {
 		return patterns[0] // An incomplete analysis must not weaken a restriction.
 	}
@@ -1032,7 +1125,8 @@ func containsFold(value, substring string) bool {
 }
 
 func mayNeedCanonicalCommandAliases(command string) bool {
-	if strings.Contains(command, "rm") || strings.Contains(command, "find") || strings.ContainsAny(command, "'\"\\") {
+	if strings.Contains(command, "rm") || strings.Contains(command, "find") || strings.ContainsAny(command, "'\"\\") ||
+		mayBeWindowsDelete(command) {
 		return true
 	}
 	return platformUsesCaseInsensitiveNames(runtime.GOOS) && strings.IndexFunc(command, unicode.IsUpper) >= 0 &&
@@ -1622,8 +1716,27 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 	if stopped || !canonical {
 		return overflow
 	}
+	segments := SplitCompoundCommand(stripUnquotedShellComment(command))
+	windowsSegments := segments
+	if unwrapped := NormalizeCommand(command); unwrapped != "" && unwrapped != command {
+		// powershell -Command "cd C:\; gci | Remove-Item" runs its statements
+		// inside the wrapper, where a backslash escapes nothing.
+		windowsSegments = append(append([]string{}, segments...), powerShellStatements(unwrapped)...)
+	}
+	// "cd ~ && rm -rf Documents" deletes below home: a relative operand also
+	// counts below any home or root folder the command changes into.
+	cdRoot := protectedChdirTarget(windowsSegments)
 	emit := func(operand string) bool {
-		return emitAlias("rm -rf " + cleanRestrictivePOSIXPath(operand))
+		if !emitAlias("rm -rf " + cleanRestrictivePOSIXPath(operand)) {
+			return false
+		}
+		if mapped := windowsPathAsPOSIX(operand); mapped != "" {
+			return emitAlias("rm -rf " + mapped)
+		}
+		if cdRoot != "" && isRelativeDeleteOperand(operand) {
+			return emitAlias("rm -rf " + pathpkg.Join(cdRoot, strings.ReplaceAll(strings.Trim(operand, `"'`), `\`, "/")))
+		}
+		return true
 	}
 	visitRM := func(tokens, targets []string) bool {
 		for _, operand := range restrictiveRMOperands(tokens) {
@@ -1639,7 +1752,17 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 		}
 		return true
 	}
-	for _, segment := range SplitCompoundCommand(stripUnquotedShellComment(command)) {
+	targets := append(pipedDeleteTargets(windowsSegments), indirectDeleteTargets(command)...)
+	for _, segment := range windowsSegments {
+		targets = append(targets, windowsDeleteOperands(segment)...)
+		targets = append(targets, dotNetDeleteTargets(segment)...)
+	}
+	for _, operand := range targets {
+		if !emit(operand) {
+			return overflow
+		}
+	}
+	for _, segment := range segments {
 		tokens := unwrapRestrictiveExecutor(shellWords(segment))
 		if len(tokens) == 0 {
 			continue
@@ -1747,7 +1870,12 @@ func cleanRestrictivePOSIXPath(value string) string {
 
 func matchRestrictiveCommandDialectFirst(patterns []string, command string, action Action, dialect string) string {
 	match := func(candidate string) string {
-		return matchCommandFirstForActionOS(patterns, candidate, "windows", action)
+		if matched := matchCommandFirstForActionOS(patterns, candidate, "windows", action); matched != "" {
+			return matched
+		}
+		// The unwrapped body of cmd /c or powershell -c gets the same glob and
+		// recursive-read analysis as a top-level command.
+		return matchGlobOperandFirst(patterns, candidate, action)
 	}
 
 	norm := normalizeCommandForOS(command, dialect)
@@ -1858,7 +1986,7 @@ func matchRestrictiveCommandComponent(cond Condition, component string, action A
 	positive := false
 	if matched, substring := matchRestrictiveCommandContains(cond.CommandContains, component); matched {
 		positive = true
-		if len(cond.CommandMatches) > 0 || unexcludedRestrictiveMatch(component, cond.CommandNotMatches, func(candidate string) bool {
+		if len(cond.CommandMatches) > 0 || unexcludedRestrictiveMatch(component, cond.CommandNotMatches, action, func(candidate string) bool {
 			ok, _ := matchRestrictiveCommandContains(cond.CommandContains, candidate)
 			return ok
 		}) {
@@ -1886,7 +2014,7 @@ func matchRestrictiveCommandComponent(cond Condition, component string, action A
 	}
 	if matched := matchRestrictiveCommandFirst(cond.CommandMatches, component, action); matched != "" {
 		positive = true
-		if unexcludedRestrictiveMatch(component, cond.CommandNotMatches, func(candidate string) bool {
+		if unexcludedRestrictiveMatch(component, cond.CommandNotMatches, action, func(candidate string) bool {
 			return matchRestrictiveCommandCandidateFirst(cond.CommandMatches, candidate, action) != ""
 		}) {
 			return true, true, fmt.Sprintf("command_matches [%q] (restrictive command interpretation)", matched)
@@ -1922,11 +2050,11 @@ func matchRestrictiveCommandContains(substrings []string, command string) (bool,
 // it is meant to excuse: the rule holds when any candidate that matches is not
 // itself excluded, so an excluded substitution, nested command or sibling
 // operand cannot clear a dangerous command elsewhere in the component.
-func unexcludedRestrictiveMatch(component string, exclusions []string, matches func(string) bool) bool {
+func unexcludedRestrictiveMatch(component string, exclusions []string, action Action, matches func(string) bool) bool {
 	if len(exclusions) == 0 {
 		return true
 	}
-	candidates, overflow := restrictiveCommandCandidates(component)
+	candidates, overflow := restrictiveCommandCandidates(component, action)
 	if overflow {
 		return true // An incomplete analysis cannot establish an exclusion.
 	}
@@ -2173,7 +2301,7 @@ func matchPathFirstForActionOS(patterns []string, path, workDir, goos string, ac
 				// A case-folded path match can only make enforcement stricter. Granting
 				// actions preserve exact spelling because macOS can use case-sensitive
 				// volumes and remote paths may not share the host filesystem semantics.
-				if actionRestrictsExecution(action) && platformUsesCaseInsensitiveNames(goos) &&
+				if actionRestrictsExecution(action) && (platformUsesCaseInsensitiveNames(goos) || isDrivePath(candidatePath)) &&
 					matchPathGlob(strings.ToLower(candidatePattern), strings.ToLower(candidatePath)) {
 					return pattern
 				}
@@ -2311,6 +2439,10 @@ func ExplainConditionForAction(cond Condition, call ToolCall, action Action) (bo
 			detail += " (all resolved destinations)"
 		}
 		return true, detail
+	}
+
+	if len(cond.ProtectedTarget) > 0 {
+		return true, fmt.Sprintf("protected_target %v", []string(cond.ProtectedTarget))
 	}
 
 	if len(cond.URLMatches) > 0 {
@@ -2759,6 +2891,13 @@ func matchConditionForAction(cond Condition, call ToolCall, counter CallCounter,
 		matched = true
 	}
 
+	if len(cond.ProtectedTarget) > 0 {
+		if !matchesProtectedTarget(cond, call, counter, action) {
+			return false
+		}
+		matched = true
+	}
+
 	// URL matching (for fetch/web tool calls).
 	if len(cond.URLMatches) > 0 {
 		url := call.URL()
@@ -2883,6 +3022,15 @@ func matchResponseCondition(
 // splitting on "*" and checking that all non-empty segments appear in order.
 func matchWildcardSegments(pattern, name string) bool {
 	parts := strings.Split(pattern, "*")
+	// Text after the last "*" is anchored at the end, as in any glob:
+	// "* .env" matches "cat .env", not "cat .environment".
+	if last := parts[len(parts)-1]; last != "" {
+		if !strings.HasSuffix(name, last) {
+			return false
+		}
+		name = name[:len(name)-len(last)]
+		parts = parts[:len(parts)-1]
+	}
 	remaining := name
 	for _, part := range parts {
 		if part == "" {
@@ -2931,4 +3079,19 @@ func matchRegexWithTimeout(pattern string, re *regexp.Regexp, value string, logg
 		}
 		return timeoutResult
 	}
+}
+
+// matchesProtectedTarget reports whether the call's path is in one of the
+// groups of the classes cond names. A class that was never resolved matches
+// nothing for a grant and everything for a restriction.
+func matchesProtectedTarget(cond Condition, call ToolCall, counter CallCounter, action Action) bool {
+	if cond.targets == nil {
+		return actionRestrictsExecution(action)
+	}
+	for _, group := range cond.targets {
+		if matchConditionForAction(group, call, counter, action) {
+			return true
+		}
+	}
+	return false
 }

@@ -1,0 +1,176 @@
+# Rampart built-in profile: strict
+#
+# An overlay: Rampart loads it on top of the standard profile. Its
+# default_action deny replaces standard's catch-all allow, so only the
+# allowlists below and standard's own allow rules let a call through, and
+# commands whose effect can't be read from the text ask for approval.
+# The deprecated profile name "paranoid" loads this profile.
+
+version: "1"
+default_action: deny
+tests:
+  - {name: allows listed dev tools, tool: exec, params: {command: "git status"}, expect: allow}
+  - {name: allows source reads, tool: read, params: {path: /work/app/main.go}, expect: allow}
+  - {name: denies unlisted commands, tool: exec, params: {command: "frobnicate --now"}, expect: deny}
+  - {name: denies unlisted tools, tool: some_new_tool, params: {}, expect: deny}
+  - {name: asks before opaque code, tool: exec, params: {command: "python3 -c 'print(1)'"}, expect: ask}
+  - {name: asks before encoded PowerShell, tool: exec, params: {command: "powershell -c iex (gc x)"}, expect: ask}
+
+policies:
+  - name: dev-tools-allowlist
+    priority: 10
+    match:
+      tool: ["exec"]
+    rules:
+      - action: allow
+        when:
+          command_matches:
+            - "git *"
+            - "npm *"
+            - "npx *"
+            - "node *"
+            - "python3 *"
+            - "python *"
+            - "pip *"
+            - "go *"
+            - "cargo *"
+            - "make *"
+            - "cat *"
+            - "ls *"
+            - "find *"
+            - "grep *"
+            - "head *"
+            - "tail *"
+            - "wc *"
+            - "sort *"
+            - "uniq *"
+            - "diff *"
+            - "echo *"
+            - "mkdir *"
+            - "cp *"
+            - "mv *"
+            - "touch *"
+            - "test *"
+        message: "Allowed dev tool"
+
+  - name: read-allowlist
+    priority: 10
+    match:
+      tool: ["read"]
+    rules:
+      - action: allow
+        when:
+          path_matches:
+            - "**/*.go"
+            - "**/*.py"
+            - "**/*.js"
+            - "**/*.ts"
+            - "**/*.rs"
+            - "**/*.md"
+            - "**/*.yaml"
+            - "**/*.yml"
+            - "**/*.json"
+            - "**/*.toml"
+            - "**/*.txt"
+            - "**/*.html"
+            - "**/*.css"
+            - "**/Makefile"
+            - "**/Dockerfile"
+            - "**/go.mod"
+            - "**/go.sum"
+            - "**/package.json"
+            - "**/Cargo.toml"
+        message: "Allowed source file read"
+
+  - name: write-allowlist
+    priority: 10
+    match:
+      tool: ["write"]
+    rules:
+      - action: allow
+        when:
+          path_matches:
+            - "**/*.go"
+            - "**/*.py"
+            - "**/*.js"
+            - "**/*.ts"
+            - "**/*.rs"
+            - "**/*.md"
+            - "**/*.yaml"
+            - "**/*.yml"
+            - "**/*.json"
+            - "**/*.toml"
+            - "**/*.txt"
+            - "**/*.html"
+            - "**/*.css"
+            - "**/Makefile"
+            - "**/Dockerfile"
+            - "**/go.mod"
+            - "**/go.sum"
+            - "**/package.json"
+            - "**/Cargo.toml"
+        message: "Allowed source file write"
+
+  - name: fetch-allowlist
+    priority: 10
+    match:
+      tool: ["fetch"]
+    rules:
+      - action: allow
+        when:
+          domain_matches:
+            - "*.github.com"
+            - "*.githubusercontent.com"
+            - "*.npmjs.org"
+            - "*.npmjs.com"
+            - "*.pypi.org"
+            - "*.crates.io"
+            - "*.golang.org"
+            - "*.pkg.go.dev"
+            - "*.docs.rs"
+            - "localhost"
+            - "127.0.0.1"
+        message: "Allowed package registry/docs fetch"
+
+  # Commands whose effect cannot be read from their text: code passed
+  # inline to an interpreter, decoded or evaluated strings.
+  - name: ask-opaque-commands
+    match:
+      tool: ["exec"]
+    rules:
+      - action: ask
+        when:
+          command_matches:
+            - "python* -c *"
+            - "node -e *"
+            - "node --eval *"
+            - "node -p *"
+            - "perl -e *"
+            - "perl -E *"
+            - "ruby -e *"
+            - "eval *"
+            - "* | sh"
+            - "* | bash"
+            - "* | sh *"
+            - "* | bash *"
+          command_contains:
+            - "base64 -d"
+            - "base64 --decode"
+            - "Invoke-Expression"
+            - "iex "
+            - "iex("
+            - "-EncodedCommand"
+            - " -enc "
+            - "FromBase64String"
+            - "[Reflection.Assembly]"
+            - "Add-Type"
+        message: "This command runs code Rampart can't read from its text"
+      # Other code a command builds at runtime ($s | iex, & powershell $sw $b,
+      # bash -c "$cmd") stays denied: standard asks about it, and the first
+      # matching rule of a policy wins, so this keeps strict's default deny.
+      - action: deny
+        when:
+          command_matches:
+            - "Invoke-Expression runtime-built-code"
+            - "sh -c runtime-built-code"
+        message: "This command runs code it builds at runtime, which strict denies"

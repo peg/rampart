@@ -1,0 +1,19 @@
+# Rampart built-in profile: monitor
+#
+# Watch mode: every tool call is logged and allowed. Nothing is blocked.
+# The deprecated profile name "yolo" loads this profile.
+
+version: "1"
+default_action: allow
+tests:
+  - {name: watches routine commands, tool: exec, params: {command: pwd}, expect: watch}
+  - {name: watches destructive commands without blocking, tool: exec, params: {command: "rm -rf /tmp/x"}, expect: watch}
+  - {name: watches file reads, tool: read, params: {path: /work/README.md}, expect: watch}
+
+policies:
+  - name: log-everything
+    rules:
+      - action: watch
+        when:
+          default: true
+        message: "Audit-only mode: all actions logged"

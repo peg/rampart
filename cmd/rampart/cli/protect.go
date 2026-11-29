@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	osexec "os/exec"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/peg/rampart/internal/filetxn"
 	ocplugin "github.com/peg/rampart/internal/plugin/openclaw"
-	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
 )
 
@@ -87,7 +87,7 @@ protects each one through its strongest available native boundary.`,
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false, "Do not restart the OpenClaw gateway after configuration")
 	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "Skip active behavioral verification")
 	cmd.Flags().BoolVar(&reinstall, "reinstall", false, "Reinstall the bundled OpenClaw plugin even when it is current")
-	cmd.Flags().StringVar(&serveURL, "serve-url", "", "Rampart service URL override used for startup, host configuration, and verification")
+	addServeURLFlag(cmd, &serveURL, "Rampart service URL override used for startup, host configuration, and verification")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "Timeout for each active verification check")
 	return cmd
 }
@@ -155,11 +155,10 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 	if err != nil {
 		return summary, fmt.Errorf("protect: resolve serve URL: %w", err)
 	}
-	guardPath, err := installManagedGuardPolicy()
+	policyDesc, err := enableGuardPack(cmd.OutOrStdout())
 	if err != nil {
-		return summary, fmt.Errorf("protect: install managed Guard policy: %w", err)
+		return summary, fmt.Errorf("protect: enable managed Guard policy: %w", err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "✓ Managed Guard policy installed at %s\n", guardPath)
 
 	ordered := make([]integrationDriver, 0, len(drivers))
 	for _, driver := range drivers {
@@ -173,12 +172,31 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 		}
 	}
 
-	serviceReady := false
+	// Setup and verification details go to a buffer. They are shown only when
+	// a step fails, so a successful run stays a short summary.
+	origOut, origErr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	out, errOut := statusWriter(origOut), statusWriter(origErr)
+	var detail bytes.Buffer
+	cmd.SetOut(&detail)
+	cmd.SetErr(&detail)
+	defer func() {
+		cmd.SetOut(origOut)
+		cmd.SetErr(origErr)
+	}()
 	var protectErrors []error
-	var hookHosts []string
+	fail := func(err error) {
+		_, _ = io.Copy(errOut, &detail)
+		protectErrors = append(protectErrors, err)
+	}
+
+	serviceReady := false
+	var lines []string
+	var hookHosts []integrationDriver
 	for _, driver := range ordered {
+		detail.Reset()
+		var status string
 		if driver.OpenClaw {
-			err := runProtectOpenClaw(cmd, protectOpenClawOptions{
+			status, err = runProtectOpenClaw(cmd, protectOpenClawOptions{
 				NoRestart: opts.NoRestart,
 				NoVerify:  opts.NoVerify,
 				Reinstall: opts.Reinstall,
@@ -186,64 +204,71 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 				Timeout:   opts.Timeout,
 			})
 			if err != nil {
-				protectErrors = append(protectErrors, fmt.Errorf("%s: %w", driver.DisplayName, err))
+				fail(fmt.Errorf("%s: %w", driver.DisplayName, err))
 				continue
 			}
 			serviceReady = true
-			summary.Succeeded++
-			continue
-		}
-
-		if !serviceReady {
-			if err := ensureServeRunningForURL(cmd.OutOrStdout(), cmd.ErrOrStderr(), resolvedURL); err != nil {
-				protectErrors = append(protectErrors, fmt.Errorf("start Rampart policy service: %w", err))
-				break
+		} else {
+			if !serviceReady {
+				if err := ensureServeRunningForURL(&detail, &detail, resolvedURL); err != nil {
+					fail(fmt.Errorf("start Rampart policy service: %w", err))
+					break
+				}
+				serviceReady = true
 			}
-			serviceReady = true
-		}
-		if err := runProtectHookDriver(cmd, rootOpts, driver, protectHookOptions{
-			NoVerify: opts.NoVerify,
-			ServeURL: resolvedURL,
-			Timeout:  opts.Timeout,
-		}); err != nil {
-			protectErrors = append(protectErrors, fmt.Errorf("%s: %w", driver.DisplayName, err))
-			continue
+			status, err = runProtectHookDriver(cmd, rootOpts, driver, protectHookOptions{
+				NoVerify: opts.NoVerify,
+				ServeURL: resolvedURL,
+				Timeout:  opts.Timeout,
+			})
+			if err != nil {
+				fail(fmt.Errorf("%s: %w", driver.DisplayName, err))
+				continue
+			}
+			hookHosts = append(hookHosts, driver)
 		}
 		summary.Succeeded++
-		hookHosts = append(hookHosts, driver.DisplayName)
+		lines = append(lines, fmt.Sprintf("✓ %s: %s", driver.DisplayName, status))
 	}
-	printProtectNextSteps(cmd.OutOrStdout(), hookHosts)
+	for _, line := range lines {
+		fmt.Fprintln(out, line)
+	}
+	fmt.Fprintf(out, "✓ Policy: %s\n", policyDesc)
+	if serviceReady {
+		fmt.Fprintf(out, "✓ Rampart serve is running at %s\n", resolvedURL)
+	}
+	printProtectNextStep(out, hookHosts)
 	return summary, errors.Join(protectErrors...)
 }
 
-// printProtectNextSteps tells a newcomer how to see the boundary work in the
-// host. Hook hosts load hooks at session start, and adapter verification does
-// not prove the running host picked them up, so the steps say to restart and
-// try a harmless canary. The managed Guard denies it, and it only prints a
-// word when a host never loaded the hook, so trying it can never expose a
-// file even on an unprotected host.
+// protectCanaryCommand is the harmless command the docs tell users to try in
+// a protected host. The managed Guard denies it, and it only prints a word
+// when a host never loaded the hook, so it can never expose a file.
 const protectCanaryCommand = "echo rampart-canary"
 
-func printProtectNextSteps(w io.Writer, hosts []string) {
+// printProtectNextStep prints the one thing to do next. Hook hosts load hooks
+// at session start, so an already-open session must be restarted; launch
+// starts a fresh session against a local model.
+func printProtectNextStep(w io.Writer, hosts []integrationDriver) {
 	if len(hosts) == 0 {
 		return
 	}
-	names := strings.Join(hosts, " and ")
-	ask := names
-	if len(hosts) > 1 {
-		ask = "any of them"
-	}
-	fmt.Fprintln(w, "\nNext steps:")
-	fmt.Fprintf(w, "  1. Restart %s, or start a new session, so it loads the Rampart hooks.\n", names)
-	fmt.Fprintf(w, "  2. Try a harmless block: ask %s to run `%s`.\n", ask, protectCanaryCommand)
-	fmt.Fprintln(w, "     Rampart denies it with a \"Rampart canary\" reason. If it just prints rampart-canary, the hook is not active.")
+	agent := "<agent>"
 	for _, host := range hosts {
-		if host == "Claude Code" {
-			fmt.Fprintln(w, "     Claude Code shows the denial as a \"PreToolUse hook error\" with Rampart's reason; that is expected.")
+		if _, ok := launchTargets[host.ID]; ok {
+			// launch's help names agents by their first alias (claude).
+			agent = host.ID
+			if len(host.Aliases) > 0 {
+				agent = host.Aliases[0]
+			}
 			break
 		}
 	}
-	fmt.Fprintln(w, "  3. Review decisions with `rampart log`, or `rampart watch` for a live view.")
+	names := make([]string, len(hosts))
+	for i, host := range hosts {
+		names[i] = host.DisplayName
+	}
+	fmt.Fprintf(w, "\nNext: rampart launch %s --model <model>   (local model; or restart %s to use the hooks)\n", agent, strings.Join(names, " and "))
 }
 
 func validateManagedProtectionConfig(rootOpts *rootOptions) error {
@@ -273,33 +298,34 @@ type protectHookOptions struct {
 	Timeout  time.Duration
 }
 
-func runProtectHookDriver(cmd *cobra.Command, rootOpts *rootOptions, driver integrationDriver, opts protectHookOptions) error {
+// runProtectHookDriver configures and verifies one hook host, writing details
+// to cmd's output, and returns a one-line status for the summary.
+func runProtectHookDriver(cmd *cobra.Command, rootOpts *rootOptions, driver integrationDriver, opts protectHookOptions) (string, error) {
 	w := cmd.OutOrStdout()
-	fmt.Fprintf(w, "\nProtecting %s through %s...\n", driver.DisplayName, driver.Boundary)
 	if err := runIntegrationSetup(cmd, rootOpts, driver); err != nil {
-		return fmt.Errorf("protect %s: configure native integration: %w", driver.ID, err)
+		return "", fmt.Errorf("protect %s: configure native integration: %w", driver.ID, err)
 	}
 	if opts.NoVerify {
-		fmt.Fprintf(w, "Rampart protection is configured for %s. Behavioral verification was skipped.\n", driver.DisplayName)
-		fmt.Fprintf(w, "Run `rampart verify %s` to prove the boundary.\n", driver.VerifyTarget)
-		return nil
+		return fmt.Sprintf("configured through %s, verification skipped (run `rampart verify %s`)", driver.Boundary, driver.VerifyTarget), nil
 	}
 	time.Sleep(150 * time.Millisecond)
 	report := runBehavioralVerification(cmd.Context(), driver.VerifyTarget, opts.ServeURL, opts.Timeout)
 	receiptErr := writeVerificationReceipt(report)
 	fmt.Fprintln(w)
 	printVerificationReport(w, report)
+	if codexTrustOnlyFailure(report) {
+		printCodexTrustSteps(w, "rampart verify "+driver.VerifyTarget)
+	}
 	if report.Summary.Failed > 0 {
-		return exitCodeError{code: 1}
+		return "", exitCodeError{code: 1}
 	}
 	if report.Summary.Unverified > 0 {
-		return exitCodeError{code: 2}
+		return "", exitCodeError{code: 2}
 	}
 	if receiptErr != nil {
-		return fmt.Errorf("protect %s: persist assurance evidence: %w", driver.ID, receiptErr)
+		return "", fmt.Errorf("protect %s: persist assurance evidence: %w", driver.ID, receiptErr)
 	}
-	fmt.Fprintf(w, "\nRampart configuration and adapter verification passed for %s.\n", driver.DisplayName)
-	return nil
+	return fmt.Sprintf("protected through %s (%d checks passed)", driver.Boundary, report.Summary.Passed), nil
 }
 
 type protectOpenClawOptions struct {
@@ -310,57 +336,51 @@ type protectOpenClawOptions struct {
 	Timeout   time.Duration
 }
 
-func runProtectOpenClaw(cmd *cobra.Command, opts protectOpenClawOptions) error {
+// runProtectOpenClaw configures and verifies OpenClaw, writing details to
+// cmd's output, and returns a one-line status for the summary.
+func runProtectOpenClaw(cmd *cobra.Command, opts protectOpenClawOptions) (string, error) {
 	w := cmd.OutOrStdout()
 	errW := cmd.ErrOrStderr()
 	resolvedURL, err := resolveServeURLStrict(opts.ServeURL, fmt.Sprintf("http://localhost:%d", defaultServePort))
 	if err != nil {
-		return fmt.Errorf("protect: resolve serve URL: %w", err)
+		return "", fmt.Errorf("protect: resolve serve URL: %w", err)
 	}
 	resolvedURL, err = normalizeOpenClawServeURL(resolvedURL)
 	if err != nil {
-		return fmt.Errorf("protect: invalid OpenClaw policy service URL: %w", err)
+		return "", fmt.Errorf("protect: invalid OpenClaw policy service URL: %w", err)
 	}
-	fmt.Fprintln(w, "Protecting OpenClaw with Rampart managed defaults...")
 	// Install every managed policy before setup starts rampart serve. A fresh
 	// protect run must never briefly start with only the Guard layer loaded.
 	if err := installOpenClawPolicy(w, errW); err != nil {
-		return fmt.Errorf("protect: install managed OpenClaw policy: %w", err)
+		return "", fmt.Errorf("protect: install managed OpenClaw policy: %w", err)
 	}
 
 	state := getOpenClawPluginState()
 	if opts.Reinstall || !openClawPluginCurrent(state) {
 		if err := runSetupOpenClawPluginForServeURL(w, errW, resolvedURL); err != nil {
-			return fmt.Errorf("protect: configure OpenClaw integration: %w", err)
+			return "", fmt.Errorf("protect: configure OpenClaw integration: %w", err)
 		}
 	} else {
 		fmt.Fprintf(w, "✓ OpenClaw plugin v%s is installed and enabled\n", ocplugin.Version())
 		if err := ensureServeRunningForURL(w, errW, resolvedURL); err != nil {
-			return fmt.Errorf("protect: start Rampart policy service: %w", err)
+			return "", fmt.Errorf("protect: start Rampart policy service: %w", err)
 		}
 	}
 	bin, err := findOpenClawBinary()
 	if err != nil {
-		return fmt.Errorf("protect: find OpenClaw: %w", err)
+		return "", fmt.Errorf("protect: find OpenClaw: %w", err)
 	}
 	if err := configureOpenClawGuardMode(bin, resolvedURL, w, errW); err != nil {
-		return fmt.Errorf("protect: enable fail-closed OpenClaw guard mode: %w", err)
+		return "", fmt.Errorf("protect: enable fail-closed OpenClaw guard mode: %w", err)
 	}
-	fmt.Fprintln(w, "✓ Enabled fail-closed behavior when Rampart is unavailable")
-
-	if !opts.NoRestart {
-		if err := restartOpenClawGateway(); err != nil {
-			return fmt.Errorf("protect: restart OpenClaw gateway: %w", err)
-		}
-		fmt.Fprintln(w, "✓ Restarted the OpenClaw gateway")
-	} else {
-		fmt.Fprintln(w, "! Gateway restart skipped; restart OpenClaw before relying on the new boundary")
+	restartNote := ""
+	if opts.NoRestart {
+		restartNote = "; restart the OpenClaw gateway before relying on it"
+	} else if err := restartOpenClawGateway(); err != nil {
+		return "", fmt.Errorf("protect: restart OpenClaw gateway: %w", err)
 	}
-
 	if opts.NoVerify {
-		fmt.Fprintln(w, "\nRampart protection is configured. Behavioral verification was skipped.")
-		fmt.Fprintln(w, "Run `rampart verify openclaw` after the gateway is running.")
-		return nil
+		return "configured, verification skipped (run `rampart verify openclaw`)" + restartNote, nil
 	}
 
 	// The policy directory is hot-reloaded. A short delay also gives a freshly
@@ -371,16 +391,15 @@ func runProtectOpenClaw(cmd *cobra.Command, opts protectOpenClawOptions) error {
 	fmt.Fprintln(w)
 	printVerificationReport(w, report)
 	if report.Summary.Failed > 0 {
-		return exitCodeError{code: 1}
+		return "", exitCodeError{code: 1}
 	}
 	if report.Summary.Unverified > 0 {
-		return exitCodeError{code: 2}
+		return "", exitCodeError{code: 2}
 	}
 	if receiptErr != nil {
-		return fmt.Errorf("protect: persist assurance evidence: %w", receiptErr)
+		return "", fmt.Errorf("protect: persist assurance evidence: %w", receiptErr)
 	}
-	fmt.Fprintln(w, "\nRampart is actively protecting OpenClaw.")
-	return nil
+	return fmt.Sprintf("protected through its plugin, fail-closed (%d checks passed)%s", report.Summary.Passed, restartNote), nil
 }
 
 func openClawPluginCurrent(state openClawPluginState) bool {
@@ -392,24 +411,17 @@ func openClawPluginCurrent(state openClawPluginState) bool {
 	return ocplugin.Current(state.Dir)
 }
 
-func installManagedGuardPolicy() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve home: %w", err)
-	}
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	if err := os.MkdirAll(policyDir, 0o700); err != nil {
-		return "", fmt.Errorf("create policy directory: %w", err)
-	}
-	content, err := policies.Profile("guard")
-	if err != nil {
+// enableGuardPack turns on the built-in guard pack in policy-mode.yaml, after
+// moving aside copies of built-in profiles that older releases wrote. It
+// returns the active built-in policy for display.
+func enableGuardPack(w io.Writer) (string, error) {
+	if err := moveAsideBuiltInCopies(w, false); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(policyDir, "guard.yaml")
-	if err := atomicWritePrivateFile(dest, versionStampedPolicyContent(content)); err != nil {
+	if err := recordBuiltInPolicy("", "guard"); err != nil {
 		return "", err
 	}
-	return dest, nil
+	return describeBuiltInPolicy(), nil
 }
 
 func configureOpenClawGuardMode(openclawBin, serveURL string, w, errW io.Writer) error {
@@ -483,6 +495,19 @@ func normalizeOpenClawServeURL(raw string) (string, error) {
 		return "", fmt.Errorf("OpenClaw's native plugin accepts only a loopback Rampart service")
 	}
 	return trimmed, nil
+}
+
+func isLoopbackURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	host := parsed.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func atomicWritePrivateFile(path string, data []byte) error {

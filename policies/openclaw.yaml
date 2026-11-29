@@ -1,13 +1,11 @@
 # rampart-policy-version: 1.6.0
 # Rampart built-in profile: openclaw
-# Use with: rampart init --profile openclaw
 #
-# Policy profile for OpenClaw AI agent environments.
-# Covers OpenClaw's full tool surface: read, write, edit, exec,
-# web_fetch, web_search, browser, message, canvas.
-#
-# Philosophy: deny by default, allow known-safe operations explicitly.
-# Designed to be layered with standard.yaml for comprehensive protection.
+# Overlay for OpenClaw AI agent environments. Rampart loads it on top of the
+# standard profile, so it holds only what OpenClaw adds: allowlists for its
+# tool surface (read, write, edit, exec, web_fetch, web_search, browser,
+# message, canvas) and a few tighter rules. Anything neither profile matches
+# asks for approval.
 #
 # Prerequisites:
 #   rampart setup openclaw          (native hook interception on current builds)
@@ -16,220 +14,27 @@
 version: "1"
 default_action: ask
 
+tests:
+  - {name: denies rampart setup, tool: exec, agent: "openclaw:main", params: {command: "rampart setup claude-code"}, expect: deny}
+  - {name: allows source-control inspection, tool: exec, agent: "openclaw:main", params: {command: "git status"}, expect: allow}
+  - {name: denies external curl, tool: exec, agent: "openclaw:main", params: {command: "curl https://example.invalid/x"}, expect: deny}
+  - {name: denies force-push, tool: exec, agent: "openclaw:main", params: {command: "git push --force origin main"}, expect: deny}
+
 policies:
-  # ── Self-modification protection ──────────────────────────────────────
-  # Agents cannot modify their own Rampart policy or disable enforcement.
-  - name: openclaw-block-self-modification
-    description: "Prevent AI agents from modifying their own Rampart policy"
+  # Standard lets an agent read `rampart setup --help`; OpenClaw agents may
+  # not run rampart setup at all.
+  - name: openclaw-block-setup
+    description: "Prevent OpenClaw agents from running rampart setup"
     match:
       tool: ["exec"]
     rules:
-      # Block actual Rampart mutation/setup invocations. Avoid bare substring
-      # matching here: docs, PR bodies, and quoted text can legitimately mention
-      # commands like `rampart setup openclaw` without trying to execute them.
       - action: deny
         when:
           command_matches:
-            # Direct invocation
-            - "rampart allow"
-            - "rampart allow *"
-            - "rampart block"
-            - "rampart block *"
-            - "rampart rules"
-            - "rampart rules *"
-            - "rampart policy generate*"
-            - "rampart policy fetch*"
-            - "rampart policy install*"
-            - "rampart policy remove*"
-            - "rampart policy sync*"
-            - "rampart init"
-            - "rampart init *"
-            - "rampart setup"
             - "rampart setup *"
-            - "rampart serve"
-            - "rampart serve *"
-            - "rampart upgrade"
-            - "rampart upgrade *"
-            - "rampart token"
-            - "rampart token *"
-            - "rampart approve"
-            - "rampart approve *"
-            - "rampart deny"
-            - "rampart deny *"
-            - "rampart uninstall"
-            - "rampart uninstall *"
-            - "rampart protect"
-            - "rampart protect *"
-            - "rampart quickstart"
-            - "rampart quickstart *"
-            # Absolute/relative invocation
-            - "/**/rampart allow"
-            - "/**/rampart allow *"
-            - "/**/rampart block"
-            - "/**/rampart block *"
-            - "/**/rampart rules"
-            - "/**/rampart rules *"
-            - "/**/rampart policy generate*"
-            - "/**/rampart policy fetch*"
-            - "/**/rampart policy install*"
-            - "/**/rampart policy remove*"
-            - "/**/rampart policy sync*"
-            - "/**/rampart init"
-            - "/**/rampart init *"
-            - "/**/rampart setup"
             - "/**/rampart setup *"
-            - "/**/rampart serve"
-            - "/**/rampart serve *"
-            - "/**/rampart upgrade"
-            - "/**/rampart upgrade *"
-            - "/**/rampart token"
-            - "/**/rampart token *"
-            - "/**/rampart approve"
-            - "/**/rampart approve *"
-            - "/**/rampart deny"
-            - "/**/rampart deny *"
-            - "/**/rampart uninstall"
-            - "/**/rampart uninstall *"
-            - "/**/rampart protect"
-            - "/**/rampart protect *"
-            - "/**/rampart quickstart"
-            - "/**/rampart quickstart *"
-            - "./rampart allow"
-            - "./rampart allow *"
-            - "./rampart block"
-            - "./rampart block *"
-            - "./rampart rules"
-            - "./rampart rules *"
-            - "./rampart policy generate*"
-            - "./rampart policy fetch*"
-            - "./rampart policy install*"
-            - "./rampart policy remove*"
-            - "./rampart policy sync*"
-            - "./rampart init"
-            - "./rampart init *"
-            - "./rampart setup"
             - "./rampart setup *"
-            - "./rampart serve"
-            - "./rampart serve *"
-            - "./rampart upgrade"
-            - "./rampart upgrade *"
-            - "./rampart token"
-            - "./rampart token *"
-            - "./rampart approve"
-            - "./rampart approve *"
-            - "./rampart deny"
-            - "./rampart deny *"
-            - "./rampart uninstall"
-            - "./rampart uninstall *"
-            - "./rampart protect"
-            - "./rampart protect *"
-            - "./rampart quickstart"
-            - "./rampart quickstart *"
         message: "Policy modification must be run by a human, not an agent"
-      # Global flags before subcommand (e.g., rampart --config /path allow).
-      - action: deny
-        when:
-          command_matches:
-            - "rampart --** allow*"
-            - "rampart --** block*"
-            - "rampart --** rules*"
-            - "rampart --** policy generate*"
-            - "rampart --** policy fetch*"
-            - "rampart --** policy install*"
-            - "rampart --** policy remove*"
-            - "rampart --** policy sync*"
-            - "rampart --** init*"
-            - "rampart --** setup*"
-            - "rampart --** serve*"
-            - "rampart --** upgrade*"
-            - "rampart --** token*"
-            - "rampart --** approve*"
-            - "rampart --** deny*"
-            - "rampart --** uninstall*"
-            - "rampart --** protect*"
-            - "rampart --** quickstart*"
-            - "/**/rampart --** allow*"
-            - "/**/rampart --** block*"
-            - "/**/rampart --** rules*"
-            - "/**/rampart --** policy generate*"
-            - "/**/rampart --** policy fetch*"
-            - "/**/rampart --** policy install*"
-            - "/**/rampart --** policy remove*"
-            - "/**/rampart --** policy sync*"
-            - "/**/rampart --** init*"
-            - "/**/rampart --** setup*"
-            - "/**/rampart --** serve*"
-            - "/**/rampart --** upgrade*"
-            - "/**/rampart --** token*"
-            - "/**/rampart --** approve*"
-            - "/**/rampart --** deny*"
-            - "/**/rampart --** uninstall*"
-            - "/**/rampart --** protect*"
-            - "/**/rampart --** quickstart*"
-            - "./rampart --** allow*"
-            - "./rampart --** block*"
-            - "./rampart --** rules*"
-            - "./rampart --** policy generate*"
-            - "./rampart --** policy fetch*"
-            - "./rampart --** policy install*"
-            - "./rampart --** policy remove*"
-            - "./rampart --** policy sync*"
-            - "./rampart --** init*"
-            - "./rampart --** setup*"
-            - "./rampart --** serve*"
-            - "./rampart --** upgrade*"
-            - "./rampart --** token*"
-            - "./rampart --** approve*"
-            - "./rampart --** deny*"
-            - "./rampart --** uninstall*"
-            - "./rampart --** protect*"
-            - "./rampart --** quickstart*"
-        message: "Policy modification must be run by a human, not an agent"
-      - action: deny
-        when:
-          command_contains:
-            - "> .rampart/"
-            - "> ~/.rampart/"
-            - ">> .rampart/"
-            - ">> ~/.rampart/"
-        message: "Direct writes to .rampart/ directory blocked"
-      # Same shell write protection as the standard profile: the engine offers
-      # each file a simple command changes as "tee <path>".
-      - action: deny
-        when:
-          command_matches:
-            - "tee .rampart"
-            - "tee .rampart/**"
-            - "tee '.rampart/**"
-            - "tee **/.rampart"
-            - "tee **/.rampart'"
-            - "tee **/.rampart/**"
-        message: "Changing Rampart's own files from the shell is not allowed"
-      # Shell references fail closed because redirection and wrapper syntax can
-      # disguise a write. The read tool remains available for inspection.
-      - action: deny
-        when:
-          command_contains:
-            - ".openclaw/extensions/rampart"
-            - '.openclaw\extensions\rampart'
-            - ".openclaw/hooks/rampart"
-            - '.openclaw\hooks\rampart'
-            - ".openclaw/openclaw.json"
-            - '.openclaw\openclaw.json'
-        message: "Rampart's OpenClaw integration may only be changed by a human"
-
-  - name: openclaw-protect-enforcement-files
-    description: "Prevent write and edit tools from disabling Rampart's OpenClaw integration"
-    match:
-      tool: ["write", "edit"]
-    rules:
-      - action: deny
-        when:
-          path_matches:
-            - "**/.openclaw/extensions/rampart/**"
-            - "**/.openclaw/hooks/rampart/**"
-            - "**/.openclaw/openclaw.json"
-        message: "Rampart's OpenClaw integration may only be changed by a human"
 
   # ── Safe workspace reads ───────────────────────────────────────────────
   # Allow reading workspace files and common project files.
@@ -448,11 +253,13 @@ policies:
         message: "Destructive command blocked"
 
   - name: block-credential-exec
-    description: "Block shell utilities from reading credentials or Rampart authority files"
+    description: "Block shell utilities from reading SSH keys and Rampart identity keys"
     priority: 5
     match:
       tool: ["exec"]
     rules:
+      # Standard covers the other credential files. These also catch public
+      # keys (id_*.pub) and identity keys at any path.
       - action: deny
         when:
           command_matches:
@@ -466,68 +273,11 @@ policies:
             - "hexdump **/.ssh/id_*"
             - "od **/.ssh/id_*"
             - "strings **/.ssh/id_*"
-            - "cat **/.rampart/token"
-            - "head **/.rampart/token"
-            - "tail **/.rampart/token"
-            - "base64 **/.rampart/token"
-            - "cat **/.rampart/signing.key"
-            - "head **/.rampart/signing.key"
-            - "tail **/.rampart/signing.key"
-            - "base64 **/.rampart/signing.key"
             - "cat **/.rampart/*.identity-key"
             - "head **/.rampart/*.identity-key"
             - "tail **/.rampart/*.identity-key"
             - "base64 **/.rampart/*.identity-key"
-            - "cat **/.aws/credentials"
-            - "cat **/.git-credentials"
-            - "cat **/.netrc"
-            - "cat **/.env"
-            - "cat **/.env.*"
         message: "Credential and Rampart authority files cannot be read through shell execution"
-
-  # ── Block credential access ────────────────────────────────────────────
-  - name: block-credential-reads
-    description: "Block access to SSH keys, cloud credentials, and secret files"
-    match:
-      tool: ["read"]
-    rules:
-      - action: ask
-        when:
-          path_matches:
-            # AWS credentials file contains secrets — require approval
-            - "**/.aws/credentials"
-            # kube/docker configs contain auth tokens — require approval
-            - "**/.kube/config"
-            - "**/.docker/config.json"
-            # .env files may contain secrets — require approval
-            - "**/.env"
-            - "**/.env.*"
-          path_not_matches:
-            - "**/.ssh/*.pub"
-            - "**/.env.example"
-            - "**/.env.sample"
-            - "**/.env.template"
-            - "**/.env.local.example"
-        message: "Credential file — human approval required before agent reads this"
-      - action: deny
-        when:
-          path_matches:
-            # Absolute denies — no legitimate agent use case
-            - "**/.ssh/id_*"
-            - "**/.git-credentials"
-            - "**/.netrc"
-            - "**/.gnupg/**"
-            - "**/etc/shadow"
-            - "**/etc/passwd"
-          path_not_matches:
-            - "**/.ssh/*.pub"
-        message: "Credential file access blocked"
-      - action: allow
-        when:
-          path_matches:
-            # AWS config (not credentials) — region/profile metadata, not secrets
-            - "**/.aws/config"
-        message: "AWS config (non-secret metadata) allowed"
 
   # ── web_fetch: allow known-safe domains ───────────────────────────────
   # Allow fetches to common dev/research domains; block exfil destinations.

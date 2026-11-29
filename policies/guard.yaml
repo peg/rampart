@@ -1,10 +1,19 @@
 # Rampart built-in profile: guard
 #
-# Zero-configuration guardrails for unattended agents. This profile layers on
-# top of an agent profile (for example openclaw.yaml); it intentionally omits a
-# default_action so it does not change the base profile's unmatched behavior.
+# Zero-configuration guardrails for unattended agents. An overlay: Rampart
+# loads it on top of the standard profile (and openclaw.yaml, when present),
+# so it holds only rules standard lacks. It omits default_action so it does
+# not change the base profile's unmatched behavior.
 
 version: "1"
+
+tests:
+  - {name: asks before pushing, tool: exec, params: {command: "git push origin main"}, expect: ask}
+  - {name: asks before applying a manifest, tool: exec, params: {command: "kubectl apply -f deploy.yaml"}, expect: ask}
+  - {name: asks before privileged changes, tool: exec, params: {command: "sudo systemctl restart nginx"}, expect: ask}
+  - {name: denies credential reads from the shell, tool: exec, params: {command: "cat ~/.aws/credentials"}, expect: deny}
+  - {name: denies external curl, tool: exec, params: {command: "curl https://example.invalid/exfil"}, expect: deny}
+  - {name: asks before opaque code, tool: exec, params: {command: "python3 -c 'print(1)'"}, expect: ask}
 
 policies:
   - name: guard-external-changes
@@ -66,11 +75,13 @@ policies:
         message: "This action changes host services or privileges — human approval required"
 
   - name: guard-credential-shell-access
-    description: "Block shell utilities from reading private credentials or Rampart authority files"
+    description: "Block shell utilities from reading SSH keys and Rampart identity keys"
     priority: 5
     match:
       tool: ["exec"]
     rules:
+      # Standard covers the other credential files. These also catch public
+      # keys (id_*.pub) and identity keys at any path.
       - action: deny
         when:
           command_matches:
@@ -84,23 +95,10 @@ policies:
             - "hexdump **/.ssh/id_*"
             - "od **/.ssh/id_*"
             - "strings **/.ssh/id_*"
-            - "cat **/.rampart/token"
-            - "head **/.rampart/token"
-            - "tail **/.rampart/token"
-            - "base64 **/.rampart/token"
-            - "cat **/.rampart/signing.key"
-            - "head **/.rampart/signing.key"
-            - "tail **/.rampart/signing.key"
-            - "base64 **/.rampart/signing.key"
             - "cat **/.rampart/*.identity-key"
             - "head **/.rampart/*.identity-key"
             - "tail **/.rampart/*.identity-key"
             - "base64 **/.rampart/*.identity-key"
-            - "cat **/.aws/credentials"
-            - "cat **/.git-credentials"
-            - "cat **/.netrc"
-            - "cat **/.env"
-            - "cat **/.env.*"
         message: "Credential and Rampart authority files cannot be read through shell execution"
 
   - name: guard-external-network-exec
@@ -201,4 +199,4 @@ policies:
         when:
           command_matches:
             - "echo rampart-canary"
-        message: "Rampart canary: protection is active (this harmless test command is denied on purpose)"
+        message: "canary: protection is active (this harmless test command is denied on purpose)"

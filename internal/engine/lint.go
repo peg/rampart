@@ -83,6 +83,7 @@ var validConditionFields = map[string]bool{
 	"command_env_assignments": true,
 	"path_matches":            true,
 	"path_not_matches":        true,
+	"protected_target":        true,
 	"url_matches":             true,
 	"domain_matches":          true,
 	"response_matches":        true,

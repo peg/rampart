@@ -39,16 +39,28 @@ the appropriate `rampart setup <agent>` command, and explicit verification.
 
 ### `rampart launch`
 
-Protect and verify an agent, then start it on a local model. Fails closed:
-the agent is not started unless every safe canary passes. See
-[Local Models](../integrations/local-models.md).
+Check the model server answers, protect and verify an agent, then start it
+on a local model. Fails closed: the agent is not started unless the server
+replies and every safe canary passes. See [Local models](../integrations/local-models.md).
 
 ```bash
 rampart launch claude --model qwen3-coder   # via `ollama launch claude`
 rampart launch codex --model gpt-oss:20b    # via ollama, or `codex --oss -m` without it
 rampart launch opencode --model qwen3-coder # via `ollama launch opencode`
+rampart launch claude --base-url http://127.0.0.1:8080 --model local  # llama.cpp (LM Studio: :1234)
 rampart launch claude -- -p "hello"         # args after -- go to the agent
+rampart launch codex --no-sandbox           # skip the agent's own sandbox
 ```
+
+Launch also turns on the agent's own sandbox as a second wall. Claude Code
+gets its Bash sandbox (macOS, Linux and WSL2, not native Windows) with
+credential and browser folders unreadable. On Linux it needs `bubblewrap` and
+`socat`; launch stops and says so if they are missing. Claude Code exits if the
+sandbox can't
+start. Codex gets `--sandbox workspace-write`. Your own `--settings` (Claude
+Code) or `--sandbox` (Codex) after `--` takes precedence. On native Windows,
+running the agent as a separate local user is the way to keep it away from
+saved passwords and browser data.
 
 ### `rampart verify`
 
@@ -103,7 +115,7 @@ service build and dispatched tool actions also require separate evidence.
 
 ### `rampart setup claude-code`
 
-Install native hooks into Claude Code. Adds `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks to `~/.claude/settings.json` — no LD_PRELOAD or shim needed. Most users should run `rampart protect claude-code`, which also installs the managed policies and verifies the result.
+Install native hooks into Claude Code. Adds `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks to `~/.claude/settings.json`. Most users should run `rampart protect claude-code`, which also installs the managed policies and verifies the result.
 
 ```bash
 rampart setup claude-code           # Install hooks
@@ -167,7 +179,7 @@ rampart setup codex --remove          # Remove Rampart hooks
 Rampart writes wildcard `PreToolUse` and `PostToolUse` handlers to
 `$CODEX_HOME/hooks.json` (or `~/.codex/hooks.json`). Existing unrelated hooks
 remain in place. The generated definition includes POSIX and Windows commands,
-does not replace the `codex` executable, and requires no preload library.
+and does not replace the `codex` executable.
 
 ### `rampart setup gemini` (experimental)
 
@@ -224,32 +236,17 @@ hook with `failClosed: true`. The setup command does not write Cursor's project,
 team, enterprise, or Cloud Agent configuration. Use `rampart protect cursor`
 for the managed service, Guard policy, setup, and verification journey.
 
-### `rampart setup` (deprecated interactive wizard)
+### `rampart version`
 
-Auto-detects installed agents and guides you through setup. The bare wizard
-remains available throughout Rampart 1.x for compatibility, but is deprecated
-and planned for removal in 2.0. Use `rampart protect` for managed onboarding,
-service startup, and verification. Integration-specific `setup` subcommands
-remain supported for advanced operations.
+Print the version and the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
 
 ```bash
-rampart setup                # Deprecated compatibility wizard
-rampart setup --force        # Deprecated unattended compatibility path
+rampart version
 ```
 
-### `rampart upgrade`
+Run `rampart protect` once after upgrading to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved. Built-in profiles load from the binary, so they never go stale. If `rampart doctor` reports an unedited copy that an older release wrote to `~/.rampart/policies/`, `rampart upgrade --no-binary` moves it to `~/.rampart/policies/.old/` (`--dry-run` shows what would move); edited and custom policy files are never modified.
 
-Print the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
-
-```bash
-rampart upgrade                       # Show the upgrade command for this install
-rampart upgrade --no-binary           # Refresh unmodified built-in policy profiles
-rampart upgrade --no-binary --dry-run # Show which policy profiles would change
-```
-
-After upgrading, run `rampart upgrade --no-binary` to refresh unmodified built-in policy profiles in `~/.rampart/policies/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
-
-A custom `serve --background` launch is not a managed service; restart it with its original options and working directory using the [manual migration](../getting-started/upgrade.md#custom-background-services-manual-migration).
+A custom `serve --background` launch is not a managed service; restart it with its original options and working directory.
 
 ### `rampart uninstall`
 
@@ -282,8 +279,10 @@ echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | rampart hook
 
 **Policy resolution.** A hook runs in whatever directory the agent is working
 in, so it does not take its baseline policy from that directory. The baseline
-is an explicit `--config` if you pass one, otherwise the embedded standard
-profile. Policies in `~/.rampart/policies/` (or `--config-dir`) are added to the
+is an explicit `--config` if you pass one, otherwise the built-in profiles
+selected in `~/.rampart/policy-mode.yaml` (a mode plus any packs, such as the
+`guard` pack `protect` turns on; `standard` when the file is missing). Built-in
+profiles load from the binary. Policies in `~/.rampart/policies/` (or `--config-dir`) are added to the
 baseline, which wins when both define a policy with the same name. A
 `rampart.yaml` found in the working directory is layered on top as a project
 policy: it can add restrictions, and it cannot relax the baseline or change
@@ -304,13 +303,12 @@ rampart serve --addr 127.0.0.1             # Bind to localhost only
 rampart serve --port 8080                  # Custom port
 rampart serve --config policy.yaml         # Custom policy
 rampart serve --audit-dir /var/log/rampart # Custom audit log directory
-rampart serve --tls-auto                   # HTTPS with auto-generated self-signed cert
-rampart serve --tls-cert cert.pem --tls-key key.pem  # HTTPS with your own cert
+rampart serve --public-url https://box.tailnet.ts.net  # Reached via tailscale serve or a tunnel
 ```
 
 `--addr` takes a bare IP address (e.g. `127.0.0.1`, `0.0.0.0`, `::1`). Defaults to `127.0.0.1` (localhost only) — use `--addr 0.0.0.0` to listen on all interfaces. `--audit-dir` sets the directory for audit log output (defaults to `~/.rampart/audit/`).
 
-`--tls-auto` generates a self-signed ECDSA P-256 certificate (1-year validity) and stores it in `~/.rampart/tls/`. A truncated SHA-256 fingerprint is printed on startup. `--tls-cert` and `--tls-key` must be used together and are mutually exclusive with `--tls-auto`.
+Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address. `serve` only answers requests whose Host is loopback or the `--public-url` host. See [Approvals](../features/approvals.md).
 
 #### Diagnostic log retention
 
@@ -345,21 +343,6 @@ rampart wrap --mode monitor -- agent            # Audit only
 rampart wrap --config policy.yaml -- agent      # Custom policy
 ```
 
-### `rampart preload`
-
-Add exec-family interception to supported dynamically linked processes via
-`LD_PRELOAD` or `DYLD_INSERT_LIBRARIES`.
-
-Current release archives and Homebrew packages contain the CLI only. Build the
-matching native library from a Rampart source checkout with
-`make -C preload install` before using this command.
-
-```bash
-rampart preload -- your-agent                   # Enforce mode
-rampart preload --mode monitor -- agent         # Audit only
-rampart preload --debug -- agent                # Debug to stderr
-```
-
 ### `rampart mcp`
 
 Proxy MCP servers with policy enforcement.
@@ -367,33 +350,18 @@ Proxy MCP servers with policy enforcement.
 ```bash
 rampart mcp -- npx @mcp/server-fs .             # Enforce mode
 rampart mcp --mode monitor -- server            # Audit only
-rampart mcp scan -- <server>                     # Disabled; exits 1 with migration guidance
 ```
 
 ### `rampart init`
 
-Initialize a policy file.
+Write a starter `rampart.yaml` and record the chosen built-in profile in
+`~/.rampart/policy-mode.yaml`, as the mode or as a pack on top of it.
 
 ```bash
 rampart init                          # Standard profile
-rampart init --profile paranoid       # Paranoid profile
-rampart init --profile yolo           # Yolo profile
-rampart init --profile mcp-server     # Static MCP starter policy
-rampart init --detect                 # Auto-detect environment
+rampart init --profile strict         # Strict profile
+rampart init --profile monitor        # Log everything, block nothing
 ```
-
-### `rampart init --from-audit`
-
-Generate policy YAML from audit logs. Observe what your agent does in monitor mode, then generate allow rules to match the observed behavior.
-
-```bash
-rampart init --from-audit ~/.rampart/audit/audit.jsonl          # Generate from audit log
-rampart init --from-audit ~/.rampart/audit/ --since 24h         # Last 24 hours only
-rampart init --from-audit ~/.rampart/audit/ --dry-run           # Preview without writing
-rampart init --from-audit ~/.rampart/audit/ --output policy.yaml  # Custom output path
-```
-
-Only allowed events are used for rule generation — denied events represent behavior you don't want to codify. The history must pass hash verification first; `--allow-unverified` skips that and marks the generated policy.
 
 ## Service Management
 
@@ -473,7 +441,7 @@ If the plugin is missing or the OpenClaw version is too old:
 
 ### `rampart status`
 
-Quick dashboard showing configured agents, the strongest current verification
+Summary of configured agents, the strongest current verification
 evidence, policy-service mode, and today's event counts.
 
 ```bash
@@ -498,17 +466,6 @@ still operate without a service; this field does not infer each hook's mode.
 The separate `default_action` describes local policy configuration. An
 allow-by-default policy can actively deny matching requests and does not imply
 monitor mode.
-
-### `rampart inventory`
-
-Local observability snapshot for automation and debugging.
-
-Use `--json` for a stable machine-readable contract (`rampart.inventory.v1`) that includes protected agents, policy file load status, audit footprint, and local `rampart serve` reachability.
-
-```bash
-rampart inventory
-rampart inventory --json
-```
 
 ### `rampart test`
 
@@ -577,77 +534,18 @@ Exit code 0 if all tests pass, 1 if any fail. Designed for CI pipelines.
 
 ### `rampart log`
 
-Pretty-print recent audit events.
+Print recent audit events, search them, follow them, or verify the hash chain.
 
 ```bash
 rampart log                   # Last 20 events
 rampart log -n 50             # Last 50
 rampart log --deny            # Only denies
 rampart log --today           # Today only
+rampart log kubectl           # Search every audit file for a term
+rampart log --follow          # Stream new events
 rampart log --json            # Raw JSON output
-```
-
-### `rampart watch`
-
-Live terminal dashboard showing decisions in real time.
-
-```bash
-rampart watch
-```
-
-### `rampart report`
-
-Generate an HTML audit report.
-
-```bash
-rampart report
-```
-
-## Audit
-
-### `rampart audit tail`
-
-View recent audit events.
-
-```bash
-rampart audit tail                    # Last events
-rampart audit tail --follow           # Stream live
-```
-
-### `rampart audit verify`
-
-Check hash chain integrity.
-
-```bash
-rampart audit verify
-```
-
-### `rampart audit stats`
-
-Show decision breakdown.
-
-```bash
-rampart audit stats
-```
-
-### `rampart audit search`
-
-Query the audit trail.
-
-```bash
-rampart audit search <query>                     # Search events by text
-rampart audit search --tool exec --decision deny # Search with filters
-rampart audit search --agent claude-code "cmd"   # Search by agent
-```
-
-### `rampart audit replay`
-
-Replay audit events with timing.
-
-```bash
-rampart audit replay                  # Replay with original timing
-rampart audit replay --speed 2.0      # Replay at 2x speed  
-rampart audit replay --speed 0        # Replay instantly (no delays)
+rampart log verify            # Check hash chain integrity
+rampart log verify --since 2026-03-20
 ```
 
 ## Policy Customization
@@ -690,37 +588,25 @@ rampart rules --project                        # List only project rules
 rampart rules --json                           # JSON output for scripting
 rampart rules remove 1                         # Remove rule by index
 rampart rules reset                            # Remove all override rules
+rampart rules reset --yes                      # Skip confirmation
 ```
-
-### `rampart policy generate preset`
-
-Generate a policy from a preset template.
-
-```bash
-rampart policy generate preset                         # Interactive wizard
-rampart policy generate preset --preset coding-agent   # Select preset
-rampart policy generate preset --preset ci-agent --dest .rampart/policy.yaml
-rampart policy generate preset --preset devops-agent --print   # Print to stdout
-```
-
-Available presets:
-
-| Preset | Description |
-|--------|-------------|
-| `coding-agent` | File edits, git, build tools, block credentials |
-| `research-agent` | Web fetch, file read, no writes |
-| `ci-agent` | Build/test only, no network, no secrets |
-| `devops-agent` | Docker, kubectl, ssh (with approval) |
 
 ## Policy Inspection
 
-### `rampart policy check`
+### `rampart policy check [file]`
 
-Validate YAML policy files.
+With no file, load the active policy configuration and report whether it is
+valid. With a file, lint it for errors, warnings, and suggestions: invalid YAML
+syntax, unknown action/condition values (with typo suggestions), rules with no
+conditions, excessive glob depth, common field confusion, shadowed rules, and
+missing `default_action`.
 
 ```bash
 rampart policy check
+rampart policy check ~/.rampart/policies/user-overrides.yaml
 ```
+
+Exit code `1` if errors are found; `0` if only warnings or info.
 
 ### `rampart policy explain`
 
@@ -732,38 +618,16 @@ rampart policy explain --tool exec --agent openclaw --session discord/direct/mai
 rampart policy explain --config ~/.rampart/policies/user-overrides.yaml "sudo true"
 ```
 
-### `rampart policy test`
-
-Alias for `rampart test`. Evaluate one command, or run a YAML test suite against
-your policies.
-
-```bash
-rampart policy test "rm -rf /"
-rampart policy test tests.yaml
-rampart policy test --run "blocks-*" --verbose tests.yaml
-```
-
 ## Policy Management
 
-Commands for linting, discovering, and managing policy profiles.
-
-### `rampart policy lint <file>`
-
-Lint a policy YAML file for errors, warnings, and suggestions. Checks for invalid YAML syntax, unknown action/condition values (with typo suggestions), rules with no conditions, excessive glob depth, common field confusion, shadowed rules, and missing `default_action`.
-
-```bash
-rampart policy lint policy.yaml
-rampart policy lint ~/.rampart/policies/user-overrides.yaml
-```
-
-Exit code `1` if errors are found; `0` if only warnings or info.
+Commands for discovering and managing policy profiles.
 
 ### `rampart policy list`
 
-List the built-in policy profiles.
+List the built-in policy profiles and packs.
 
 ```bash
-rampart policy list                    # List built-in profiles
+rampart policy list                    # List built-in profiles and packs
 rampart policy list --extended         # Show SOURCE and INSTALLED columns
 rampart policy list --json             # JSON output
 ```
@@ -775,35 +639,44 @@ rampart policy list --json             # JSON output
 
 ### `rampart policy show <name>`
 
-Print the full YAML of a built-in profile without installing it.
+Print the full YAML of a built-in profile or pack.
 
 ```bash
 rampart policy show standard
-rampart policy show paranoid
+rampart policy show strict
+```
+
+### `rampart policy add <pack>`
+
+Add a built-in pack (for example `docker`, `kubernetes`, `terraform`) on top of
+your mode. The pack is recorded in `~/.rampart/policy-mode.yaml` and loads from
+the binary; no file is copied. Packs only add rules.
+
+```bash
+rampart policy add kubernetes
 ```
 
 ### `rampart policy remove <name>`
 
-Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `paranoid`, `yolo`, etc.) cannot be removed.
+Remove a pack from `~/.rampart/policy-mode.yaml`, or a policy file from
+`~/.rampart/policies/`. The modes (`standard`, `strict`, `monitor`) cannot be
+removed.
 
 ```bash
+rampart policy remove kubernetes
 rampart policy remove my-policy
-```
-
-### `rampart pending`
-
-List commands waiting for human approval.
-
-```bash
-rampart pending
 ```
 
 ### `rampart approve`
 
-Approve a pending command.
+List commands waiting for human approval, or approve one. With no ID it lists
+them, and approves the request if exactly one is pending.
 
 ```bash
-rampart approve <id>
+rampart approve             # list (approves the only pending request)
+rampart approve --list      # list only
+rampart approve --details   # list with the complete redacted actions
+rampart approve <id>        # a unique ID prefix is enough
 ```
 
 ### `rampart deny`
@@ -814,80 +687,28 @@ Deny a pending command.
 rampart deny <id>
 ```
 
-## Token
+## Tokens
 
-### `rampart token`
+`rampart token` is hidden from help: `serve` prints the approvals link with the
+admin token in it. `rampart token` prints the admin bearer token, and
+`rampart token --help` lists the subcommands for rotating it and for
+per-agent tokens.
 
-Top-level command for managing authentication tokens. Without a subcommand, shows help. Use `rampart token show` to print the current admin token.
+## Runtime config
 
-### `rampart token show`
+Commands find the local service in this order: flag (`--serve-url`),
+environment (`RAMPART_URL`, `RAMPART_SERVE_URL`, `RAMPART_API`),
+`~/.rampart/config.yaml`, then `http://127.0.0.1:9090`.
 
-Print the current admin bearer token (read from `~/.rampart/token`).
-
-```bash
-rampart token show
+```yaml
+# ~/.rampart/config.yaml
+url: http://127.0.0.1:9090
 ```
 
-### `rampart token rotate`
+Every command that talks to the service takes `--serve-url`, and every
+command that asks for confirmation takes `--yes` (`-y`). Older spellings
+(`--api`, and `--force` on `rules remove`, `rules reset` and `token rotate`)
+still work as hidden aliases.
 
-Generate and persist a new admin bearer token. Prompts for confirmation unless `--force` is given.
-
-```bash
-rampart token rotate
-rampart token rotate --force
-```
-
-## Token Management
-
-Per-agent tokens let you issue scoped tokens for individual agents with different policy enforcement levels. Agent tokens are `eval`-only by default — they can submit tool calls but cannot approve requests or modify policies.
-
-### `rampart token create`
-
-Create a new per-agent token. The full token is printed once at creation — save it, as it cannot be retrieved later.
-
-```bash
-rampart token create --agent codex
-rampart token create --agent codex --policy paranoid --note "CI pipeline"
-rampart token create --agent claude-code --expires 30d
-rampart token create --agent admin-bot --scope eval --scope admin
-rampart token create --agent codex --json
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--agent` | _(required)_ | Agent name (e.g., `codex`, `claude-code`, `openclaw`) |
-| `--policy` | _(global)_ | Policy profile to apply (e.g., `paranoid`, `standard`) |
-| `--note` | _(none)_ | Human-readable note |
-| `--scope` | `eval` | Token scopes: `eval`, `admin` (repeatable) |
-| `--expires` | _(never)_ | Token expiry duration (e.g., `24h`, `7d`, `30d`) |
-| `--json` | `false` | Output as JSON |
-
-### `rampart token list`
-
-List all per-agent tokens. Token values are masked — only the ID prefix is shown.
-
-```bash
-rampart token list
-rampart token list --json
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--json` | `false` | Output as JSON |
-
-### `rampart token revoke <token-id-or-prefix>`
-
-Revoke a per-agent token by its ID or ID prefix. Revoked tokens are rejected immediately by the proxy.
-
-```bash
-rampart token revoke abc123
-rampart token revoke abc                  # Revoke by prefix (must be unambiguous)
-```
-
-### `rampart token info <token-id-or-prefix>`
-
-Show full details for a per-agent token.
-
-```bash
-rampart token info abc123
-```
+`serve_url` is an older alias for `url`. `api` overrides only the
+approval and control API, and is rarely needed.

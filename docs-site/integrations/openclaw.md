@@ -15,8 +15,7 @@ The recommended managed path is fail closed: if the Rampart policy service is un
     - **OpenClaw >= 2026.5.2**: Recommended current path. Supports explicit plugin startup activation plus first-class plugin approvals on the shared `/approve` / native approval path.
     - **OpenClaw 2026.4.29 - 2026.5.1**: Supported for native plugin startup/interception; plugin approval delivery was not the launch baseline.
     - **OpenClaw 2026.3.28 - 2026.4.28**: Native plugin works for tool enforcement, but Rampart's polished approval path is supported on newer OpenClaw builds.
-    - **OpenClaw < 2026.3.28**: Legacy shim + bridge — exec-only coverage, requires re-patching after upgrades.
-    - Published support claims are tied to the evidence in Rampart's [integration assurance manifest](https://github.com/peg/rampart/blob/main/assurance/integrations.yaml).
+    - **OpenClaw < 2026.3.28**: Legacy shell shim — exec-only coverage. Upgrade OpenClaw.
 
     `rampart protect openclaw` uses the native plugin on current supported OpenClaw versions. `rampart setup openclaw` remains available for advanced and legacy configurations.
 
@@ -165,17 +164,18 @@ plugin can redact a completed tool response before the model receives it.
 
 ## The `openclaw.yaml` profile
 
-The default profile installed by `rampart protect openclaw` (and by advanced
-manual setup). Key behaviors:
+The pack `rampart protect openclaw` turns on in `~/.rampart/policy-mode.yaml`.
+It is an overlay: Rampart loads the standard profile and adds these
+rules on top. Key behaviors:
 
 - **`default_action: ask`** — any tool call not matched by an explicit rule surfaces for human approval (no silent failures)
 - **Safe exec commands allowed** — `go build`, `npm install`, `git commit`, `docker build`, etc.
 - **Dangerous exec requires approval** — `sudo`, `docker run --privileged`, `kubectl delete`, force-push blocked
-- **Credential reads require approval** — `.env`, `.kube/config`, `.aws/credentials` ask before reading; SSH keys hard-denied
+- **Credential reads denied** — the standard rules deny `.env`, `.kube/config`, `.aws/credentials` and SSH keys
 - **External curl/wget blocked** — use `web_fetch` tool instead (which is policy-aware)
 - **Subagent depth guard** — subagents cannot spawn further agents
 
-Install manually:
+Turn it on without `protect`:
 
 ```bash
 rampart init --profile openclaw
@@ -240,12 +240,12 @@ Use `rampart doctor` for the broader installation health report. Expected output
 ```
 ✓ rampart serve: running (pid 12345)
 ✓ OpenClaw plugin: installed (before_tool_call hook active)
-✓ Policy: openclaw.yaml loaded (N rules, default: ask)
+✓ Policy: built-in standard + guard + openclaw (embedded)
 ✓ Approval path: native OpenClaw UI active
 ```
 
-See the [support matrix](../getting-started/support-matrix.md#degraded-behavior-notes)
-for service failure defaults and the limits of each verification level.
+When the Rampart service is unavailable, managed OpenClaw protection blocks
+tool calls (its `failOpenTools` list is empty).
 
 Or check plugin status directly:
 
@@ -284,15 +284,13 @@ rampart protect openclaw   # installs, restarts, and verifies the managed guard
 rampart log --deny   # recent denials
 ```
 
-## Legacy: shim + bridge (OpenClaw < 2026.3.28)
+## Legacy: shell shim (OpenClaw < 2026.3.28)
 
-If you're on an older OpenClaw version, `rampart setup openclaw` falls back to:
-
-1. Shell shim (exec interception via `SHELL` env override)
-2. OpenClaw gateway bridge (WebSocket, exec-only coverage)
-3. Dist patches for file tools (fragile, re-run after OpenClaw upgrades)
-
-Upgrade OpenClaw to get the native plugin and avoid the upgrade fragility.
+On older OpenClaw versions, `rampart setup openclaw --shim-only` installs a
+shell shim (exec interception via a `SHELL` override), and `--patch-tools` also
+patches the file tools (re-run after OpenClaw upgrades). The old gateway bridge
+was removed; upgrade OpenClaw and run `rampart setup openclaw` to get the
+native plugin and its approvals.
 
 ## Uninstall
 

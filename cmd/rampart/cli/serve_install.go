@@ -14,17 +14,22 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	texttemplate "text/template"
+	"time"
+	"unicode/utf16"
 
 	"github.com/peg/rampart/internal/filetxn"
 	"github.com/spf13/cobra"
@@ -34,8 +39,11 @@ const plistLabel = "sh.rampart.serve"
 
 const maxServiceStateFileBytes = 1 << 20
 
-var plistTmpl = htmltemplate.Must(htmltemplate.New("plist").Parse(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+// html/template escapes a leading "<?xml" to "&lt;?xml", so the XML
+// declarations are written outside the templates.
+const plistDecl = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
+
+var plistTmpl = htmltemplate.Must(htmltemplate.New("plist").Parse(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -397,6 +405,7 @@ func stableServiceBinary(binary string) string {
 // generatePlist returns the plist XML as a string.
 func generatePlist(cfg serviceConfig) (string, error) {
 	var b strings.Builder
+	b.WriteString(plistDecl)
 	if err := plistTmpl.Execute(&b, cfg); err != nil {
 		return "", err
 	}
@@ -410,6 +419,170 @@ func generateSystemdUnit(cfg serviceConfig) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+const windowsTaskName = `Rampart\Serve`
+
+// windowsTaskTmpl registers a logon task for the current user only. A
+// per-user LogonTrigger needs no elevation, unlike `schtasks /SC ONLOGON`,
+// which defaults to an all-users trigger. The XML also lifts the schtasks
+// defaults that would skip the task on battery power or kill it after 72h.
+var windowsTaskTmpl = htmltemplate.Must(htmltemplate.New("task").Parse(`<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Rampart approval server</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{{.User}}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{{.User}}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{{.Binary}}</Command><Arguments>{{.Arguments}}</Arguments><WorkingDirectory>{{.WorkDir}}</WorkingDirectory></Exec></Actions>
+</Task>
+`))
+
+// windowsCommandLine joins args with the quoting rules Go's Windows argv
+// parser reverses, so paths with spaces survive Task Scheduler.
+func windowsCommandLine(args []string) string {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		if arg != "" && !strings.ContainsAny(arg, " \t\"") {
+			quoted[i] = arg
+			continue
+		}
+		var b strings.Builder
+		b.WriteByte('"')
+		slashes := 0
+		for _, r := range arg {
+			switch r {
+			case '\\':
+				slashes++
+				continue
+			case '"':
+				b.WriteString(strings.Repeat(`\`, 2*slashes+1))
+			default:
+				b.WriteString(strings.Repeat(`\`, slashes))
+			}
+			slashes = 0
+			b.WriteRune(r)
+		}
+		b.WriteString(strings.Repeat(`\`, 2*slashes))
+		b.WriteByte('"')
+		quoted[i] = b.String()
+	}
+	return strings.Join(quoted, " ")
+}
+
+// generateWindowsTask returns the task XML as UTF-16LE with a BOM, the
+// encoding schtasks /XML reliably accepts. The task runs `serve --background`
+// so the long-lived server is detached (no console window); the short-lived
+// launcher may flash a console briefly at logon.
+func generateWindowsTask(cfg serviceConfig, user string) ([]byte, error) {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-16"?>` + "\n")
+	err := windowsTaskTmpl.Execute(&b, map[string]string{
+		"User":      user,
+		"Binary":    cfg.Binary,
+		"Arguments": windowsCommandLine(append([]string{"serve", "--background"}, cfg.Args...)),
+		// Not the home folder: serve's default ./rampart.yaml would pick up
+		// a stray ~/rampart.yaml there.
+		"WorkDir": filepath.Join(cfg.HomeDir, ".rampart"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(b.String())) {
+		out = append(out, byte(u), byte(u>>8))
+	}
+	return out, nil
+}
+
+func installWindows(cmd *cobra.Command, cfg serviceConfig, force, generated bool, port int, runner commandRunner) error {
+	// Keep an existing task only while its server answers and its token is
+	// on disk. Otherwise it is stale (for example ~/.rampart was deleted), and
+	// launch and protect, which install when serve is down, must repair it.
+	if !force && !generated && windowsServeAnswering(port) && runner("schtasks.exe", "/Query", "/TN", windowsTaskName).Run() == nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Service already installed as scheduled task %s\nUse --force to overwrite.\n", windowsTaskName)
+		return nil
+	}
+	user := os.Getenv("USERNAME")
+	if domain := os.Getenv("USERDOMAIN"); domain != "" && user != "" {
+		user = domain + `\` + user
+	}
+	if user == "" {
+		return fmt.Errorf("resolve current Windows user: USERNAME is not set")
+	}
+	content, err := generateWindowsTask(cfg, user)
+	if err != nil {
+		return fmt.Errorf("generate scheduled task: %w", err)
+	}
+	dir := filepath.Join(cfg.HomeDir, ".rampart")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	xmlFile, err := os.CreateTemp(dir, "serve-task-*.xml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(xmlFile.Name())
+	_, err = xmlFile.Write(content)
+	if closeErr := xmlFile.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("write scheduled task: %w", err)
+	}
+	// serve reads the persisted token at startup; the task carries no secret.
+	if err := persistToken(cfg.Token); err != nil {
+		return fmt.Errorf("persist service token: %w", err)
+	}
+	if out, err := runner("schtasks.exe", "/Create", "/TN", windowsTaskName, "/XML", xmlFile.Name(), "/F").CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks /Create: %w\n%s", err, out)
+	}
+	// Replace any running fallback so the new server uses the persisted token.
+	if err := stopBackgroundServe(io.Discard, true); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Could not stop background Rampart fallback: %v\n", err)
+	}
+	// IgnoreNew drops a /Run while an earlier instance is still starting.
+	_ = runner("schtasks.exe", "/End", "/TN", windowsTaskName).Run()
+	if out, err := runner("schtasks.exe", "/Run", "/TN", windowsTaskName).CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks /Run: %w\n%s", err, out)
+	}
+	if !windowsServeReady(cmd.Context(), port) {
+		return fmt.Errorf("scheduled task %s started but rampart serve is not answering on port %d; see %s", windowsTaskName, port, filepath.Join(dir, "serve.log"))
+	}
+	printSuccess(cmd, cfg.Token, generated, port, "Task Scheduler "+windowsTaskName)
+	return nil
+}
+
+// windowsServeReady waits up to 15s for serve to answer. A variable so tests
+// can skip the network.
+var windowsServeReady = func(ctx context.Context, port int) bool {
+	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if isRampartHealthReady(ctx, rampartHTTPClient, url) {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsServeAnswering probes serve once. A variable so tests can skip the
+// network.
+var windowsServeAnswering = func(port int) bool {
+	return isSetupServeReachableAt(fmt.Sprintf("http://127.0.0.1:%d", port))
+}
+
+// removeWindowsServeTask deletes the logon task if it exists.
+func removeWindowsServeTask(runner commandRunner) (bool, error) {
+	if runner("schtasks.exe", "/Query", "/TN", windowsTaskName).Run() != nil {
+		return false, nil
+	}
+	if out, err := runner("schtasks.exe", "/Delete", "/TN", windowsTaskName, "/F").CombinedOutput(); err != nil {
+		return false, fmt.Errorf("schtasks /Delete: %w\n%s", err, out)
+	}
+	return true, nil
 }
 
 func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command {
@@ -431,12 +604,6 @@ func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command 
 		Use:   "install",
 		Short: "Install rampart serve as a system service",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS == "windows" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Windows service installation is not supported.")
-				fmt.Fprintln(cmd.ErrOrStderr(), "Use 'rampart serve --background' for this login, or Task Scheduler/NSSM for automatic startup.")
-				return nil
-			}
-
 			binary, err := os.Executable()
 			if err != nil {
 				return fmt.Errorf("find rampart binary: %w", err)
@@ -454,7 +621,7 @@ func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command 
 			// standard policy automatically — no warning needed.
 			if opts.configPath != "" && opts.configPath != "rampart.yaml" {
 				if _, err := os.Stat(opts.configPath); os.IsNotExist(err) {
-					fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Warning: policy file not found: %s\n   The service may fail to start. Run `rampart init --detect` to create one.\n\n", opts.configPath)
+					fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Warning: policy file not found: %s\n   The service may fail to start. Run `rampart protect` to set up the default policy.\n\n", opts.configPath)
 				}
 			}
 
@@ -480,6 +647,8 @@ func newServeInstallCmd(opts *rootOptions, runner commandRunner) *cobra.Command 
 				return installDarwin(cmd, cfg, force, generated, port, runner)
 			case "linux":
 				return installLinux(cmd, cfg, force, generated, port, runner)
+			case "windows":
+				return installWindows(cmd, cfg, force, generated, port, runner)
 			default:
 				fmt.Fprintf(cmd.ErrOrStderr(), "Unsupported platform: %s. Run `rampart serve` manually.\n", runtime.GOOS)
 				return nil
@@ -771,11 +940,12 @@ func printSuccess(cmd *cobra.Command, token string, generated bool, port int, pa
 		interactive = isTerminal(file)
 	}
 	fmt.Fprintf(w, "\n✅ Rampart service installed: %s\n", path)
-	fmt.Fprintf(w, "   Dashboard: http://localhost:%d/dashboard/\n", port)
 	if interactive {
+		fmt.Fprintf(w, "   Approvals: http://localhost:%d/approvals#token=%s\n", port, url.QueryEscape(token))
 		fmt.Fprintf(w, "   Token:     %s\n", token)
 		fmt.Fprintf(w, "   (token also saved to ~/.rampart/token — hooks read it automatically)\n")
 	} else {
+		fmt.Fprintf(w, "   Approvals: http://localhost:%d/approvals\n", port)
 		fmt.Fprintln(w, "   Token:     saved to ~/.rampart/token")
 	}
 	if generated && interactive {

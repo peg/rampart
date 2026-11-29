@@ -13,7 +13,7 @@ import (
 	"github.com/peg/rampart/internal/token"
 )
 
-func TestExtractBearerTokenRestrictsQueryAuthenticationToSSE(t *testing.T) {
+func TestExtractBearerTokenIgnoresQueryString(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
@@ -23,9 +23,8 @@ func TestExtractBearerTokenRestrictsQueryAuthenticationToSSE(t *testing.T) {
 	}{
 		{name: "header on API", method: http.MethodPost, path: "/v1/tool/exec?token=query", header: "Bearer header", want: "header"},
 		{name: "query rejected on API", method: http.MethodGet, path: "/v1/approvals?token=query", want: ""},
-		{name: "query accepted on SSE", method: http.MethodGet, path: "/v1/events/stream?token=query", want: "query"},
-		{name: "query accepted on SSE probe", method: http.MethodHead, path: "/v1/events/stream?token=query", want: "query"},
-		{name: "query rejected for SSE mutation", method: http.MethodPost, path: "/v1/events/stream?token=query", want: ""},
+		{name: "query rejected on former SSE route", method: http.MethodGet, path: "/v1/events/stream?token=query", want: ""},
+		{name: "query rejected on audit events", method: http.MethodGet, path: "/v1/audit/events?token=query", want: ""},
 	}
 
 	for _, tt := range tests {
@@ -36,41 +35,6 @@ func TestExtractBearerTokenRestrictsQueryAuthenticationToSSE(t *testing.T) {
 			}
 			if got := extractBearerToken(req); got != tt.want {
 				t.Fatalf("extractBearerToken() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestMetricsRequireAdminScope(t *testing.T) {
-	store, err := token.NewStore(filepath.Join(t.TempDir(), "tokens.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	agentToken, _, err := store.Create("codex", "", "", []string{token.ScopeEval}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := New(nil, nil, WithToken("admin-token"), WithTokenStore(store), WithMetrics(true))
-	handler := srv.handler()
-
-	for _, tt := range []struct {
-		name   string
-		token  string
-		status int
-	}{
-		{name: "missing", status: http.StatusUnauthorized},
-		{name: "agent scoped", token: agentToken, status: http.StatusForbidden},
-		{name: "admin", token: "admin-token", status: http.StatusOK},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-			if tt.token != "" {
-				req.Header.Set("Authorization", "Bearer "+tt.token)
-			}
-			rr := httptest.NewRecorder()
-			handler.ServeHTTP(rr, req)
-			if rr.Code != tt.status {
-				t.Fatalf("status = %d, want %d", rr.Code, tt.status)
 			}
 		})
 	}

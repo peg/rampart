@@ -1,14 +1,22 @@
 #!/usr/bin/env pwsh
 # Rampart Windows Installer
 # Usage: irm https://rampart.sh/install.ps1 | iex
+#        $env:RAMPART_VERSION = "v1.6.0"; irm https://rampart.sh/install.ps1 | iex
+#        .\install.ps1 -Version v1.6.0
 #
-# This script downloads the latest Rampart release, installs it to ~/.rampart/bin,
-# and adds it to your PATH. No admin rights required.
+# This script downloads the latest Rampart release (or the release named by
+# -Version / RAMPART_VERSION), installs it to ~/.rampart/bin, and adds it to
+# your PATH. No admin rights required.
+#
+# docs/install.ps1 (served at https://rampart.sh/install.ps1) must stay
+# byte-for-byte identical to this file; CI checks it.
 
 #requires -Version 5.1
 
 [CmdletBinding()]
 param(
+    # Release tag to install, e.g. v1.6.0. Defaults to the latest release.
+    [string]$Version = $env:RAMPART_VERSION,
     # Compatibility no-op retained for existing automation. The installer no
     # longer prompts to modify agent configuration; run `rampart protect`
     # explicitly after installation.
@@ -80,6 +88,17 @@ function Test-StrictReleaseVersion($value) {
         $pattern,
         [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
     )
+}
+
+function Get-ReleaseApiUrl($requestedVersion) {
+    if ([string]::IsNullOrWhiteSpace($requestedVersion)) {
+        return "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest"
+    }
+    if (-not $requestedVersion.StartsWith("v")) { $requestedVersion = "v$requestedVersion" }
+    if (-not (Test-StrictReleaseVersion $requestedVersion)) {
+        throw "Invalid release version: $requestedVersion. Expected a tag such as v1.6.0 or v1.6.0-rc.1."
+    }
+    return "https://api.github.com/repos/$RepoOwner/$RepoName/releases/tags/$requestedVersion"
 }
 
 function Test-IsUnauthorizedAccess($errorRecord) {
@@ -440,19 +459,25 @@ if ($TestMode) {
     }
     Write-Status "Detected: Windows $arch"
 
-    Write-Status "Fetching latest release..."
     try {
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest"
+        $releaseUrl = Get-ReleaseApiUrl $Version
+    } catch {
+        Write-Err "$_"
+        exit 1
+    }
+    Write-Status "Fetching release..."
+    try {
+        $release = Invoke-RestMethod -Uri $releaseUrl
         $version = $release.tag_name
     } catch {
-        Write-Err "Failed to fetch latest release: $_"
+        Write-Err "Failed to fetch release: $_"
         exit 1
     }
     if (-not (Test-StrictReleaseVersion $version)) {
         Write-Err "Invalid release version: $version. Expected a tag such as v1.6.0 or v1.6.0-rc.1."
         exit 1
     }
-    Write-Status "Latest version: $version"
+    Write-Status "Version: $version"
     $expectedCandidateVersion = $version
 
     $assetName = "rampart_$($version -replace '^v','')_windows_$arch.zip"
@@ -774,16 +799,7 @@ if (-not $TestMode) {
 
 # Done
 Write-Host ""
-Write-Host "----------------------------------------------------" -ForegroundColor DarkGray
-Write-Success "Rampart installed successfully!"
-Write-Host ""
-Write-Host "  Get started:" -ForegroundColor White
+Write-Success "Rampart is ready. Next steps:"
 Write-Host "    rampart protect" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "  Or try it now:" -ForegroundColor White
-Write-Host "    rampart version" -ForegroundColor Cyan
-Write-Host "    rampart test `"rm -rf /`"" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "  Docs: https://docs.rampart.sh" -ForegroundColor DarkGray
-Write-Host "  Uninstall: rampart uninstall" -ForegroundColor DarkGray
+Write-Host "    rampart launch <agent> --model <model>" -ForegroundColor Cyan
 Write-Host ""

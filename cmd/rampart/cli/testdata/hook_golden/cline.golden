@@ -1,0 +1,82 @@
+### allow
+--- stdout
+{"cancel":false}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### deny
+--- stdout
+{"cancel":true,"errorMessage":"Blocked by Rampart: golden deny"}
+--- stderr
+--- os.Stderr
+🛡️ Rampart blocked: golden-deny-me
+   Reason: golden deny
+   To allow:
+     $ rampart allow "golden-deny-me"
+--- error
+<nil>
+
+### ask
+--- stdout
+{"cancel":true,"errorMessage":"Rampart: approval required — golden ask"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_audit
+--- stdout
+{"cancel":true,"errorMessage":"Rampart: approval required — golden audited ask"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_headless_only
+--- stdout
+{"cancel":true,"errorMessage":"Blocked by Rampart: ask.headless_only requires rampart serve, but no serve instance is reachable; denying"}
+--- stderr
+--- os.Stderr
+🛡️ Rampart blocked: 
+   Reason: ask.headless_only requires rampart serve, but no serve instance is reachable; denying
+--- error
+<nil>
+
+### monitor_deny
+--- stdout
+{"cancel":false}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### post_block
+--- stdout
+{"cancel":true,"errorMessage":"Blocked by Rampart: golden response"}
+--- stderr
+--- os.Stderr
+🛡️ Rampart blocked: echo golden-post
+   Reason: golden response
+--- error
+<nil>
+
+### invalid_input
+--- stdout
+{"cancel":true,"errorMessage":"Blocked by Rampart: parse failure: invalid character 'n' looking for beginning of object key string"}
+--- stderr
+--- os.Stderr
+🛡️ Rampart blocked: 
+   Reason: parse failure: invalid character 'n' looking for beginning of object key string
+--- error
+<nil>
+
+### invalid_input_monitor
+--- stdout
+{"cancel":false}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+

@@ -6,124 +6,24 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
-
-	"github.com/peg/rampart/internal/assurance"
 )
 
-func TestIntegrationDriversMatchAssuranceManifest(t *testing.T) {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve integration driver test path")
-	}
-	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", ".."))
-	manifest, err := assurance.LoadManifest(filepath.Join(repoRoot, "assurance", "integrations.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := manifest.Validate(repoRoot); err != nil {
-		t.Fatal(err)
-	}
-
-	byTarget := make(map[string]assurance.Integration, len(manifest.Integrations))
-	for _, integration := range manifest.Integrations {
-		byTarget[integration.ID] = integration
-	}
-
-	driverTargets := make(map[string]bool)
+func TestIntegrationDriversAreConsistent(t *testing.T) {
 	for _, driver := range supportedIntegrationDrivers() {
-		driverTargets[driver.ID] = true
-		integration, found := byTarget[driver.ID]
-		if !found {
-			t.Errorf("runtime integration driver %q is missing from assurance/integrations.yaml", driver.ID)
-			continue
+		if (driver.VerifyTarget != "") != (driver.VerifyChecks != nil) {
+			t.Errorf("driver %q verify target/checks = %q/%t", driver.ID, driver.VerifyTarget, driver.VerifyChecks != nil)
 		}
-		if driver.DisplayName != integration.DisplayName {
-			t.Errorf("driver %q display name = %q, manifest = %q", driver.ID, driver.DisplayName, integration.DisplayName)
-		}
-		activeVerification := integration.Verification.Level == "active"
-		if activeVerification {
-			if driver.VerifyTarget != integration.ID || driver.VerifyChecks == nil {
-				t.Errorf("driver %q active verification target/checks = %q/%t, want %q/true", driver.ID, driver.VerifyTarget, driver.VerifyChecks != nil, integration.ID)
-			}
-			wantProof := assuranceAdapterVerified
-			if integration.Verification.HostBoundary && integration.Verification.Command == "rampart verify "+driver.VerifyTarget {
-				wantProof = assuranceHostVerified
-			}
-			if driver.ProofLevel != wantProof {
-				t.Errorf("driver %q proof level = %q, manifest host boundary = %t", driver.ID, driver.ProofLevel, integration.Verification.HostBoundary)
-			}
-		} else {
-			if driver.VerifyTarget != "" || driver.VerifyChecks != nil {
-				t.Errorf("driver %q must not advertise behavioral verification for manifest level %q", driver.ID, integration.Verification.Level)
-			}
-			if got := integrationDriverVerificationCommand(driver); got != integration.Verification.Command {
-				t.Errorf("driver %q verification command = %q, manifest = %q", driver.ID, got, integration.Verification.Command)
-			}
+		if integrationDriverVerificationCommand(driver) == "" {
+			t.Errorf("driver %q has no verification command", driver.ID)
 		}
 		if len(driver.Executables) == 0 {
 			t.Errorf("driver %q has no executable identity for receipt invalidation", driver.ID)
 		}
-		if integration.AutoProtect == nil || driver.AutoProtect != *integration.AutoProtect {
-			t.Errorf("driver %q auto-protect = %t, manifest = %v", driver.ID, driver.AutoProtect, integration.AutoProtect)
-		}
-		if driver.ServiceRequired != integration.ServiceRequired {
-			t.Errorf("driver %q service-required = %t, manifest = %t", driver.ID, driver.ServiceRequired, integration.ServiceRequired)
-		}
-		if got := integrationBoundaryKind(driver.Boundary); got != integration.Boundary {
-			t.Errorf("driver %q boundary = %q (%q), manifest = %q", driver.ID, driver.Boundary, got, integration.Boundary)
-		}
-		if diff := platformDifference(driver.Platforms, integration.Platforms); diff != "" {
-			t.Errorf("driver %q platform mismatch: %s", driver.ID, diff)
-		}
-		if strings.HasPrefix(integration.SetupCommand, "rampart setup ") && driver.SetupCommand == nil {
-			t.Errorf("driver %q has no setup command callback for manifest command %q", driver.ID, integration.SetupCommand)
+		if wantHost := driver.ID == "openclaw"; driver.VerifyChecks != nil && (driver.ProofLevel == assuranceHostVerified) != wantHost {
+			t.Errorf("driver %q proof level = %q", driver.ID, driver.ProofLevel)
 		}
 	}
-
-	for _, integration := range manifest.Integrations {
-		if integration.AutoProtect != nil && *integration.AutoProtect && !driverTargets[integration.ID] {
-			t.Errorf("manifest integration %q enables bare protect without a runtime driver", integration.ID)
-		}
-	}
-}
-
-func integrationBoundaryKind(boundary string) string {
-	switch {
-	case strings.Contains(boundary, "plugin"):
-		return "native_plugin"
-	case strings.Contains(boundary, "hook"):
-		return "native_hook"
-	default:
-		return ""
-	}
-}
-
-func platformDifference(driverPlatforms, manifestPlatforms []string) string {
-	driverSet := make(map[string]bool, len(driverPlatforms))
-	for _, platform := range driverPlatforms {
-		driverSet[platform] = true
-	}
-	manifestSet := make(map[string]bool, len(manifestPlatforms))
-	for _, platform := range manifestPlatforms {
-		if platform == "macos" {
-			platform = "darwin"
-		}
-		manifestSet[platform] = true
-	}
-	for platform := range driverSet {
-		if !manifestSet[platform] {
-			return "driver includes " + platform + " but manifest does not"
-		}
-	}
-	for platform := range manifestSet {
-		if !driverSet[platform] {
-			return "manifest includes " + platform + " but driver does not"
-		}
-	}
-	return ""
 }
 
 func TestFindIntegrationDriverResolvesCanonicalIDsAndAliases(t *testing.T) {

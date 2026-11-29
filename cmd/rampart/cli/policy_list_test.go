@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peg/rampart/internal/engine"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,9 +27,7 @@ func TestPolicyList_ShowsInstalledState(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
 
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	require.NoError(t, os.MkdirAll(policyDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte("version: \"1\"\n"), 0o644))
+	// The default mode, standard, is active without any file on disk.
 
 	// Default format: backward-compatible NAME | DESCRIPTION | TAGS
 	stdout, _, err := runCLI(t, "policy", "list")
@@ -55,7 +54,7 @@ func TestPolicyList_BuiltInDescriptions(t *testing.T) {
 	// Each built-in should have its differentiated description, not generic "Built-in profile".
 	assert.Contains(t, stdout, "Balanced default policy")
 	assert.Contains(t, stdout, "Maximum restriction")
-	assert.Contains(t, stdout, "Permissive")
+	assert.Contains(t, stdout, "Watch only")
 }
 
 func TestPolicyRemove_RefusesBuiltIn(t *testing.T) {
@@ -108,4 +107,69 @@ func TestSanitizePolicyName_RejectsPathTraversal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// policy add and remove record a pack in policy-mode.yaml; the pack's rules
+// load from the binary on top of the mode.
+func TestPolicyAddRemovePack(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	modeFile := filepath.Join(home, ".rampart", "policy-mode.yaml")
+	privileged := engine.ToolCall{Tool: "exec", Params: map[string]any{"command": "docker run --privileged alpine"}}
+	decide := func() engine.Action {
+		eng, err := engine.New(builtInPolicyStore(nil), nil)
+		require.NoError(t, err)
+		return eng.Evaluate(privileged).Action
+	}
+	require.NotEqual(t, engine.ActionDeny, decide())
+
+	stdout, _, err := runCLI(t, "policy", "add", "Docker")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "built-in standard + docker")
+	_, _, err = runCLI(t, "policy", "add", "docker")
+	require.NoError(t, err)
+	data, err := os.ReadFile(modeFile)
+	require.NoError(t, err)
+	assert.Equal(t, "packs:\n  - docker\n", string(data))
+	assert.Equal(t, engine.ActionDeny, decide())
+	_, err = os.Stat(filepath.Join(home, ".rampart", "policies", "docker.yaml"))
+	assert.True(t, os.IsNotExist(err), "policy add must not copy files")
+
+	stdout, _, err = runCLI(t, "policy", "list", "--extended")
+	require.NoError(t, err)
+	assert.Regexp(t, `docker\s.*\spack\s+✓`, stdout)
+
+	stdout, _, err = runCLI(t, "policy", "remove", "docker")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "Removed docker")
+	data, err = os.ReadFile(modeFile)
+	require.NoError(t, err)
+	assert.Empty(t, data)
+	assert.NotEqual(t, engine.ActionDeny, decide())
+
+	_, _, err = runCLI(t, "policy", "remove", "docker")
+	assert.ErrorContains(t, err, "not added")
+	_, _, err = runCLI(t, "policy", "add", "strict")
+	assert.ErrorContains(t, err, "is a mode")
+	_, _, err = runCLI(t, "policy", "add", "no-such-pack")
+	assert.ErrorContains(t, err, "not a built-in pack")
+}
+
+// A pack copied into ~/.rampart/policies before packs were built in is
+// removed as before.
+func TestPolicyRemovePackAlsoRemovesOldCopy(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	path := filepath.Join(home, ".rampart", "policies", "kubernetes.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("version: \"1\"\n"), 0o644))
+	_, _, err := runCLI(t, "policy", "add", "kubernetes")
+	require.NoError(t, err)
+
+	stdout, _, err := runCLI(t, "policy", "remove", "kubernetes")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "Removed kubernetes")
+	assert.Contains(t, stdout, "Removed "+path)
+	_, err = os.Stat(path)
+	assert.True(t, os.IsNotExist(err))
 }

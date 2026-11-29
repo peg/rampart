@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Rampart approvals</title>
+<style>
+:root {
+  --bg: #f2f3f0; --surface: #fff; --ink: #121518; --muted: #4a5157; --faint: #6b7379;
+  --line: #d6d9d3; --code: #f6f7f4; --accent: #ffd60a; --accent-hover: #f0c800; --on-accent: #121518;
+  --ok: #1f7a3d; --bad: #b42318; --warn: #8a6d00; --focus: #121518;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121518; --surface: #1b1f23; --ink: #e6e9e4; --muted: #aab1b6; --faint: #8b939a;
+    --line: #2a2f34; --code: #14171a; --accent-hover: #ffe14d; --ok: #5cc581; --bad: #f97066; --warn: #ffd60a; --focus: #ffd60a;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+main { max-width: 640px; margin: 0 auto; padding: 20px 16px calc(48px + env(safe-area-inset-bottom)); }
+header { display: flex; align-items: center; gap: 12px; margin: 4px 0 28px; }
+.mark { width: 32px; height: 32px; border-radius: 8px; background: #121518; display: grid; place-items: center; flex: none; }
+.mark svg { width: 18px; height: 18px; display: block; }
+.brand { font-weight: 650; letter-spacing: -.01em; }
+.live { margin-left: auto; font-size: 13px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.live.on::before { background: var(--ok); }
+.live.off::before { background: var(--bad); }
+h1 { font-size: 26px; line-height: 1.2; letter-spacing: -.025em; font-weight: 650; margin: 0 0 6px; }
+h2 { font-size: 13px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 44px 0 10px; }
+.lede { color: var(--muted); margin: 0 0 24px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin: 0 0 16px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; color: var(--muted); margin-bottom: 12px; }
+.tool { font: 600 13px/1 var(--mono); color: var(--ink); background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; }
+.top .when { margin-left: auto; color: var(--faint); }
+pre, code { font-family: var(--mono); }
+pre.cmd {
+  margin: 0; padding: 14px; background: var(--code); border: 1px solid var(--line); border-radius: 10px;
+  font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-height: 50vh; overflow: auto;
+}
+.reason { margin: 12px 0 0; color: var(--muted); font-size: 15px; }
+dl { margin: 14px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
+dt { color: var(--faint); }
+dd { margin: 0; overflow-wrap: anywhere; }
+dd.path { font-family: var(--mono); font-size: 13px; }
+.soon { color: var(--warn); font-weight: 600; }
+details { margin-top: 12px; font-size: 14px; color: var(--muted); }
+summary { cursor: pointer; padding: 6px 0; }
+details pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 6px 0 0; color: var(--ink); }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+button { font: inherit; font-weight: 600; min-height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; padding: 0 16px; touch-action: manipulation; }
+button:hover { border-color: var(--faint); }
+button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+button.approve { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.approve:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.always { grid-column: 1 / -1; min-height: 44px; background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; text-decoration: underline; text-underline-offset: .2em; }
+button.always:hover { color: var(--ink); }
+button.quiet { min-height: 40px; background: transparent; border: 0; color: var(--faint); font-weight: 500; padding: 0; text-decoration: underline; text-underline-offset: .2em; }
+button:disabled { opacity: .55; cursor: default; }
+.error { color: var(--bad); font-size: 14px; margin: 10px 0 0; }
+.calm { text-align: center; padding: 40px 20px; }
+.calm .icon { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 50%; display: grid; place-items: center; background: var(--code); border: 1px solid var(--line); font-size: 22px; color: var(--muted); }
+.calm h1 { font-size: 22px; }
+.calm p { color: var(--muted); margin: 6px auto 0; max-width: 30em; }
+.calm code, .note code { white-space: nowrap; background: var(--code); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 14px; color: var(--ink); }
+.done .icon { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.history { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.history li { padding: 12px 16px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 2px 12px; align-items: baseline; }
+.history li:first-child { border-top: 0; }
+.badge { justify-self: start; font-size: 12px; font-weight: 650; border-radius: 999px; padding: 2px 9px; border: 1px solid currentColor; }
+.badge.approved { color: var(--ok); } .badge.denied { color: var(--bad); } .badge.expired { color: var(--faint); }
+.history code { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
+.history .sub { grid-column: 2; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
+.note { font-size: 14px; color: var(--faint); margin: 14px 0 0; }
+.banner { font-size: 14px; color: var(--bad); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 16px; }
+footer { margin-top: 36px; text-align: center; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <span class="mark" aria-hidden="true"><svg viewBox="0 0 104 104"><g fill="#ffd60a"><rect y="0" width="104" height="21.9" rx="3"/><rect y="27.37" width="49.26" height="21.9" rx="3"/><rect x="54.74" y="27.37" width="49.26" height="21.9" rx="3"/><rect y="54.74" width="49.26" height="21.9" rx="3"/><rect x="54.74" y="54.74" width="49.26" height="21.9" rx="3"/><rect y="82.1" width="104" height="21.9" rx="3"/></g></svg></span>
+  <span class="brand">Rampart</span>
+  <span id="live" class="live" hidden></span>
+</header>
+<div id="banner" class="banner" role="status" hidden></div>
+<div id="view" aria-live="polite"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var TOKEN_KEY = 'rampart-token';
+  var params = new URLSearchParams(location.search);
+  var signed = params.get('id') ? { id: params.get('id'), sig: params.get('sig') || '', exp: params.get('exp') || '' } : null;
+  var view = document.getElementById('view');
+  var live = document.getElementById('live');
+  var banner = document.getElementById('banner');
+  var token = '';
+
+  // The admin token arrives in the fragment, which browsers never send to a
+  // server. Keep it on this device and take it out of the address bar.
+  var frag = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (frag) {
+    token = frag;
+    try { localStorage.setItem(TOKEN_KEY, frag); } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.search);
+  } else {
+    try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch (e) {}
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function ago(iso) {
+    var s = Math.round((Date.now() - Date.parse(iso)) / 1000);
+    if (!isFinite(s)) return '';
+    if (s < 45) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return new Date(iso).toLocaleDateString();
+  }
+  function left(iso) {
+    var s = Math.round((Date.parse(iso) - Date.now()) / 1000);
+    if (!isFinite(s)) return '';
+    if (s <= 0) return 'now';
+    if (s < 90) return 'in ' + s + ' s';
+    if (s < 5400) return 'in ' + Math.round(s / 60) + ' min';
+    return 'in ' + Math.round(s / 3600) + ' h';
+  }
+  function setLive(state) {
+    live.hidden = false;
+    live.className = 'live ' + (state ? 'on' : 'off');
+    live.textContent = state ? 'Live' : 'Offline';
+  }
+  function showBanner(text) { banner.textContent = text || ''; banner.hidden = !text; }
+
+  function api(method, path, body) {
+    var headers = { 'Accept': 'application/json' };
+    if (!signed) headers['Authorization'] = 'Bearer ' + token;
+    if (body) headers['Content-Type'] = 'application/json';
+    return fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', credentials: 'omit' })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) { return { status: res.status, data: data }; });
+      });
+  }
+
+  function calm(icon, title, lines, extra) {
+    clear(view);
+    var box = el('section', 'calm' + (extra || ''));
+    box.appendChild(el('div', 'icon', icon));
+    box.appendChild(el('h1', '', title));
+    lines.forEach(function (line) {
+      var p = el('p');
+      // Lines are fixed strings with `code` spans, never server data.
+      line.split('`').forEach(function (part, i) { p.appendChild(i % 2 ? el('code', '', part) : document.createTextNode(part)); });
+      box.appendChild(p);
+    });
+    view.appendChild(box);
+    return box;
+  }
+
+  function commandOf(a) { return a.command || (a.action && a.action.display_text) || a.tool || ''; }
+
+  // askCard builds the review card shared by both modes. All server values go
+  // through textContent; the full request is the server's display text as-is.
+  function askCard(a) {
+    var card = el('article', 'card');
+    var top = el('div', 'top');
+    top.appendChild(el('span', 'tool', a.tool || 'tool'));
+    if (a.agent) top.appendChild(el('span', '', a.agent));
+    top.appendChild(el('span', 'when'));
+    card.appendChild(top);
+    card.appendChild(el('pre', 'cmd', commandOf(a)));
+    if (a.message) card.appendChild(el('p', 'reason', a.message));
+    var dl = el('dl');
+    if (a.cwd) { dl.appendChild(el('dt', '', 'Folder')); dl.appendChild(el('dd', 'path', a.cwd)); }
+    dl.appendChild(el('dt', '', 'Expires'));
+    var exp = el('dd', 'expires');
+    dl.appendChild(exp);
+    card.appendChild(dl);
+    if (a.action && a.action.display_text && a.action.display_text !== commandOf(a)) {
+      var det = el('details');
+      det.appendChild(el('summary', '', 'Full request'));
+      det.appendChild(el('pre', 'action-review')).textContent = a.action.display_text;
+      card.appendChild(det);
+    }
+    card._tick = function () {
+      top.lastChild.textContent = ago(a.created_at);
+      exp.textContent = left(a.expires_at);
+      exp.className = 'expires' + (Date.parse(a.expires_at) - Date.now() < 60000 ? ' soon' : '');
+    };
+    card._tick();
+    return card;
+  }
+
+  function actions(card, buttons, onPick) {
+    var row = el('div', 'actions');
+    var err = el('p', 'error');
+    err.hidden = true;
+    buttons.forEach(function (b) {
+      var btn = el('button', b.cls, b.label);
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        if (b.confirm && !window.confirm(b.confirm)) return;
+        var all = row.querySelectorAll('button');
+        for (var i = 0; i < all.length; i++) all[i].disabled = true;
+        btn.textContent = b.busy;
+        err.hidden = true;
+        onPick(b.decision).catch(function (e) {
+          for (var i = 0; i < all.length; i++) all[i].disabled = false;
+          btn.textContent = b.label;
+          err.textContent = e && e.message ? e.message : 'Could not reach rampart serve. Try again.';
+          err.hidden = false;
+        });
+      });
+      row.appendChild(btn);
+    });
+    card.appendChild(row);
+    card.appendChild(err);
+  }
+
+  function failure(res) {
+    var msg = (res.data && res.data.error) || ('Request failed (' + res.status + ')');
+    return new Error(msg.charAt(0).toUpperCase() + msg.slice(1) + '.');
+  }
+
+  // ---- Admin mode -------------------------------------------------------
+
+  var cards = {};
+  var list, historyList, historyWrap, heading, lede;
+
+  function needToken() {
+    var box = calm('→', 'Open your approvals link', [
+      'This page needs the link `rampart serve` prints when it starts. It ends in `#token=…`.',
+      'You can also decide from a terminal with `rampart approve --list` and `rampart approve <id>`.'
+    ]);
+    return box;
+  }
+
+  function adminShell() {
+    clear(view);
+    cards = {};
+    heading = el('h1');
+    lede = el('p', 'lede');
+    list = el('div');
+    historyWrap = el('section');
+    historyWrap.appendChild(el('h2', '', 'Recent decisions'));
+    historyList = el('ul', 'history');
+    historyWrap.appendChild(historyList);
+    historyWrap.hidden = true;
+    var foot = el('footer');
+    var forget = el('button', 'quiet', 'Forget this device');
+    forget.type = 'button';
+    forget.addEventListener('click', function () {
+      try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      token = '';
+      live.hidden = true;
+      needToken();
+    });
+    foot.appendChild(forget);
+    [heading, lede, list, historyWrap, foot].forEach(function (n) { view.appendChild(n); });
+  }
+
+  function decide(a, decision) {
+    var body = { approved: decision !== 'deny', persist: decision === 'always', resolved_by: 'approvals-page' };
+    return api('POST', '/v1/approvals/' + encodeURIComponent(a.id) + '/resolve', body).then(function (res) {
+      if (res.status !== 200 && res.status !== 410) throw failure(res);
+      var c = cards[a.id];
+      if (c) { c.remove(); delete cards[a.id]; }
+      return refresh();
+    });
+  }
+
+  function renderPending(items) {
+    items.sort(function (x, y) { return Date.parse(x.created_at) - Date.parse(y.created_at); });
+    var seen = {};
+    items.forEach(function (a) {
+      seen[a.id] = true;
+      if (cards[a.id]) { cards[a.id]._tick(); return; }
+      var card = askCard(a);
+      var buttons = [
+        { label: 'Approve', busy: 'Approving…', cls: 'approve', decision: 'approve' },
+        { label: 'Deny', busy: 'Denying…', cls: 'deny', decision: 'deny' }
+      ];
+      if (!a.redacted) {
+        buttons.push({ label: 'Always allow this', busy: 'Saving…', cls: 'always', decision: 'always',
+          confirm: 'Always allow this exact request? Rampart will add a permanent allow rule.' });
+      }
+      actions(card, buttons, function (d) { return decide(a, d); });
+      cards[a.id] = card;
+      list.appendChild(card);
+    });
+    Object.keys(cards).forEach(function (id) {
+      if (!seen[id]) { cards[id].remove(); delete cards[id]; }
+    });
+    var n = items.length;
+    heading.textContent = n ? (n === 1 ? '1 request waiting' : n + ' requests waiting') : 'Nothing waiting';
+    lede.textContent = n ? 'Your agent is paused until you decide.' : 'Requests from your agents will appear here.';
+  }
+
+  function renderHistory(events) {
+    var rows = events.filter(function (e) {
+      var act = e.request && e.request.action;
+      return act === 'approval_resolved' || act === 'approval_expired';
+    }).slice(0, 20);
+    historyWrap.hidden = rows.length === 0;
+    clear(historyList);
+    rows.forEach(function (e) {
+      var r = e.request || {};
+      var kind = r.action === 'approval_expired' ? 'expired' : (r.resolution === 'approved' ? 'approved' : 'denied');
+      var li = el('li');
+      li.appendChild(el('span', 'badge ' + kind, kind.charAt(0).toUpperCase() + kind.slice(1)));
+      li.appendChild(el('code', '', r.command || e.tool || ''));
+      var sub = [e.tool, e.agent, ago(e.timestamp)];
+      if (r.resolved_by) sub.push('by ' + r.resolved_by);
+      if (r.persist_requested) sub.push('always allowed');
+      li.appendChild(el('span', 'sub', sub.filter(Boolean).join(' · ')));
+      historyList.appendChild(li);
+    });
+  }
+
+  function refresh() {
+    return api('GET', '/v1/approvals').then(function (res) {
+      if (res.status === 401 || res.status === 403) {
+        try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+        token = '';
+        live.hidden = true;
+        needToken();
+        return false;
+      }
+      if (res.status !== 200) throw failure(res);
+      setLive(true);
+      showBanner('');
+      renderPending(res.data.approvals || []);
+      return api('GET', '/v1/audit/events?limit=200').then(function (h) {
+        if (h.status === 200) renderHistory(h.data.events || []);
+        return true;
+      });
+    }, function () {
+      setLive(false);
+      showBanner('Can’t reach rampart serve. Retrying…');
+      return true;
+    });
+  }
+
+  function poll(fn) {
+    var again = function (keep) { if (keep !== false) setTimeout(tick, 2000); };
+    function tick() {
+      if (document.hidden) { setTimeout(tick, 2000); return; }
+      fn().then(again, function () { again(true); });
+    }
+    tick();
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) fn(); });
+  }
+
+  // ---- Signed mode ------------------------------------------------------
+
+  function signedQuery() {
+    return '?' + new URLSearchParams({ sig: signed.sig, exp: signed.exp }).toString();
+  }
+  var signedCard = null;
+  var signedFinished = false;
+
+  function unusable() {
+    signedFinished = true;
+    calm('✕', 'This link can’t be used', ['It is invalid, has expired, or is no longer available.', 'Ask your agent to try again, or decide from a terminal with `rampart approve --list`.']);
+  }
+
+  function terminal(status, mine) {
+    signedFinished = true;
+    if (status === 'approved') return calm('✓', mine ? 'Approved' : 'Already approved', [mine ? 'The agent can continue. This approval covers this one request.' : 'Someone already approved this request.'], ' done');
+    if (status === 'denied') return calm('✕', mine ? 'Denied' : 'Already denied', [mine ? 'The agent was told no.' : 'Someone already denied this request.']);
+    return calm('⌛', 'Request expired', ['It timed out before a decision was made, so it was blocked.']);
+  }
+
+  function signedLoad() {
+    if (signedFinished) return Promise.resolve(false);
+    return api('GET', '/v1/approvals/' + encodeURIComponent(signed.id) + signedQuery()).then(function (res) {
+      if (res.status !== 200) { unusable(); return false; }
+      var a = res.data;
+      if (a.status !== 'pending' || Date.parse(a.expires_at) <= Date.now()) { terminal(a.status); return false; }
+      setLive(true);
+      showBanner('');
+      if (signedCard) { signedCard._tick(); return true; }
+      clear(view);
+      view.appendChild(el('h1', '', 'Approve this request?'));
+      view.appendChild(el('p', 'lede', 'Your agent is paused until you decide.'));
+      signedCard = askCard(a);
+      actions(signedCard, [
+        { label: 'Approve', busy: 'Approving…', cls: 'approve', decision: 'approve' },
+        { label: 'Deny', busy: 'Denying…', cls: 'deny', decision: 'deny' }
+      ], function (d) {
+        return api('POST', '/v1/approvals/' + encodeURIComponent(signed.id) + '/resolve' + signedQuery(), { approved: d === 'approve' }).then(function (r) {
+          if (r.status === 200) return terminal(r.data.status, true);
+          if (r.status === 410) { signedFinished = false; signedCard = null; return signedLoad(); }
+          if (r.status === 401 || r.status === 404) return unusable();
+          throw failure(r);
+        });
+      });
+      view.appendChild(signedCard);
+      var note = el('p', 'note', 'Approving allows this one request only. Anyone with this link can decide it until it expires.');
+      view.appendChild(note);
+      return true;
+    }, function () {
+      setLive(false);
+      showBanner('Can’t reach rampart serve. Retrying…');
+      return true;
+    });
+  }
+
+  if (signed) {
+    poll(signedLoad);
+  } else if (!token) {
+    needToken();
+  } else {
+    adminShell();
+    poll(refresh);
+  }
+})();
+</script>
+</body>
+</html>

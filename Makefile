@@ -6,25 +6,34 @@ LDFLAGS  = -s -w \
 	-X github.com/peg/rampart/internal/build.Commit=$(COMMIT) \
 	-X github.com/peg/rampart/internal/build.Date=$(DATE)
 
-.PHONY: build test vet clean linux toolchain-check security-assurance
+.PHONY: build fmt lint test test-plugins clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o rampart ./cmd/rampart
 
-linux:
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o rampart-linux ./cmd/rampart
+fmt:
+	gofmt -w .
+
+# The same static checks CI runs on Linux.
+lint:
+	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "run: make fmt"; exit 1; }
+	go vet ./...
+	go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+	scripts/check-toolchain-sync.sh
 
 test:
 	go test ./...
 
-vet:
-	go vet ./...
+# Needs node and python3. Run when you change internal/plugin/ or scripts/compat-*.
+test-plugins:
+	node --test scripts/compat-openclaw-latest.test.mjs
+	node internal/plugin/openclaw/smoke-test.mjs
+	node internal/plugin/openclaw/tool-alias-test.mjs
+	node internal/plugin/openclaw/provider-surface-replay.mjs
+	node internal/plugin/openclaw/approval-regression.mjs
+	node internal/plugin/openclaw/degraded-mode-test.mjs
+	python3 -m unittest internal/plugin/hermes/test_hermes_plugin.py
+	python3 -m unittest scripts/test_compat_hermes_env.py
 
 clean:
-	rm -f rampart rampart-linux
-
-toolchain-check:
-	scripts/check-toolchain-sync.sh
-
-security-assurance: toolchain-check
-	scripts/security-assurance.sh
+	rm -f rampart

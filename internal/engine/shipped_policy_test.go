@@ -183,12 +183,12 @@ func TestHeadlessOverlayDeniesUnattendedActionsOverStandard(t *testing.T) {
 	}
 }
 
-func TestMCPServerPolicyGatesUnclassifiedAndDangerousTools(t *testing.T) {
-	path := filepath.Join("..", "..", "policies", "mcp-server.yaml")
+func TestStandardPolicyGatesUnclassifiedAndDangerousMCPTools(t *testing.T) {
+	path := filepath.Join("..", "..", "policies", "standard.yaml")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	eng, err := New(NewFileStore(path), logger)
 	if err != nil {
-		t.Fatalf("load MCP server policy: %v", err)
+		t.Fatalf("load standard policy: %v", err)
 	}
 
 	tests := []struct {
@@ -258,8 +258,9 @@ func TestStandardPolicyProtectsInstalledIntegrationBoundaries(t *testing.T) {
 				Tool:   "exec",
 				Params: map[string]any{"command": "rm -f " + protectedPath},
 			})
-			if execDecision.Action != ActionDeny || !slices.Contains(execDecision.MatchedPolicies, "block-self-modification") {
-				t.Fatalf("remove %q = %s via %v, want block-self-modification deny", protectedPath, execDecision.Action, execDecision.MatchedPolicies)
+			// The file rm removes is checked as a write first.
+			if execDecision.Action != ActionDeny || !slices.Contains(execDecision.MatchedPolicies, "block-sensitive-writes") {
+				t.Fatalf("remove %q = %s via %v, want block-sensitive-writes deny", protectedPath, execDecision.Action, execDecision.MatchedPolicies)
 			}
 		})
 	}
@@ -292,31 +293,54 @@ func TestStandardPolicyBlocksPrivateKeyPathRegardlessOfReaderOrArguments(t *test
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
 			decision := eng.Evaluate(ToolCall{Agent: "coding-agent", Tool: "exec", Params: map[string]any{"command": command}})
-			if decision.Action != ActionDeny || !slices.Contains(decision.MatchedPolicies, "block-credential-commands") {
+			if decision.Action != ActionDeny || !slices.ContainsFunc(decision.MatchedPolicies, isCredentialPolicy) {
 				t.Fatalf("command %q = %s via %v, want credential-command deny", command, decision.Action, decision.MatchedPolicies)
 			}
 		})
 	}
 }
 
-func TestOpenClawPolicyProtectsItsEnforcementFiles(t *testing.T) {
-	path := filepath.Join("..", "..", "policies", "openclaw.yaml")
+func TestShippedPoliciesBlockEnvFileReadsThroughAnyShellReader(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	eng, err := New(NewFileStore(path), logger)
-	if err != nil {
-		t.Fatalf("load OpenClaw policy: %v", err)
+	profiles := map[string]string{
+		"standard.yaml": "block-credential-commands",
 	}
-
-	for _, protectedPath := range []string{
-		"/home/user/.openclaw/extensions/rampart/index.js",
-		"/home/user/.openclaw/hooks/rampart/handler.js",
-		"/home/user/.openclaw/openclaw.json",
-	} {
-		t.Run(filepath.Base(protectedPath), func(t *testing.T) {
-			decision := eng.Evaluate(ToolCall{Agent: "openclaw", Tool: "write", Params: map[string]any{"path": protectedPath}})
-			if decision.Action != ActionDeny || !slices.Contains(decision.MatchedPolicies, "openclaw-protect-enforcement-files") {
-				t.Fatalf("write %q = %s via %v, want OpenClaw enforcement-file deny", protectedPath, decision.Action, decision.MatchedPolicies)
+	blocked := []string{
+		"grep KEY .env", "awk 1 .env", "sed -n p .env", "head -5 app/.env.production",
+		`grep k ".env"`, "cat ./.env", "cat <.env", "sudo awk 1 .env", "source .env",
+		"grep k ~/project/.env.local", "cat .envrc", "echo $(grep KEY .env)", `git commit -m "$(awk 1 .env)"`,
+		// Shell expansion and recursive search reach .env without naming it.
+		"cat .en?", "cat .e*", "cat .[e]nv", "cat app/.en?.local", "cat */.e*", "cat .{env,x}",
+		"cat <.en?", "grep -r KEY .", "grep -rn KEY", "grep -iR KEY src/", "rgrep KEY .",
+		"grep --recursive KEY .", "rg --hidden KEY", "rg -uu KEY", "grep -r --include=.e* KEY .",
+	}
+	unrelated := []string{
+		"cat env.txt", "npm run env", "cat .environment", "cat .envrc.sample",
+		"git commit -m 'add .env.example'", "git add .gitignore .env.example", `echo "copy .env.example to .env"`,
+		"cat *.go", "ls src/*", "cat src/[a-z]*.txt",
+		"grep -r --include=*.go KEY src/", "rg KEY", "grep -n KEY src/main.go", "rg -r x KEY",
+	}
+	for profile, policy := range profiles {
+		eng, err := New(NewFileStore(filepath.Join("..", "..", "policies", profile)), logger)
+		if err != nil {
+			t.Fatalf("load %s: %v", profile, err)
+		}
+		for _, command := range blocked {
+			decision := eng.Evaluate(ToolCall{Agent: "coding-agent", Tool: "exec", Params: map[string]any{"command": command}})
+			// A path in a command is checked against the read rules first.
+			if decision.Action != ActionDeny || !(slices.Contains(decision.MatchedPolicies, policy) || slices.ContainsFunc(decision.MatchedPolicies, isCredentialPolicy)) {
+				t.Errorf("%s: %q = %s via %v, want deny via %s", profile, command, decision.Action, decision.MatchedPolicies, policy)
 			}
-		})
+		}
+		for _, command := range unrelated {
+			decision := eng.Evaluate(ToolCall{Agent: "coding-agent", Tool: "exec", Params: map[string]any{"command": command}})
+			if slices.Contains(decision.MatchedPolicies, policy) {
+				t.Errorf("%s: %q matched %s", profile, command, policy)
+			}
+		}
 	}
+}
+
+func isCredentialPolicy(name string) bool {
+	return name == "block-credential-commands" || name == "block-credential-access"
 }

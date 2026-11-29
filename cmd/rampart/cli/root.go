@@ -32,13 +32,20 @@ type rootOptions struct {
 func Execute() error {
 	cmd := NewRootCmd(context.Background(), os.Stdout, os.Stderr)
 	if err := cmd.Execute(); err != nil {
-		var ec interface{ ExitCode() int }
-		if !errors.As(err, &ec) {
+		if printsError(err) {
 			fmt.Fprintln(os.Stderr, sanitizeCommand(err.Error()))
 		}
 		return err
 	}
 	return nil
+}
+
+// printsError reports whether Execute should print err. Only a bare exit
+// code stays silent; a wrapped one, such as a failed schtasks or launchctl
+// run, carries a message the user needs.
+func printsError(err error) bool {
+	_, silent := err.(interface{ ExitCode() int })
+	return !silent
 }
 
 // ExitCode returns the process exit code implied by err.
@@ -69,7 +76,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	cmd := &cobra.Command{
 		Use:           "rampart",
-		Short:         "Independent safety guard for unattended AI agents",
+		Short:         "Guard AI coding agents running on local models",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -88,6 +95,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.PersistentFlags().BoolVar(&showVersion, "version", false, "Print version information and exit")
 
 	const (
+		groupStart     = "start"
 		groupSetup     = "setup"
 		groupPolicy    = "policy"
 		groupRuntime   = "runtime"
@@ -95,6 +103,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 		groupHooks     = "hooks"
 	)
 	cmd.AddGroup(
+		&cobra.Group{ID: groupStart, Title: "Start here"},
 		&cobra.Group{ID: groupSetup, Title: "Setup"},
 		&cobra.Group{ID: groupPolicy, Title: "Policy"},
 		&cobra.Group{ID: groupRuntime, Title: "Runtime"},
@@ -107,9 +116,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	serveCmd := newServeCmd(opts, nil)
 	policyCmd := newPolicyCmd(opts)
 	auditCmd := newAuditCmd(opts)
-	reportCmd := newReportCmd(opts)
 	watchCmd := newWatchCmd(opts)
-	openClawCmd := newOpenClawCmd(opts)
 	approveCmd := newApproveCmd(opts)
 	denyCmd := newDenyCmd(opts)
 	pendingCmd := newPendingCmd(opts)
@@ -121,11 +128,8 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	setupCmd := newSetupCmd(opts)
 	doctorCmd := newDoctorCmd()
 	statusCmd := newStatusCmd()
-	inventoryCmd := newInventoryCmd(opts)
 	tokenCmd := newTokenShowCmd()
 	testCmd := newTestCmd(opts)
-	benchCmd := newBenchCmd(opts)
-	quickstartCmd := newQuickstartCmd()
 	protectCmd := newProtectCmd(opts)
 	verifyCmd := newVerifyCmd()
 	launchCmd := newLaunchCmd(opts)
@@ -134,54 +138,42 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	allowCmd := newAllowCmd(opts)
 	blockRuleCmd := newBlockCmd(opts)
 	rulesCmd := newRulesCmd(opts)
-	// bridgeCmd removed — bridge is auto-started by rampart serve, no CLI needed
+
+	protectCmd.GroupID = groupStart
+	launchCmd.GroupID = groupStart
+	verifyCmd.GroupID = groupStart
+	statusCmd.GroupID = groupStart
 
 	setupCmd.GroupID = groupSetup
-	protectCmd.GroupID = groupSetup
-	verifyCmd.GroupID = groupSetup
-	launchCmd.GroupID = groupSetup
-	upgradeCmd.GroupID = groupSetup
+	versionCmd.GroupID = groupSetup
 	uninstallCmd.GroupID = groupSetup
 	doctorCmd.GroupID = groupSetup
 
 	policyCmd.GroupID = groupPolicy
 	testCmd.GroupID = groupPolicy
-	benchCmd.GroupID = groupPolicy
-	watchCmd.GroupID = groupPolicy
 	allowCmd.GroupID = groupPolicy
 	blockRuleCmd.GroupID = groupPolicy
 	rulesCmd.GroupID = groupPolicy
 
 	serveCmd.GroupID = groupRuntime
-	tokenCmd.GroupID = groupRuntime
-	statusCmd.GroupID = groupRuntime
-	inventoryCmd.GroupID = groupRuntime
 	logCmd.GroupID = groupRuntime
 
 	approveCmd.GroupID = groupApprovals
 	denyCmd.GroupID = groupApprovals
-	pendingCmd.GroupID = groupApprovals
 
 	hookCmd.GroupID = groupHooks
-	preloadCmd.GroupID = groupHooks
 	wrapCmd.GroupID = groupHooks
 
 	// Group the stragglers so they don't clutter "Additional Commands"
-	auditCmd.GroupID = groupRuntime
-	reportCmd.GroupID = groupRuntime
 	initCmd.GroupID = groupSetup
 	mcpCmd.GroupID = groupHooks
-	openClawCmd.GroupID = groupHooks
 
 	cmd.AddCommand(versionCmd)
 	cmd.AddCommand(initCmd)
 	cmd.AddCommand(serveCmd)
 	cmd.AddCommand(policyCmd)
 	cmd.AddCommand(auditCmd)
-	cmd.AddCommand(reportCmd)
 	cmd.AddCommand(watchCmd)
-	cmd.AddCommand(newConvertCmd())
-	cmd.AddCommand(openClawCmd)
 	cmd.AddCommand(approveCmd)
 	cmd.AddCommand(denyCmd)
 	cmd.AddCommand(pendingCmd)
@@ -193,11 +185,8 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(setupCmd)
 	cmd.AddCommand(doctorCmd)
 	cmd.AddCommand(statusCmd)
-	cmd.AddCommand(inventoryCmd)
 	cmd.AddCommand(tokenCmd)
 	cmd.AddCommand(testCmd)
-	cmd.AddCommand(benchCmd)
-	cmd.AddCommand(quickstartCmd)
 	cmd.AddCommand(protectCmd)
 	cmd.AddCommand(verifyCmd)
 	cmd.AddCommand(launchCmd)

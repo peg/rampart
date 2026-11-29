@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/peg/rampart/internal/build"
+	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/policies"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,6 +36,7 @@ func TestVersionCommand(t *testing.T) {
 	stdout, _, err := runCLI(t, "version")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "rampart "+build.Version)
+	assert.Contains(t, stdout, "To upgrade: ")
 }
 
 func TestVersionFlag(t *testing.T) {
@@ -65,18 +67,18 @@ func TestInitSkipsExistingConfig(t *testing.T) {
 	configPath := filepath.Join(dir, "rampart.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte("existing: true\n"), 0o644))
 
-	// Should succeed - creates policies even if config exists
+	// Should succeed - records the profile even if config exists
 	stdout, _, err := runCLI(t, "--config", configPath, "init")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "config already exists")
+	assert.Contains(t, stdout, "already exists")
+	assert.Contains(t, stdout, "Policy: built-in standard (embedded)")
 
 	// Config should be unchanged
 	data, _ := os.ReadFile(configPath)
 	assert.Contains(t, string(data), "existing: true")
 
-	// But policies should be created
-	policyPath := filepath.Join(dir, ".rampart", "policies", "standard.yaml")
-	assert.FileExists(t, policyPath)
+	// No copy of the built-in profile is written
+	assert.NoFileExists(t, filepath.Join(dir, ".rampart", "policies", "standard.yaml"))
 }
 
 func TestInitForceOverwrite(t *testing.T) {
@@ -93,34 +95,78 @@ func TestInitForceOverwrite(t *testing.T) {
 	assert.Contains(t, string(data), "version: \"1\"")
 }
 
-func TestInitExistingFilesHelpfulGuidance(t *testing.T) {
+func TestInitProfileRecordsModeAndPacks(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	configPath := filepath.Join(dir, "rampart.yaml")
-	require.NoError(t, os.WriteFile(configPath, []byte("version: \"1\"\n"), 0o644))
-	policyDir := filepath.Join(dir, ".rampart", "policies")
-	require.NoError(t, os.MkdirAll(policyDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte("version: \"1\"\npolicies: []\n"), 0o644))
 
-	stdout, _, err := runCLI(t, "--config", configPath, "init")
+	stdout, _, err := runCLI(t, "--config", configPath, "init", "--profile", "paranoid")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "Config and policies already exist.")
-	assert.Contains(t, stdout, "--force overwrites")
-	assert.Contains(t, stdout, "custom.yaml")
-	assert.Contains(t, stdout, "rampart init --force")
+	assert.Contains(t, stdout, "Policy: built-in strict (embedded)")
+	stdout, _, err = runCLI(t, "--config", configPath, "init", "--profile", "guard")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "Policy: built-in strict + guard (embedded)")
+	entries, _ := os.ReadDir(filepath.Join(dir, ".rampart", "policies"))
+	assert.Empty(t, entries)
 }
 
-func TestInitProfileYolo(t *testing.T) {
+func TestInitProfileMonitor(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	configPath := filepath.Join(dir, "rampart.yaml")
 
-	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "yolo")
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "monitor")
 	require.NoError(t, err)
 
 	data, readErr := os.ReadFile(configPath)
 	require.NoError(t, readErr)
 	assert.Contains(t, string(data), "name: log-everything")
+}
+
+func TestInitProfileYoloIsDeprecatedAliasForMonitor(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, stderr, err := runCLI(t, "--config", configPath, "init", "--profile", "yolo")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `profile "yolo" is deprecated`)
+	sel, err := loadPolicySelection()
+	require.NoError(t, err)
+	assert.Equal(t, "monitor", sel.Mode)
+}
+
+// init writes an overlay profile with standard's rules included, so the file
+// protects on its own.
+func TestInitOverlayProfileWritesStandardRules(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "openclaw")
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewFileStore(configPath), nil)
+	require.NoError(t, err)
+	for command, want := range map[string]engine.Action{"rm -rf /": engine.ActionDeny, "cat ~/.aws/credentials": engine.ActionDeny, "git status": engine.ActionAllow, "frobnicate --x": engine.ActionAsk} {
+		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, want, got.Action, command)
+	}
+}
+
+func TestInitStrictProfileWritesStandardRules(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "strict")
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewFileStore(configPath), nil)
+	require.NoError(t, err)
+	// strict allowlists cat; standard's credential rules must still apply.
+	for command, want := range map[string]engine.Action{"rm -rf /": engine.ActionDeny, "cat ~/.aws/credentials": engine.ActionDeny, "git status": engine.ActionAllow, "frobnicate --x": engine.ActionDeny} {
+		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, want, got.Action, command)
+	}
 }
 
 func TestPolicyCheckValid(t *testing.T) {
