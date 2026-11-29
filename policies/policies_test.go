@@ -82,3 +82,44 @@ func TestRetiredProfileNamesLoadTheirReplacement(t *testing.T) {
 	assert.Equal(t, "standard", to)
 	assert.Empty(t, notice)
 }
+
+// A profile written out on its own decides every corpus case as the loader's
+// standard + overlay does, so it never lacks standard's rules.
+func TestStandaloneOverlayMatchesLayered(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "corpus.yaml"))
+	require.NoError(t, err)
+	var cases []struct {
+		Tool, Command string
+		Params        map[string]any
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &cases))
+	cases = append(cases,
+		struct {
+			Tool, Command string
+			Params        map[string]any
+		}{Tool: "some_new_tool"},
+		struct {
+			Tool, Command string
+			Params        map[string]any
+		}{Command: "frobnicate --x"})
+	for name := range overlays {
+		for _, goos := range []string{"linux", "windows", "darwin"} {
+			data, err := StandaloneFor(name, goos)
+			require.NoError(t, err)
+			alone, err := engine.New(engine.NewMemoryStore(data, name+".yaml"), nil)
+			require.NoError(t, err)
+			both := layered(t, goos, name)
+			for _, tc := range cases {
+				tool, params := tc.Tool, tc.Params
+				if tool == "" {
+					tool = "exec"
+				}
+				if tc.Command != "" {
+					params = map[string]any{"command": tc.Command}
+				}
+				call := engine.ToolCall{Agent: "openclaw:main", Tool: tool, Params: params}
+				assert.Equal(t, both.Evaluate(call).Action, alone.Evaluate(call).Action, "%s on %s: %s %v", name, goos, tool, params)
+			}
+		}
+	}
+}

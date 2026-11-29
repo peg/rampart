@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/peg/rampart/internal/build"
+	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/policies"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -132,6 +133,23 @@ func TestInitProfileYoloIsDeprecatedAliasForMonitor(t *testing.T) {
 	sel, err := loadPolicySelection()
 	require.NoError(t, err)
 	assert.Equal(t, "monitor", sel.Mode)
+}
+
+// init writes an overlay profile with standard's rules included, so the file
+// protects on its own.
+func TestInitOverlayProfileWritesStandardRules(t *testing.T) {
+	dir := t.TempDir()
+	testSetHome(t, dir)
+	configPath := filepath.Join(dir, "rampart.yaml")
+
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "openclaw")
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewFileStore(configPath), nil)
+	require.NoError(t, err)
+	for command, want := range map[string]engine.Action{"rm -rf /": engine.ActionDeny, "cat ~/.aws/credentials": engine.ActionDeny, "git status": engine.ActionAllow, "frobnicate --x": engine.ActionAsk} {
+		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, want, got.Action, command)
+	}
 }
 
 func TestPolicyCheckValid(t *testing.T) {

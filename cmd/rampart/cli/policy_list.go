@@ -133,7 +133,7 @@ func newPolicyShowCmd(_ *rootOptions) *cobra.Command {
 			if !isSupportedProfile(name) {
 				return fmt.Errorf("policy: %q is not a built-in profile. Run 'rampart policy list' to see available profiles", name)
 			}
-			content, err := policies.Profile(name)
+			content, err := policies.Standalone(name)
 			if err != nil {
 				return fmt.Errorf("policy: read built-in profile %q: %w", name, err)
 			}
