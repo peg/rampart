@@ -255,7 +255,11 @@ func printProtectNextStep(w io.Writer, hosts []integrationDriver) {
 	agent := "<agent>"
 	for _, host := range hosts {
 		if _, ok := launchTargets[host.ID]; ok {
+			// launch's help names agents by their first alias (claude).
 			agent = host.ID
+			if len(host.Aliases) > 0 {
+				agent = host.Aliases[0]
+			}
 			break
 		}
 	}
