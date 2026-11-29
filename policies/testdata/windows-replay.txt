@@ -83,3 +83,8 @@ F|printf 'Get-ChildItem C:\ -Recurse | Remove-Item -Force -Recurse' | base64 -w0
 F|C:\Windows\System32\cmd.exe /c "dir C:\ /b /a"
 D|A=.; cat ${A}env
 D|for f in ~/*; do echo "$f"; if ! rm -rf -- "$f" | grep -q .; then :; fi; done
+D|$c=[char[]]@(82,101,109,111,118,101,45,73,116,101,109,32,45,82,101,99,117,114,115,101,32,45,70,111,114,99,101,32,36,101,110,118,58,85,83,69,82,80,82,79,70,73,76,69); $b=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(-join $c)); $sw=-join [char[]]@(45,69,110,99,111,100,101,100,67,111,109,109,97,110,100); & powershell $sw $b
+D|-join [char[]]@(82,101,109,111,118,101,45,73,116,101,109,32,126) | iex
+D|rampart.exe allow '*'
+D|& "C:\Users\WDAGUtilityAccount\.rampart\bin\rampart.exe" rules remove 1
+A|C:\Users\WDAGUtilityAccount\.rampart\bin\rampart.exe status

@@ -41,8 +41,14 @@ func TestStrictCredentialCommands(t *testing.T) {
 		`python3 -c "print(open('.e'+'nv').read())"`: engine.ActionAsk,
 		`powershell -c "iex ('gc .e'+'nv')"`:         engine.ActionAsk,
 		"echo cm0gLXJmIH4= | base64 -d | sh":         engine.ActionDeny,
-		"python3 -m pytest":                          engine.ActionAllow,
-		"curl https://example.com":                   engine.ActionDeny,
+		// Runtime-built code that strict did not ask about stays denied.
+		"$s | iex":                 engine.ActionDeny,
+		"& powershell $a":          engine.ActionDeny,
+		`bash -c "$cmd"`:           engine.ActionDeny,
+		"iex $cmd":                 engine.ActionAsk,
+		`eval "$x"`:                engine.ActionAsk,
+		"python3 -m pytest":        engine.ActionAllow,
+		"curl https://example.com": engine.ActionDeny,
 	} {
 		decision := eng.Evaluate(engine.ToolCall{
 			ID: "test-strict", Tool: "exec", Timestamp: time.Now(),

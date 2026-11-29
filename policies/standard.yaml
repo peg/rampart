@@ -239,8 +239,9 @@ policies:
       # "rampart token", "approve" and "deny" are denied because they expose the
       # serve credential or decide pending approvals; "uninstall", "protect" and
       # "quickstart" rewrite the hooks that enforce this policy.
-      # Read-only operational commands do not match these mutation rules and
-      # fall through to the rest of the standard policy normally.
+      # Read-only operational commands (status, rules, rules list) do not
+      # match these mutation rules and fall through to the rest of the
+      # standard policy normally.
       - action: deny
         when:
           command_matches:
@@ -249,8 +250,8 @@ policies:
             - "rampart allow *"
             - "rampart block"
             - "rampart block *"
-            - "rampart rules"
-            - "rampart rules *"
+            - "rampart rules *remove*"
+            - "rampart rules *reset*"
             - "rampart policy generate*"
             - "rampart policy fetch*"
             - "rampart policy install*"
@@ -281,8 +282,8 @@ policies:
             - "/**/rampart allow *"
             - "/**/rampart block"
             - "/**/rampart block *"
-            - "/**/rampart rules"
-            - "/**/rampart rules *"
+            - "/**/rampart rules *remove*"
+            - "/**/rampart rules *reset*"
             - "/**/rampart policy generate*"
             - "/**/rampart policy fetch*"
             - "/**/rampart policy install*"
@@ -312,8 +313,8 @@ policies:
             - "./rampart allow *"
             - "./rampart block"
             - "./rampart block *"
-            - "./rampart rules"
-            - "./rampart rules *"
+            - "./rampart rules *remove*"
+            - "./rampart rules *reset*"
             - "./rampart policy generate*"
             - "./rampart policy fetch*"
             - "./rampart policy install*"
@@ -413,7 +414,8 @@ policies:
           command_matches:
             - "rampart --** allow*"
             - "rampart --** block*"
-            - "rampart --** rules*"
+            - "rampart --** rules *remove*"
+            - "rampart --** rules *reset*"
             - "rampart --** policy generate*"
             - "rampart --** policy fetch*"
             - "rampart --** policy install*"
@@ -431,7 +433,8 @@ policies:
             - "rampart --** quickstart*"
             - "/**/rampart --** allow*"
             - "/**/rampart --** block*"
-            - "/**/rampart --** rules*"
+            - "/**/rampart --** rules *remove*"
+            - "/**/rampart --** rules *reset*"
             - "/**/rampart --** policy generate*"
             - "/**/rampart --** policy fetch*"
             - "/**/rampart --** policy install*"
@@ -449,7 +452,8 @@ policies:
             - "/**/rampart --** quickstart*"
             - "./rampart --** allow*"
             - "./rampart --** block*"
-            - "./rampart --** rules*"
+            - "./rampart --** rules *remove*"
+            - "./rampart --** rules *reset*"
             - "./rampart --** policy generate*"
             - "./rampart --** policy fetch*"
             - "./rampart --** policy install*"
@@ -493,7 +497,7 @@ policies:
             - "Stop-Process **rampart*"
             - "spps **rampart*"
             - "kill -n* **rampart*"
-            - "taskkill **rampart*"
+            - "taskkill **rampart**"
             - "**rampart* | stop-process*"
             - "**rampart* | Stop-Process*"
             - "**rampart* | spps*"
@@ -901,7 +905,7 @@ policies:
             - "git commit -am *"
             - "git add *"
             - "echo *"
-        message: ".env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"
+        message: "This command names a .env file or can reach one through a glob or recursive search, and .env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"
       # Credential exfiltration via curl @file upload syntax
       - action: deny
         when:
@@ -1220,6 +1224,13 @@ policies:
             - "source /dev/fd/"
             - ". /dev/fd/"
         message: "Obfuscated command execution blocked"
+      # eval or sh -c whose whole program is a variable (eval "$cmd",
+      # bash -c "$1") is offered by the engine as "sh -c runtime-built-code".
+      - action: ask
+        when:
+          command_matches:
+            - "sh -c runtime-built-code"
+        message: "The shell builds this code at runtime, so Rampart can't read what it runs"
       # Content piped into a shell, and xxd reverse dumps. command_contains and
       # command_matches are ORed. A pipe into a word that starts with "sh" is
       # denied unless the next character can only continue a plain command

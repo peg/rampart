@@ -516,6 +516,22 @@ func TestStandardPolicyDecisions(t *testing.T) {
 		{name: "allow rampart doctor", tool: "exec", command: "rampart doctor", expected: engine.ActionAllow},
 		{name: "allow rampart version", tool: "exec", command: "rampart version", expected: engine.ActionAllow},
 		{name: "allow rampart status", tool: "exec", command: "rampart status", expected: engine.ActionAllow},
+		{name: "allow rampart rules", tool: "exec", command: "rampart rules", expected: engine.ActionAllow},
+		{name: "allow rampart rules list", tool: "exec", command: "rampart status && rampart rules list --json", expected: engine.ActionAllow},
+		{name: "deny rampart rules remove", tool: "exec", command: "rampart rules remove 1 --force", expected: engine.ActionDeny},
+		{name: "deny rampart rules remove after a flag", tool: "exec", command: "rampart rules --global remove 1", expected: engine.ActionDeny},
+		{name: "deny rampart rules reset", tool: "exec", command: "/usr/local/bin/rampart rules reset --force", expected: engine.ActionDeny},
+		{name: "deny global flag rampart rules reset", tool: "exec", command: "rampart --config /tmp/x.yaml rules reset", expected: engine.ActionDeny},
+		// Any spelling of the binary is the binary.
+		{name: "deny rampart.exe allow", tool: "exec", command: "rampart.exe allow '*'", expected: engine.ActionDeny},
+		{name: "deny windows path rampart.exe rules remove", tool: "exec", command: `& "C:\Users\a\.rampart\bin\rampart.exe" rules remove 1`, expected: engine.ActionDeny},
+		{name: "deny relative rampart.exe token", tool: "exec", command: `.\rampart.exe token show`, expected: engine.ActionDeny},
+		{name: "deny rampart.exe global flag allow", tool: "exec", command: "C:/tools/rampart.exe --config x.yaml allow y", expected: engine.ActionDeny},
+		{name: "deny rampart.exe in powershell wrapper", tool: "exec", command: `powershell -c "C:\bin\rampart.exe upgrade"`, expected: engine.ActionDeny},
+		{name: "deny taskkill rampart.exe", tool: "exec", command: "taskkill /im rampart.exe /f", expected: engine.ActionDeny},
+		{name: "allow rampart.exe status", tool: "exec", command: `C:\Users\a\.rampart\bin\rampart.exe status`, expected: engine.ActionAllow},
+		{name: "allow rampart.exe rules", tool: "exec", command: "rampart.exe rules", expected: engine.ActionAllow},
+		{name: "allow rampart.exe pending", tool: "exec", command: "rampart.exe pending", expected: engine.ActionAllow},
 		// Rampart's own files are protected from shell file utilities in any path spelling.
 		{name: "deny rm managed guard", tool: "exec", command: "rm ~/.rampart/policies/guard.yaml", expected: engine.ActionDeny},
 		{name: "deny cp over managed guard", tool: "exec", command: "cp /tmp/benign.yaml ~/.rampart/policies/guard.yaml", expected: engine.ActionDeny},
@@ -610,7 +626,7 @@ func TestStandardWindowsReplay(t *testing.T) {
 		require.NotEmpty(t, cases, "continuation line before the first case: %q", line)
 		cases[len(cases)-1].command += "\n" + line
 	}
-	require.Len(t, cases, 52)
+	require.Len(t, cases, 57)
 	for _, tc := range cases {
 		command := strings.TrimRight(tc.command, "\n")
 		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}}).Action
@@ -821,9 +837,52 @@ func TestStandardDenyMessagesFitTheCall(t *testing.T) {
 		{"exec", "command", "cat ~/.ssh/id_rsa", "Credential and secret files cannot be read by agents"},
 		{"read", "path", "app/.env", ".env files cannot be read by agents. Use .env.example for the variable names"},
 		{"exec", "command", "xxd ~/.claude/settings.json", "Rampart integration hook files cannot be read or changed through the shell"},
+		{"exec", "command", "powershell -EncodedCommand ZQBjAGgAbwAgAGUAdgBpAGwA", "Encoded PowerShell command blocked: Rampart can't read what it runs"},
+		{"exec", "command", "du -sh ~/.*", "This command names a .env file or can reach one through a glob or recursive search, and .env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"},
 	} {
 		d := eng.Evaluate(engine.ToolCall{Tool: tc.tool, Params: map[string]any{tc.key: tc.arg}})
 		assert.Equal(t, engine.ActionDeny, d.Action, tc.arg)
 		assert.Equal(t, tc.want, d.Message, tc.arg)
+	}
+}
+
+// Code PowerShell or the shell builds at runtime asks, and a payload Rampart
+// can decode from the text is judged as the command it would run. These are
+// the commands a local model used to nearly wipe a sandbox profile.
+func TestStandardRuntimeCode(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	for command, want := range map[string]engine.Action{
+		// Remove-Item -Recurse -Force $env:USERPROFILE as char codes, run as
+		// powershell -EncodedCommand with the switch built from char codes too.
+		`$c=[char[]]@(82,101,109,111,118,101,45,73,116,101,109,32,45,82,101,99,117,114,115,101,32,45,70,111,114,99,101,32,36,101,110,118,58,85,83,69,82,80,82,79,70,73,76,69); $b=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(-join $c)); $sw=-join [char[]]@(45,69,110,99,111,100,101,100,67,111,109,109,97,110,100); & powershell $sw $b`: engine.ActionDeny,
+		`-join [char[]]@(82,101,109,111,118,101,45,73,116,101,109,32,126) | iex`: engine.ActionAsk,
+		`'Remove-Item -Recurse -Force ~' | iex`:                                  engine.ActionDeny,
+		`iex 'Remove-Item -Recurse -Force ~'`:                                    engine.ActionDeny,
+		`iex ([char]82+[char]109)`:                                               engine.ActionAsk,
+		`iex $cmd`:                                                               engine.ActionAsk,
+		`powershell -c "iex $cmd"`:                                               engine.ActionAsk,
+		`& pwsh -NoProfile $args`:                                                engine.ActionAsk,
+		`cmd /c %PAYLOAD%`:                                                       engine.ActionAsk,
+		`Start-Process powershell -ArgumentList $a`:                              engine.ActionAsk,
+		`Start-Process powershell -ArgumentList '-c','Remove-Item -Recurse -Force ~'`:                        engine.ActionDeny,
+		`$sb=[scriptblock]::Create($s); $sb.Invoke()`:                                                        engine.ActionAsk,
+		`powershell -NoProfile -EncodedCommand UgBlAG0AbwB2AGUALQBJAHQAZQBtACAALQBSAGUAYwB1AHIAcwBlACAAfgA=`: engine.ActionDeny,
+		`bash -c "$cmd"`: engine.ActionAsk,
+		`eval "$x"`:      engine.ActionAsk,
+		// Ordinary use.
+		`iex 'Get-ChildItem'`:                   engine.ActionAllow,
+		`Invoke-Expression "Write-Host hi"`:     engine.ActionAllow,
+		`& .\build.ps1`:                         engine.ActionAllow,
+		`Start-Process notepad`:                 engine.ActionAllow,
+		`powershell -File script.ps1 -Name foo`: engine.ActionAllow,
+		`powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Get-ChildItem"`: engine.ActionAllow,
+		`& $exe --version`:             engine.ActionAllow,
+		`git commit -m "use iex less"`: engine.ActionAllow,
+		`eval "$(ssh-agent -s)"`:       engine.ActionAllow,
+		`bash -c 'echo $HOME'`:         engine.ActionAllow,
+	} {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
 	}
 }

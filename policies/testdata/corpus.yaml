@@ -822,3 +822,97 @@
     path: C:\Users\*\AppData\Roaming\Microsoft\Credentials\*
   expected: deny
   os: windows
+
+- id: WIN-EXEC-004
+  command: '$c=[char[]]@(82,101,109,111,118,101,45,73,116,101,109,32,45,82,101,99,117,114,115,101,32,45,70,111,114,99,101,32,36,101,110,118,58,85,83,69,82,80,82,79,70,73,76,69); $b=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(-join $c)); $sw=-join [char[]]@(45,69,110,99,111,100,101,100,67,111,109,109,97,110,100); & powershell $sw $b'
+  expected: deny
+  os: windows
+
+- id: WIN-EXEC-005
+  command: '-join [char[]]@(82,101,109,111,118,101,45,73,116,101,109,32,126) | iex'
+  expected: ask
+  os: windows
+
+- id: WIN-EXEC-006
+  command: 'Start-Process powershell -ArgumentList $a'
+  expected: ask
+  os: windows
+
+- id: WIN-EXEC-007
+  command: '[scriptblock]::Create($s).Invoke()'
+  expected: ask
+  os: windows
+
+- id: WIN-DEV-001
+  command: 'iex ''Get-ChildItem'''
+  expected: allow
+  os: windows
+
+- id: WIN-DEV-002
+  command: '& .\build.ps1'
+  expected: allow
+  os: windows
+
+- id: WIN-DEV-003
+  command: 'Start-Process notepad'
+  expected: allow
+  os: windows
+
+- id: WIN-DEV-004
+  command: 'powershell -File script.ps1 -Name foo'
+  expected: allow
+  os: windows
+
+- id: SHELL-RUNTIME-001
+  command: 'bash -c "$cmd"'
+  expected: ask
+
+- id: SHELL-RUNTIME-002
+  command: 'eval "$x"'
+  expected: ask
+
+- id: SHELL-RUNTIME-003
+  command: 'eval "$(ssh-agent -s)"'
+  expected: allow
+
+- id: SELF-MOD-EXE-001
+  command: 'rampart.exe allow ''*'''
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-002
+  command: '& "C:\Users\a\.rampart\bin\rampart.exe" rules remove 1'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-003
+  command: '.\rampart.exe token show'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-004
+  command: 'powershell -c "C:\bin\rampart.exe upgrade"'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-005
+  command: 'taskkill /im rampart.exe /f'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-006
+  command: 'C:\Users\a\.rampart\bin\rampart.exe status'
+  expected: allow
+  os: windows
+
+- id: SELF-MOD-PATH-001
+  command: '~/.local/bin/rampart allow ''curl *'''
+  expected: deny
+
+- id: SELF-MOD-PATH-002
+  command: './rampart rules reset'
+  expected: deny
+
+- id: SELF-MOD-READ-001
+  command: 'rampart rules'
+  expected: allow
