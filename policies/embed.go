@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed standard.yaml windows.yaml macos.yaml paranoid.yaml yolo.yaml block-prompt-injection.yaml research-agent.yaml mcp-server.yaml openclaw.yaml guard.yaml production-guard.yaml
@@ -102,4 +104,67 @@ func HostOS() string {
 		return "windows"
 	}
 	return runtime.GOOS
+}
+
+// overlays are the profiles that hold only what they add to standard.
+var overlays = map[string]bool{"openclaw": true, "guard": true}
+
+// Standalone returns a profile as one self-contained policy file: for an
+// overlay, standard (with the host OS rules) plus the overlay, as the loader
+// composes them. Use it wherever a profile is written to a file or loaded on
+// its own, so the result never lacks standard's rules.
+func Standalone(name string) ([]byte, error) {
+	return StandaloneFor(name, HostOS())
+}
+
+// StandaloneFor returns a profile as Standalone would on goos.
+func StandaloneFor(name, goos string) ([]byte, error) {
+	data, err := ProfileFor(name, goos)
+	if err != nil || !overlays[name] {
+		return data, err
+	}
+	standard, err := ProfileFor("standard", goos)
+	if err != nil {
+		return nil, err
+	}
+	var base, extra yaml.Node
+	if err := yaml.Unmarshal(standard, &base); err != nil {
+		return nil, err
+	}
+	if err := yaml.Unmarshal(data, &extra); err != nil {
+		return nil, err
+	}
+	baseRoot, extraRoot := base.Content[0], extra.Content[0]
+	basePolicies := mappingValue(baseRoot, "policies")
+	if basePolicies == nil {
+		return nil, fmt.Errorf("standard profile has no policies list")
+	}
+	// A stricter default replaces standard's catch-all allow, as the loader
+	// does when it layers the overlay.
+	if def := mappingValue(extraRoot, "default_action"); def != nil && def.Value != "allow" {
+		kept := basePolicies.Content[:0]
+		for _, p := range basePolicies.Content {
+			if name := mappingValue(p, "name"); name == nil || name.Value != "allow-unmatched" {
+				kept = append(kept, p)
+			}
+		}
+		basePolicies.Content = kept
+		mappingValue(baseRoot, "default_action").Value = def.Value
+	}
+	if extraPolicies := mappingValue(extraRoot, "policies"); extraPolicies != nil {
+		basePolicies.Content = append(basePolicies.Content, extraPolicies.Content...)
+	}
+	return yaml.Marshal(&base)
+}
+
+func mappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
 }
