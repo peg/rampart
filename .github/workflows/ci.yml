@@ -157,7 +157,7 @@ jobs:
           for policy in standard strict monitor; do
             "$RUNNER_TEMP/rampart" policy check --config "policies/${policy}.yaml"
           done
-          for policy in policies/community/*.yaml; do
+          for policy in policies/packs/*.yaml; do
             "$RUNNER_TEMP/rampart" test --no-color "$policy"
           done
 
