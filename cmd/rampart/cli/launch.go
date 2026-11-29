@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"os/signal"
@@ -208,12 +209,16 @@ Supported agents: ` + launchTargetNames() + `.`,
 				return err
 			}
 			// Fail closed: nothing below runs unless protection is confirmed.
-			if err := deps.protect(cmd, opts, driver, serveURL, timeout); err != nil {
+			if err := deps.protect(cmd, opts, driver, serveURL, timeout); errors.Is(err, errCodexHooksUntrusted) {
+				printCodexTrustSteps(cmd.ErrOrStderr(), launchRerunCommand(cmd, args))
+				fmt.Fprintln(cmd.ErrOrStderr(), "Codex was not started: it skips untrusted hooks, so Rampart would not see its tool calls.")
+				return exitCodeError{code: 1}
+			} else if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nrampart launch: refusing to start %s: %v\n", driver.DisplayName, err)
 				fmt.Fprintf(cmd.ErrOrStderr(), "Fix the checks above, or run `rampart verify %s` for details.\n", driver.VerifyTarget)
 				return exitCodeError{code: 1}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "\n✓ Rampart protection verified for %s. Starting: %s %s\n", driver.DisplayName, bin, strings.Join(argv, " "))
+			fmt.Fprintf(cmd.OutOrStdout(), "Starting %s: %s %s\n", driver.DisplayName, bin, strings.Join(argv, " "))
 			return deps.run(cmd, bin, argv, env)
 		},
 	}
@@ -336,7 +341,7 @@ func protectForLaunch(cmd *cobra.Command, opts *rootOptions, driver integrationD
 	report := runBehavioralVerification(cmd.Context(), driver.VerifyTarget, resolvedURL, timeout)
 	// A service that was already running loads a newly installed policy on
 	// its next reload, so give it a moment before treating a failure as final.
-	for attempt := 0; attempt < launchVerifyRetries && launchVerificationError(report) != nil; attempt++ {
+	for attempt := 0; attempt < launchVerifyRetries && launchVerificationError(report) != nil && !codexTrustOnlyFailure(report); attempt++ {
 		select {
 		case <-cmd.Context().Done():
 			return cmd.Context().Err()
@@ -345,9 +350,75 @@ func protectForLaunch(cmd *cobra.Command, opts *rootOptions, driver integrationD
 		report = runBehavioralVerification(cmd.Context(), driver.VerifyTarget, resolvedURL, timeout)
 	}
 	_ = writeVerificationReceipt(report)
-	fmt.Fprintln(cmd.OutOrStdout())
-	printVerificationReport(cmd.OutOrStdout(), report)
-	return launchVerificationError(report)
+	return reportLaunchVerification(cmd.OutOrStdout(), report)
+}
+
+// reportLaunchVerification prints one line when every check passed and the
+// full report otherwise. A Codex trust gap alone is left to the caller, which
+// prints the steps to fix it.
+func reportLaunchVerification(w io.Writer, report verificationReport) error {
+	if codexTrustOnlyFailure(report) {
+		return errCodexHooksUntrusted
+	}
+	if err := launchVerificationError(report); err != nil {
+		fmt.Fprintln(w)
+		printVerificationReport(w, report)
+		return err
+	}
+	fmt.Fprintf(w, "✓ Rampart verified (%d/%d checks)\n", report.Summary.Passed, report.Summary.Checks)
+	return nil
+}
+
+// errCodexHooksUntrusted means every check passed except Codex's own trust
+// record for the Rampart hooks, which only the user can grant inside Codex.
+var errCodexHooksUntrusted = errors.New("codex has not trusted the Rampart hooks yet")
+
+// codexTrustOnlyFailure reports whether the Codex hook trust check is the only
+// check that did not pass.
+func codexTrustOnlyFailure(report verificationReport) bool {
+	if report.Summary.Failed != 1 || report.Summary.Unverified != 0 {
+		return false
+	}
+	for _, check := range report.Checks {
+		if check.Status == verificationFail {
+			return check.ID == "codex-hook-trust"
+		}
+	}
+	return false
+}
+
+// printCodexTrustSteps tells the user how to trust the hooks, which Codex
+// only allows from inside Codex, and what to run afterwards.
+func printCodexTrustSteps(w io.Writer, rerun string) {
+	fmt.Fprintln(w, "\nCodex needs you to trust Rampart's hooks once:")
+	fmt.Fprintln(w, "  1. Run `codex`")
+	fmt.Fprintln(w, "  2. Type /hooks and trust the Rampart entries")
+	fmt.Fprintf(w, "  3. Quit, then rerun `%s`\n", rerun)
+}
+
+// launchRerunCommand rebuilds the launch command line the user typed.
+func launchRerunCommand(cmd *cobra.Command, args []string) string {
+	parts := []string{"rampart", "launch", args[0]}
+	for _, name := range []string{"model", "base-url", "serve-url", "timeout", "no-sandbox"} {
+		if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
+			if f.Value.Type() == "bool" {
+				if f.Value.String() == "true" {
+					parts = append(parts, "--"+name)
+				}
+			} else {
+				parts = append(parts, "--"+name, f.Value.String())
+			}
+		}
+	}
+	if len(args) > 1 {
+		parts = append(append(parts, "--"), args[1:]...)
+	}
+	for i, part := range parts {
+		if part == "" || strings.Trim(part, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,:/=@%+") != "" {
+			parts[i] = shellQuoteCodexHookArg(part)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // Verification is retried for up to about five seconds while a running

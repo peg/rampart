@@ -1035,3 +1035,79 @@ func TestMultiStoreDir_LoadsPolicyWrittenByCustomPolicyWriter(t *testing.T) {
 	require.Len(t, cfg.Policies[0].Rules, 1)
 	assert.False(t, cfg.Policies[0].Rules[0].Added.IsZero())
 }
+
+// standardLikePrimary mirrors the standard profile's shape: default_action deny
+// masked by a lowest-priority allow-unmatched catch-all.
+const standardLikePrimary = `version: "1"
+default_action: deny
+policies:
+  - name: block-rm
+    match:
+      tool: exec
+    rules:
+      - action: deny
+        when:
+          command_matches: ["rm -rf *"]
+  - name: allow-unmatched
+    priority: 10000
+    rules:
+      - action: allow
+        when:
+          default: true
+        message: "No matching standard policy rule"
+`
+
+// A stricter profile in the policy directory must decide unmatched calls; the
+// primary's allow-unmatched catch-all used to turn its deny or ask into allow.
+func TestStores_StrictestUnmatchedDefaultWins(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cases := []struct {
+		name, dirDefault string
+		want             Action
+	}{
+		{"paranoid", "deny", ActionDeny},
+		{"openclaw", "ask", ActionAsk},
+		{"no-default", "", ActionAllow},
+		{"allow", "allow", ActionAllow},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			primary := filepath.Join(root, "standard.yaml")
+			require.NoError(t, os.WriteFile(primary, []byte(standardLikePrimary), 0o644))
+			dir := filepath.Join(root, "policies")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			body := "version: \"1\"\n"
+			if tc.dirDefault != "" {
+				body += "default_action: " + tc.dirDefault + "\n"
+			}
+			body += "policies:\n  - name: allow-ls\n    match:\n      tool: exec\n    rules:\n      - action: allow\n        when:\n          command_matches: [\"ls\"]\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, tc.name+".yaml"), []byte(body), 0o644))
+
+			stores := map[string]PolicyStore{
+				"multi":   NewMultiStore(primary, dir, quiet),
+				"mixed":   NewMixedStore(NewMemoryStore([]byte(standardLikePrimary), "embedded:standard"), dir, quiet),
+				"layered": NewLayeredStore(NewMultiStore(primary, dir, quiet), "", quiet),
+			}
+			for kind, store := range stores {
+				eng, err := New(store, quiet)
+				require.NoError(t, err, kind)
+				assert.Equal(t, tc.want, eng.Evaluate(execCall("claude-code", "frobnicate --x")).Action, kind+": unmatched")
+				assert.Equal(t, ActionDeny, eng.Evaluate(execCall("claude-code", "rm -rf /")).Action, kind+": primary deny rule")
+				assert.Equal(t, ActionAllow, eng.Evaluate(execCall("claude-code", "ls")).Action, kind+": directory allow rule")
+			}
+		})
+	}
+}
+
+// standard.yaml and openclaw.yaml side by side in one directory (the layout
+// doctor used to warn about): openclaw's ask applies to unmatched calls.
+func TestMultiStoreDir_CatchAllYieldsToStricterFileInSameDir(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "openclaw.yaml"), []byte("version: \"1\"\ndefault_action: ask\npolicies: []\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "standard.yaml"), []byte(standardLikePrimary), 0o644))
+	eng, err := New(NewMultiStore("", dir, quiet), quiet)
+	require.NoError(t, err)
+	assert.Equal(t, ActionAsk, eng.Evaluate(execCall("claude-code", "frobnicate --x")).Action)
+}

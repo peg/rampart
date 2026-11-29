@@ -2056,14 +2056,34 @@ func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, 
 	return store, cleanup, nil
 }
 
+// effectivePolicyStore is hookPolicyStore for commands that report on policy
+// instead of enforcing it (policy explain, policy check, bench), so they show
+// the decisions the hook makes. A policy file named explicitly must exist; it
+// is not silently replaced by the built-in standard.
+func effectivePolicyStore(cmd *cobra.Command, configPath string) (engine.PolicyStore, func(), error) {
+	if isExplicitConfig(cmd, configPath) {
+		if _, err := os.Stat(strings.TrimSpace(configPath)); err != nil {
+			return nil, nil, fmt.Errorf("policy file %s: %w", configPath, err)
+		}
+	}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return hookPolicyStore(cmd, configPath, "", deriveGitContext().root, quiet)
+}
+
+// isExplicitConfig reports whether configPath was chosen by the operator
+// (--config, or a non-default path set programmatically) rather than being
+// the relative rampart.yaml default.
+func isExplicitConfig(cmd *cobra.Command, configPath string) bool {
+	candidate := strings.TrimSpace(configPath)
+	if cmd != nil && cmd.Flags().Changed("config") {
+		return true
+	}
+	return candidate != "" && candidate != defaultConfigPath
+}
+
 func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, repoPolicyPath string, cleanup func(), err error) {
 	candidate := strings.TrimSpace(configPath)
-
-	explicit := candidate != "" && candidate != defaultConfigPath
-	if cmd != nil && cmd.Flags().Changed("config") {
-		explicit = true
-	}
-	if explicit {
+	if isExplicitConfig(cmd, configPath) {
 		path, cleanupPath, resolveErr := resolveWrapPolicyPath(candidate)
 		if resolveErr != nil {
 			return "", "", nil, resolveErr
