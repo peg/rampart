@@ -47,7 +47,7 @@ func TestSetupOpenClawDefaultSelectionFailsClosed(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), testCase.want) {
 				t.Fatalf("setup error = %v, want %q", err, testCase.want)
 			}
-			for _, flag := range []string{"--shim-only", "--no-preload", "--patch-tools"} {
+			for _, flag := range []string{"--shim-only", "--patch-tools"} {
 				if !strings.Contains(err.Error(), flag) {
 					t.Fatalf("setup error %q lacks explicit legacy guidance %s", err, flag)
 				}

@@ -36,8 +36,3 @@ coverage.out
 site/
 rampart-export-*.json
 
-# Preload library build artifacts (build from source with: cd preload && make)
-preload/librampart.so
-preload/librampart.dylib
-preload/librampart_test
-preload/spawn_probe

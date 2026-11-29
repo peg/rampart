@@ -88,62 +88,6 @@ func TestExtractToolResponse(t *testing.T) {
 	}
 }
 
-// --- isPreloadRuntimeReady (preload.go) ---
-
-func TestIsPreloadRuntimeReady(t *testing.T) {
-	t.Run("healthy", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/healthz" {
-				writeTestRampartHealth(w)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-		}))
-		defer srv.Close()
-		if !isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected true for healthy server")
-		}
-	})
-
-	t.Run("unrelated HTTP 200 service", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		}))
-		defer srv.Close()
-		if isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected false for a non-Rampart health endpoint")
-		}
-	})
-
-	t.Run("legacy Rampart health payload", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "ok", "mode": "monitor", "uptime_seconds": 1, "version": "v1.3.0",
-			})
-		}))
-		defer srv.Close()
-		if !isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected a pre-service-marker Rampart daemon to remain compatible")
-		}
-	})
-
-	t.Run("unhealthy", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}))
-		defer srv.Close()
-		if isPreloadRuntimeReady(context.Background(), srv.URL) {
-			t.Error("expected false for unhealthy server")
-		}
-	})
-
-	t.Run("unreachable", func(t *testing.T) {
-		if isPreloadRuntimeReady(context.Background(), "http://127.0.0.1:1") {
-			t.Error("expected false for unreachable server")
-		}
-	})
-}
-
 // --- waitForProxyReady (wrap.go) ---
 
 func TestWaitForProxyReady(t *testing.T) {

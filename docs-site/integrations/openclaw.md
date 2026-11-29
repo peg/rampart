@@ -15,7 +15,7 @@ The recommended managed path is fail closed: if the Rampart policy service is un
     - **OpenClaw >= 2026.5.2**: Recommended current path. Supports explicit plugin startup activation plus first-class plugin approvals on the shared `/approve` / native approval path.
     - **OpenClaw 2026.4.29 - 2026.5.1**: Supported for native plugin startup/interception; plugin approval delivery was not the launch baseline.
     - **OpenClaw 2026.3.28 - 2026.4.28**: Native plugin works for tool enforcement, but Rampart's polished approval path is supported on newer OpenClaw builds.
-    - **OpenClaw < 2026.3.28**: Legacy shim + bridge — exec-only coverage, requires re-patching after upgrades.
+    - **OpenClaw < 2026.3.28**: Legacy shell shim — exec-only coverage. Upgrade OpenClaw.
 
     `rampart protect openclaw` uses the native plugin on current supported OpenClaw versions. `rampart setup openclaw` remains available for advanced and legacy configurations.
 
@@ -284,15 +284,13 @@ rampart protect openclaw   # installs, restarts, and verifies the managed guard
 rampart log --deny   # recent denials
 ```
 
-## Legacy: shim + bridge (OpenClaw < 2026.3.28)
+## Legacy: shell shim (OpenClaw < 2026.3.28)
 
-If you're on an older OpenClaw version, `rampart setup openclaw` falls back to:
-
-1. Shell shim (exec interception via `SHELL` env override)
-2. OpenClaw gateway bridge (WebSocket, exec-only coverage)
-3. Dist patches for file tools (fragile, re-run after OpenClaw upgrades)
-
-Upgrade OpenClaw to get the native plugin and avoid the upgrade fragility.
+On older OpenClaw versions, `rampart setup openclaw --shim-only` installs a
+shell shim (exec interception via a `SHELL` override), and `--patch-tools` also
+patches the file tools (re-run after OpenClaw upgrades). The old gateway bridge
+was removed; upgrade OpenClaw and run `rampart setup openclaw` to get the
+native plugin and its approvals.
 
 ## Uninstall
 

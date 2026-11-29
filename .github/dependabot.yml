@@ -1,8 +1,5 @@
 # Version updates flow through staging. Dependabot security updates are not
 # enabled for this repository; govulncheck in CI covers Go vulnerabilities.
-#
-# The Dockerfile is not watched: its golang image must match go.mod, which CI
-# enforces, so Go upgrades land as one deliberate change to both files.
 version: 2
 updates:
   - package-ecosystem: gomod

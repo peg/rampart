@@ -57,17 +57,17 @@ recommended for production.
 
 For an exec call that reaches a Rampart integration, Rampart evaluates the
 command string exposed at that integration boundary. Native hooks (Claude
-Code, Codex, Cline, Gemini CLI, GitHub Copilot), wrap mode, preload mode, and
+Code, Codex, Cline, Gemini CLI, GitHub Copilot), wrap mode and
 the HTTP API can all evaluate such a command, but their interception coverage
 differs. If an agent runs `python3 script.py` through a covered boundary,
 Rampart sees and evaluates `python3 script.py` — but cannot inspect what
 `script.py` does internally.
 
 **Mitigations:**
-- **LD_PRELOAD cascade** (v0.1.9+): `rampart preload` intercepts supported child-process calls made by compatible dynamically linked programs. `rampart wrap` is a separate cooperative boundary: it covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
+- **Cooperative shell boundary:** `rampart wrap` covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
 - **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/strict policies.
 
-**Remaining surface:** LD_PRELOAD cascade applies only to preload mode, not wrap or native hooks (Claude Code, Codex, Cline, Gemini CLI, GitHub Copilot). Programs that use native file I/O without shelling out, or setuid binaries that drop LD_PRELOAD, are not covered.
+**Remaining surface:** Child processes an agent starts are not followed. Programs that use native file I/O without shelling out are not covered.
 
 **Multi-step sequences:** With file tool coverage enabled (native hooks, OpenClaw native plugin, or legacy `--patch-tools`), write-then-execute sequences are evaluated at both steps independently — the write is checked against file policies and the exec against command policies.
 
@@ -166,7 +166,6 @@ Rampart does **not** behave identically across every integration when policy eva
 
 **Current behavior:**
 - `rampart wrap --mode enforce` runs its own local policy service and denies shell commands when that service cannot confirm enforcement. Monitor mode permits them with a warning. This applies only to commands that reach the cooperative shell boundary.
-- `rampart preload` defaults to **fail-open** for transport and server failures unless explicitly configured fail-closed.
 - The native OpenClaw plugin defaults to fail closed for every tool when its
   policy service is unavailable. Operators can explicitly opt tools into
   degraded fail-open behavior with `failOpenTools` or the deprecated `failOpen`
@@ -233,20 +232,19 @@ Project-local `.rampart/policy.yaml` files are loaded automatically when present
 
 ## Integration-Specific Notes
 
-| Integration | Exec Coverage | File Coverage | Response Scanning | Cascade |
-|-------------|--------------|---------------|-------------------|---------|
-| Native hooks (Claude Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse | ❌ |
-| Native hooks (Codex CLI/IDE/desktop) | ✅ | ✅ (via hooks) | ✅ PostToolUse | ❌ |
-| Native hooks (GitHub Copilot CLI/VS Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse | ❌ |
-| Antigravity CLI/IDE plugin | ✅ | ✅ (via PreToolUse) | ❌ host omits result | ❌ |
-| Native hooks (Cline) | ✅ | ✅ (via hooks) | ❌ | ❌ |
-| `rampart wrap` | ✅ cooperative shell calls | ❌ | ❌ | ❌ |
-| `rampart preload` | ✅ | ❌ | ❌ | ✅ LD_PRELOAD |
-| `rampart protect openclaw` | ✅ | ✅ | ❌ | ❌ |
-| `rampart setup openclaw --patch-tools` | ✅ (shim) | ✅ (patched) | ❌ | ❌ |
-| `rampart setup codex` | ✅ (native hooks) | ✅ (native hooks) | ✅ PostToolUse | ❌ |
-| HTTP proxy | ✅ | ✅ | ✅ | ❌ |
-| MCP proxy | ✅ | ✅ | ✅ | ❌ |
+| Integration | Exec Coverage | File Coverage | Response Scanning |
+|-------------|--------------|---------------|-------------------|
+| Native hooks (Claude Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse |
+| Native hooks (Codex CLI/IDE/desktop) | ✅ | ✅ (via hooks) | ✅ PostToolUse |
+| Native hooks (GitHub Copilot CLI/VS Code) | ✅ | ✅ (via hooks) | ✅ PostToolUse |
+| Antigravity CLI/IDE plugin | ✅ | ✅ (via PreToolUse) | ❌ host omits result |
+| Native hooks (Cline) | ✅ | ✅ (via hooks) | ❌ |
+| `rampart wrap` | ✅ cooperative shell calls | ❌ | ❌ |
+| `rampart protect openclaw` | ✅ | ✅ | ❌ |
+| `rampart setup openclaw --patch-tools` | ✅ (shim) | ✅ (patched) | ❌ |
+| `rampart setup codex` | ✅ (native hooks) | ✅ (native hooks) | ✅ PostToolUse |
+| HTTP proxy | ✅ | ✅ | ✅ |
+| MCP proxy | ✅ | ✅ | ✅ |
 
 ### Platform Notes: macOS
 
@@ -264,7 +262,7 @@ These policies are active automatically when using the standard or strict profil
 
 v0.6.6 added Windows policy parity. Key differences from Linux/macOS:
 
-- **No LD_PRELOAD or wrap mode** — `rampart preload` and `rampart wrap` are not available. Use native hooks, the HTTP API, or the MCP proxy instead.
+- **No wrap mode** — `rampart wrap` is not available. Use native hooks, the HTTP API, or the MCP proxy instead.
 - **No POSIX file permissions** — `chmod 0600` is not enforced by the OS. Rampart protects its persisted token with an owner-only Windows DACL derived from the current process SID; other sensitive files need explicit Windows ACL hardening.
 - **Binary upgrade** — Rampart has no in-process self-upgrade. Rerun the checksum-verifying PowerShell installer to replace `rampart.exe`; the Windows binary and installer are not currently code-signed. Built-in policies load from the binary, so the new rules apply at once.
 - **Path separators** — Rampart normalizes backslashes to forward slashes internally for consistent policy matching.
@@ -298,7 +296,6 @@ The remaining risk is narrower but still real: in same-user deployments, any int
 
 **Where this still matters most:**
 - `rampart wrap`
-- `rampart preload`
 - ad hoc HTTP clients using the shared admin token from `~/.rampart/token`
 
 **Mitigations:**

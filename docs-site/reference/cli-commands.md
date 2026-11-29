@@ -115,7 +115,7 @@ service build and dispatched tool actions also require separate evidence.
 
 ### `rampart setup claude-code`
 
-Install native hooks into Claude Code. Adds `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks to `~/.claude/settings.json` — no LD_PRELOAD or shim needed. Most users should run `rampart protect claude-code`, which also installs the managed policies and verifies the result.
+Install native hooks into Claude Code. Adds `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks to `~/.claude/settings.json`. Most users should run `rampart protect claude-code`, which also installs the managed policies and verifies the result.
 
 ```bash
 rampart setup claude-code           # Install hooks
@@ -179,7 +179,7 @@ rampart setup codex --remove          # Remove Rampart hooks
 Rampart writes wildcard `PreToolUse` and `PostToolUse` handlers to
 `$CODEX_HOME/hooks.json` (or `~/.codex/hooks.json`). Existing unrelated hooks
 remain in place. The generated definition includes POSIX and Windows commands,
-does not replace the `codex` executable, and requires no preload library.
+and does not replace the `codex` executable.
 
 ### `rampart setup gemini` (experimental)
 
@@ -341,21 +341,6 @@ Absolute shell paths and direct process APIs are outside the boundary.
 rampart wrap -- aider                           # Enforce mode
 rampart wrap --mode monitor -- agent            # Audit only
 rampart wrap --config policy.yaml -- agent      # Custom policy
-```
-
-### `rampart preload`
-
-Add exec-family interception to supported dynamically linked processes via
-`LD_PRELOAD` or `DYLD_INSERT_LIBRARIES`.
-
-Current release archives and Homebrew packages contain the CLI only. Build the
-matching native library from a Rampart source checkout with
-`make -C preload install` before using this command.
-
-```bash
-rampart preload -- your-agent                   # Enforce mode
-rampart preload --mode monitor -- agent         # Audit only
-rampart preload --debug -- agent                # Debug to stderr
 ```
 
 ### `rampart mcp`

@@ -36,9 +36,8 @@ make test-plugins   # OpenClaw (node) and Hermes (python3) plugin tests
 ```
 
 CI runs the same checks, plus `go test -race ./...` on Linux, tests on macOS
-and Windows, `go mod tidy`, the preload library (`make -C preload test`),
-installer checks, policy checks, govulncheck, a Docker build and a
-GoReleaser snapshot. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+and Windows, `go mod tidy`, installer checks, policy checks, govulncheck and
+a GoReleaser snapshot. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 Run `make test-plugins` when you change anything under `internal/plugin/` or
 `scripts/compat-*`. It needs `node` (CI uses 24) and `python3` (CI uses 3.12).
@@ -54,11 +53,9 @@ internal/approval/   Approval queue
 internal/audit/      Hash-chained JSONL audit log
 internal/mcp/        rampart mcp proxy
 internal/plugin/     Embedded agent plugins (openclaw, hermes, opencode)
-internal/bridge/     Legacy OpenClaw approval bridge
 policies/            Built-in profiles (standard.yaml, guard.yaml, ...)
 policies/testdata/   Attack corpus and Windows replay for the standard profile
 policies/community/  Optional policy packs, each with inline tests
-preload/             LD_PRELOAD / DYLD library (C) for rampart preload
 scripts/             CI helper scripts and agent compatibility checks
 docs/                Architecture, threat model, API reference, rampart.sh page
 docs-site/           User documentation (MkDocs)

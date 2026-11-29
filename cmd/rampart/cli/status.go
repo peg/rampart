@@ -393,18 +393,14 @@ func detectProtectedAgents() []string {
 func openClawProtectionState(home string) string {
 	openclawDropIn := filepath.Join(home, ".config", "systemd", "user", "openclaw-gateway.service.d", "rampart.conf")
 	openclawShim := filepath.Join(home, ".local", "bin", "rampart-shim")
-	openclawConfig := filepath.Join(home, ".openclaw", "openclaw.json")
 	if isOpenClawPluginConfigured() {
 		return "OpenClaw (plugin)"
 	}
 	if _, err := os.Stat(openclawDropIn); err == nil {
-		return "OpenClaw (preload+bridge)"
+		return "OpenClaw (legacy drop-in)"
 	}
 	if _, err := os.Stat(openclawShim); err == nil {
-		return "OpenClaw (shim+bridge)"
-	}
-	if data, err := os.ReadFile(openclawConfig); err == nil && hasLegacyOpenClawBridgeConfig(data) {
-		return "OpenClaw (bridge)"
+		return "OpenClaw (shim)"
 	}
 	return ""
 }
@@ -499,19 +495,6 @@ func detectHermesPluginStateForHome(home string) hermesPluginState {
 func stringListContains(values []string, want string) bool {
 	for _, value := range values {
 		if strings.TrimSpace(value) == want {
-			return true
-		}
-	}
-	return false
-}
-
-func hasLegacyOpenClawBridgeConfig(data []byte) bool {
-	var cfg map[string]any
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return false
-	}
-	for _, key := range []string{"rampart", "rampartBridge", "rampart_bridge", "rampartUrl", "rampart_url"} {
-		if _, ok := cfg[key]; ok {
 			return true
 		}
 	}
