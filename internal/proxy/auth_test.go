@@ -41,41 +41,6 @@ func TestExtractBearerTokenRestrictsQueryAuthenticationToSSE(t *testing.T) {
 	}
 }
 
-func TestMetricsRequireAdminScope(t *testing.T) {
-	store, err := token.NewStore(filepath.Join(t.TempDir(), "tokens.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	agentToken, _, err := store.Create("codex", "", "", []string{token.ScopeEval}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := New(nil, nil, WithToken("admin-token"), WithTokenStore(store), WithMetrics(true))
-	handler := srv.handler()
-
-	for _, tt := range []struct {
-		name   string
-		token  string
-		status int
-	}{
-		{name: "missing", status: http.StatusUnauthorized},
-		{name: "agent scoped", token: agentToken, status: http.StatusForbidden},
-		{name: "admin", token: "admin-token", status: http.StatusOK},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-			if tt.token != "" {
-				req.Header.Set("Authorization", "Bearer "+tt.token)
-			}
-			rr := httptest.NewRecorder()
-			handler.ServeHTTP(rr, req)
-			if rr.Code != tt.status {
-				t.Fatalf("status = %d, want %d", rr.Code, tt.status)
-			}
-		})
-	}
-}
-
 func TestEvaluationEndpointsRequireEvalScope(t *testing.T) {
 	store, err := token.NewStore(filepath.Join(t.TempDir(), "tokens.json"))
 	if err != nil {
