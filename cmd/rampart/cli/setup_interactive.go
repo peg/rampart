@@ -374,9 +374,10 @@ func installPolicy(out io.Writer, home, profile string) error {
 # This file is NEVER overwritten by 'rampart upgrade'.
 # Put your project-specific or personal rules here.
 #
-# Files in ~/.rampart/policies/ are loaded alphabetically. This file loads
-# after standard.yaml so your rules take effect first (first-match-wins).
-# Name it z-custom.yaml if you want it to load last instead.
+# All files in ~/.rampart/policies/ are evaluated together, so file order
+# does not matter. Within a policy the first matching rule wins; across
+# policies the strictest result wins (deny > ask > watch > allow), so an
+# allow rule here cannot override a deny or ask from standard.yaml.
 #
 # Example: allow a specific command your workflow needs
 #
