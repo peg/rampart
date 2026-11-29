@@ -63,11 +63,6 @@ Watch reads from the audit log (`~/.rampart/audit/`) without needing the daemon.
 
 Every policy decision is written to `~/.rampart/audit/` as JSONL files (one per day). These are append-only, hash-chained for tamper evidence.
 
-```
-rampart report             # HTML summary of recent activity
-rampart report --last 7d   # last 7 days
-```
-
 ## The flows
 
 ### Claude Code / Cline native hooks

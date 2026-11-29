@@ -395,3 +395,19 @@ func tokenStatus(t token.Token) string {
 }
 
 // parseDuration is defined in report.go — reused here for --expires flag.
+
+// parseDuration parses durations with support for days (d) suffix.
+func parseDuration(s string) (time.Duration, error) {
+	// Handle custom "d" suffix for days
+	if strings.HasSuffix(s, "d") {
+		daysStr := strings.TrimSuffix(s, "d")
+		duration, err := time.ParseDuration(daysStr + "h")
+		if err != nil {
+			return 0, err
+		}
+		return duration * 24, nil
+	}
+
+	// Use standard Go duration parsing for other formats
+	return time.ParseDuration(s)
+}

@@ -114,9 +114,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	serveCmd := newServeCmd(opts, nil)
 	policyCmd := newPolicyCmd(opts)
 	auditCmd := newAuditCmd(opts)
-	reportCmd := newReportCmd(opts)
 	watchCmd := newWatchCmd(opts)
-	openClawCmd := newOpenClawCmd(opts)
 	approveCmd := newApproveCmd(opts)
 	denyCmd := newDenyCmd(opts)
 	pendingCmd := newPendingCmd(opts)
@@ -132,7 +130,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	tokenCmd := newTokenShowCmd()
 	testCmd := newTestCmd(opts)
 	benchCmd := newBenchCmd(opts)
-	quickstartCmd := newQuickstartCmd()
 	protectCmd := newProtectCmd(opts)
 	verifyCmd := newVerifyCmd()
 	launchCmd := newLaunchCmd(opts)
@@ -175,19 +172,15 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	// Group the stragglers so they don't clutter "Additional Commands"
 	auditCmd.GroupID = groupRuntime
-	reportCmd.GroupID = groupRuntime
 	initCmd.GroupID = groupSetup
 	mcpCmd.GroupID = groupHooks
-	openClawCmd.GroupID = groupHooks
 
 	cmd.AddCommand(versionCmd)
 	cmd.AddCommand(initCmd)
 	cmd.AddCommand(serveCmd)
 	cmd.AddCommand(policyCmd)
 	cmd.AddCommand(auditCmd)
-	cmd.AddCommand(reportCmd)
 	cmd.AddCommand(watchCmd)
-	cmd.AddCommand(openClawCmd)
 	cmd.AddCommand(approveCmd)
 	cmd.AddCommand(denyCmd)
 	cmd.AddCommand(pendingCmd)
@@ -203,7 +196,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(tokenCmd)
 	cmd.AddCommand(testCmd)
 	cmd.AddCommand(benchCmd)
-	cmd.AddCommand(quickstartCmd)
 	cmd.AddCommand(protectCmd)
 	cmd.AddCommand(verifyCmd)
 	cmd.AddCommand(launchCmd)

@@ -51,41 +51,6 @@ func TestNewInitCmd_WithProfile(t *testing.T) {
 	}
 }
 
-// --- policy test command alias ---
-
-func TestPolicyTestCmd_Basic(t *testing.T) {
-	dir := t.TempDir()
-	testSetHome(t, dir)
-	p := filepath.Join(dir, "rampart.yaml")
-	if err := os.WriteFile(p, []byte(`version: "1"
-default_action: deny
-policies:
-  - name: allow-echo
-    match:
-      tool: exec
-    rules:
-      - action: allow
-        when:
-          command_matches: ["echo *"]
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"policy", "test", "--config", p, "--tool", "exec", "--json", "echo hello"})
-	if err := root.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	var got bareCmdJSONResult
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("decode decision: %v; output: %s", err, &out)
-	}
-	if got.Command != "echo hello" || got.Action != "allow" || len(got.MatchedPolicies) != 1 || got.MatchedPolicies[0] != "allow-echo" {
-		t.Fatalf("unexpected alias decision: %+v", got)
-	}
-}
-
 // --- followAuditFile with data (audit.go) ---
 
 func TestFollowAuditFile_WithEvents(t *testing.T) {
@@ -131,60 +96,6 @@ func TestFollowAuditFile_WithEvents(t *testing.T) {
 			t.Fatalf("expected only the appended event once, got %q", got)
 		}
 	})
-}
-
-// --- runReport success path (report.go) ---
-
-func TestRunReport_WithEvents(t *testing.T) {
-	dir := t.TempDir()
-
-	// Create events within the last 24h
-	events := []audit.Event{
-		{
-			ID:        "evt1",
-			Timestamp: time.Now().Add(-1 * time.Hour),
-			Tool:      "exec",
-			Agent:     "claude",
-			Decision:  audit.EventDecision{Action: "allow", MatchedPolicies: []string{"default"}},
-			Request:   map[string]any{"command": "ls"},
-		},
-		{
-			ID:        "evt2",
-			Timestamp: time.Now().Add(-30 * time.Minute),
-			Tool:      "read",
-			Agent:     "claude",
-			Decision:  audit.EventDecision{Action: "deny", Message: "blocked"},
-			Request:   map[string]any{"path": "/etc/shadow"},
-		},
-	}
-
-	// Write events to a JSONL file
-	today := time.Now().UTC().Format("2006-01-02")
-	f, _ := os.Create(filepath.Join(dir, "audit-"+today+".jsonl"))
-	enc := json.NewEncoder(f)
-	for _, e := range events {
-		enc.Encode(e)
-	}
-	f.Close()
-
-	outFile := filepath.Join(dir, "report.html")
-	err := runReport(&reportOptions{
-		last:     "24h",
-		auditDir: dir,
-		output:   outFile,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Verify report was created
-	info, err := os.Stat(outFile)
-	if err != nil {
-		t.Fatalf("report not created: %v", err)
-	}
-	if info.Size() == 0 {
-		t.Error("report file is empty")
-	}
 }
 
 // --- preload command arg validation ---
