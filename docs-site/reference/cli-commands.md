@@ -607,14 +607,6 @@ Live terminal dashboard showing decisions in real time.
 rampart watch
 ```
 
-### `rampart report`
-
-Generate an HTML audit report.
-
-```bash
-rampart report
-```
-
 ## Audit
 
 ### `rampart audit tail`

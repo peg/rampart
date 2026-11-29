@@ -56,7 +56,6 @@ Review the log, then write policies:
 
 ```bash
 rampart audit stats
-rampart report
 ```
 
 ## Custom Policy
