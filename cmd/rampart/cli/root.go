@@ -158,7 +158,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	rulesCmd.GroupID = groupPolicy
 
 	serveCmd.GroupID = groupRuntime
-	tokenCmd.GroupID = groupRuntime
 	logCmd.GroupID = groupRuntime
 
 	approveCmd.GroupID = groupApprovals

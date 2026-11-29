@@ -37,7 +37,7 @@ Open it in a browser on the same machine. The page lists pending requests with
 **Approve** and **Deny** buttons, an **Always allow this** option that writes a
 permanent allow rule, and recent decisions. It refreshes on its own.
 
-Background or logged `serve` output leaves the token out. Run `rampart token`
+Background or logged `serve` output leaves the token out. Run `rampart token show`
 in your own terminal and open `http://localhost:9090/approvals#token=<token>`.
 
 ## From your phone

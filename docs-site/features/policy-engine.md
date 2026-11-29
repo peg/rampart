@@ -506,7 +506,7 @@ Force an immediate reload without restarting `rampart serve`:
 
 ```bash
 curl -X POST http://localhost:9090/v1/policy/reload \
-  -H "Authorization: Bearer $(rampart token)" \
+  -H "Authorization: Bearer $(rampart token show)" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
