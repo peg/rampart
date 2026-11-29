@@ -106,7 +106,7 @@ context. [Learn more →](reference/owasp-mapping.md#response-scanning-asi06)
 
     ---
 
-    Webhook notifications to Discord, Slack, or Teams when something gets blocked.
+    Webhook notifications to Discord, Slack, or any webhook when something gets blocked.
 
     [:octicons-arrow-right-24: Learn more](features/webhooks.md)
 

@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peg/rampart/internal/notify"
@@ -356,9 +357,9 @@ type NotifyConfig struct {
 	// URL is the webhook endpoint to send notifications to.
 	URL string `yaml:"url"`
 
-	// Platform specifies the notification format.
-	// Valid values: "auto", "slack", "discord", "teams", "webhook".
-	// "auto" detects the platform based on the URL. Default: "auto".
+	// Platform is deprecated and ignored: every URL receives the generic JSON
+	// payload. It stays so existing policy files still load under the strict
+	// decoder; setting it logs a one-time deprecation warning.
 	Platform string `yaml:"platform"`
 
 	// On specifies which decision types trigger notifications.
@@ -474,8 +475,21 @@ func (s *FileStore) Path() string {
 	return s.path
 }
 
+var notifyPlatformWarning sync.Once
+
+// warnDeprecatedNotifyPlatform logs once per process when a policy sets the
+// ignored notify.platform field.
+func warnDeprecatedNotifyPlatform(cfg *Config) {
+	if cfg.Notify != nil && strings.TrimSpace(cfg.Notify.Platform) != "" {
+		notifyPlatformWarning.Do(func() {
+			slog.Warn("engine: notify.platform is deprecated and ignored; every notify URL receives the generic JSON payload (with text/content for Slack, Mattermost and Discord)")
+		})
+	}
+}
+
 // validate checks a policy config for structural errors.
 func (cfg *Config) validate() error {
+	warnDeprecatedNotifyPlatform(cfg)
 	if version := strings.TrimSpace(cfg.Version); version != "" && version != "1" {
 		return fmt.Errorf("engine: unsupported policy version %q", cfg.Version)
 	}

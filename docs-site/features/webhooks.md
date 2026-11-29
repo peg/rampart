@@ -1,11 +1,11 @@
 ---
 title: Webhook Notifications
-description: "Send Rampart deny and approval events to Slack, Discord, Teams, or any webhook. Get immediate alerts when AI agents attempt risky commands or access."
+description: "Send Rampart deny and approval events to Slack, Discord, Mattermost, or any webhook. Get immediate alerts when AI agents attempt risky commands or access."
 ---
 
 # Webhook Notifications
 
-Get real-time alerts when Rampart blocks something. Works with Discord, Slack, Teams, or any HTTP endpoint.
+Get real-time alerts when Rampart blocks something. Works with Discord, Slack, Mattermost, or any HTTP endpoint.
 
 ## Setup
 
@@ -55,9 +55,14 @@ Rampart sends a JSON POST to your webhook URL:
   "command": "rm -rf /tmp/*",
   "policy": "protect-sys",
   "message": "Destructive command blocked",
-  "agent": "claude-code"
+  "agent": "claude-code",
+  "text": "Rampart deny: exec `rm -rf /tmp/*` (policy protect-sys)",
+  "content": "Rampart deny: exec `rm -rf /tmp/*` (policy protect-sys)"
 }
 ```
+
+`text` and `content` hold the same one-line summary (with the resolve link for
+approvals) so Slack, Mattermost and Discord incoming webhooks show it as is.
 
 `action` is `deny`, `watch` or `ask`; every approval request is reported as
 `ask`. `command` is the redacted command, path or URL. For a call through
@@ -106,14 +111,6 @@ notifications only when its `on:` list includes `ask`.
     ```yaml
     notify:
       url: "https://hooks.slack.com/services/T00/B00/xxxx"
-      on: ["deny"]
-    ```
-
-=== "Teams"
-
-    ```yaml
-    notify:
-      url: "https://outlook.office.com/webhook/..."
       on: ["deny"]
     ```
 

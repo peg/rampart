@@ -29,9 +29,8 @@ func (s *Server) sendWebhook(call engine.ToolCall, decision engine.Decision) {
 		Timestamp: call.Timestamp.Format(time.RFC3339),
 	}
 
-	notifier := notify.NewNotifier(s.notifyConfig.URL, s.notifyConfig.Platform)
-	if err := notifier.Send(event); err != nil {
-		s.logger.Error("proxy: webhook notification failed", "error_type", fmt.Sprintf("%T", err), "platform", s.notifyConfig.Platform)
+	if err := notify.NewGenericNotifier(s.notifyConfig.URL, 0).Send(event); err != nil {
+		s.logger.Error("proxy: webhook notification failed", "error_type", fmt.Sprintf("%T", err))
 	} else {
 		s.logger.Debug("proxy: webhook notification sent", "action", decision.Action.String())
 	}
@@ -62,9 +61,8 @@ func (s *Server) sendApprovalWebhook(call engine.ToolCall, decision engine.Decis
 		ResolveURL: resolveURL,
 	}
 
-	notifier := notify.NewNotifier(s.notifyConfig.URL, s.notifyConfig.Platform)
-	if err := notifier.Send(event); err != nil {
-		s.logger.Error("proxy: approval webhook notification failed", "error_type", fmt.Sprintf("%T", err), "platform", s.notifyConfig.Platform)
+	if err := notify.NewGenericNotifier(s.notifyConfig.URL, 0).Send(event); err != nil {
+		s.logger.Error("proxy: approval webhook notification failed", "error_type", fmt.Sprintf("%T", err))
 	} else {
 		s.logger.Debug("proxy: webhook notification sent", "action", decision.Action.String(), "approval_id", pending.ID)
 	}
