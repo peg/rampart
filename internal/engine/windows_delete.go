@@ -43,7 +43,7 @@ func windowsDeleteOperands(segment string) []string {
 		switch {
 		case token == "/s" || strings.HasPrefix(token, "-r"):
 			recursive = true
-		case token == "-filter" || token == "-include" || token == "-exclude":
+		case isPowerShellValueParameter(token):
 			index++ // skip the option's value
 		case strings.HasPrefix(token, "-") || isCmdSwitch(token):
 			// Other switches.
@@ -162,7 +162,7 @@ func powerShellPathOperands(args []string) []string {
 				index++
 				paths = append(paths, args[index])
 			}
-		case token == "-filter" || token == "-include" || token == "-exclude" || token == "-depth":
+		case isPowerShellValueParameter(token) || token == "-depth":
 			index++ // skip the option's value
 		case strings.HasPrefix(token, "-") || isCmdSwitch(token):
 		default:
@@ -268,7 +268,7 @@ func deleteTakesIndirectTarget(words []string) bool {
 		lower := strings.ToLower(words[index])
 		switch {
 		case lower == "--":
-		case lower == "-filter" || lower == "-include" || lower == "-exclude":
+		case isPowerShellValueParameter(lower):
 			index++
 		case strings.HasPrefix(lower, "$") || strings.HasPrefix(lower, "%") || strings.HasPrefix(lower, "@"):
 			return true
@@ -346,4 +346,18 @@ func isRelativeDeleteOperand(operand string) bool {
 	operand = strings.Trim(operand, `"'`)
 	return operand != "" && !strings.HasPrefix(operand, "/") && !strings.HasPrefix(operand, "~") &&
 		!strings.HasPrefix(operand, "$") && !strings.HasPrefix(operand, "%") && windowsPathAsPOSIX(operand) == ""
+}
+
+// isPowerShellValueParameter reports a lowercased option of the file cmdlets
+// or a common parameter whose next word is its value, not a path:
+// Remove-Item -Recurse -ErrorAction Stop.
+func isPowerShellValueParameter(token string) bool {
+	switch token {
+	case "-filter", "-include", "-exclude", "-credential", "-stream",
+		"-erroraction", "-ea", "-warningaction", "-wa", "-informationaction", "-infa",
+		"-errorvariable", "-ev", "-warningvariable", "-wv", "-informationvariable", "-iv",
+		"-outvariable", "-ov", "-outbuffer", "-ob", "-pipelinevariable", "-pv", "-progressaction", "-proga":
+		return true
+	}
+	return false
 }
