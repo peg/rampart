@@ -1285,6 +1285,11 @@ func doctorAudit(emit emitFn) (issues int, warnings int) {
 
 	emit("Audit", "ok", fmt.Sprintf("~/%s (%d files, latest: %s)", relHome(auditDir, home), len(files), latest))
 
+	// Windows guards files with ACLs; Go reports every writable file there as
+	// mode 0666, so the mode check below would flag them all.
+	if runtime.GOOS == "windows" {
+		return 0, 0
+	}
 	worldReadable := make([]string, 0, 4)
 	_ = filepath.WalkDir(auditDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
