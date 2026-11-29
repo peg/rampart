@@ -482,17 +482,6 @@ The separate `default_action` describes local policy configuration. An
 allow-by-default policy can actively deny matching requests and does not imply
 monitor mode.
 
-### `rampart inventory`
-
-Local observability snapshot for automation and debugging.
-
-Use `--json` for a stable machine-readable contract (`rampart.inventory.v1`) that includes protected agents, policy file load status, audit footprint, and local `rampart serve` reachability.
-
-```bash
-rampart inventory
-rampart inventory --json
-```
-
 ### `rampart test`
 
 Dry-run commands against your policies or run a declarative test suite.

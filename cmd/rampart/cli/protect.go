@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	osexec "os/exec"
@@ -489,6 +490,19 @@ func normalizeOpenClawServeURL(raw string) (string, error) {
 		return "", fmt.Errorf("OpenClaw's native plugin accepts only a loopback Rampart service")
 	}
 	return trimmed, nil
+}
+
+func isLoopbackURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	host := parsed.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func atomicWritePrivateFile(path string, data []byte) error {

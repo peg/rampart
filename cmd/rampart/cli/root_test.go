@@ -63,3 +63,29 @@ func TestRootHelpLeadsWithLocalModels(t *testing.T) {
 		}
 	}
 }
+
+// Merged commands keep their old names working but out of root help.
+func TestMergedCommandsKeepHiddenOldNames(t *testing.T) {
+	for _, tc := range []struct {
+		old  []string
+		want string
+	}{
+		{[]string{"audit", "tail"}, "rampart audit tail"},
+		{[]string{"audit", "verify"}, "rampart audit verify"},
+		{[]string{"inventory"}, "rampart status"},
+	} {
+		var out bytes.Buffer
+		root := NewRootCmd(context.Background(), &out, &out)
+		cmd, _, err := root.Find(tc.old)
+		if err != nil || cmd.CommandPath() != tc.want {
+			t.Errorf("%v resolved to %v (err %v), want %s", tc.old, cmd.CommandPath(), err, tc.want)
+		}
+		root.SetArgs([]string{"--help"})
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "\n  "+tc.old[0]+" ") {
+			t.Errorf("%s is listed in root help", tc.old[0])
+		}
+	}
+}
