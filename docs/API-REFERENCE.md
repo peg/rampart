@@ -32,7 +32,7 @@ Notes:
 - `GET /healthz` does not require authentication.
 - `POST /v1/tool/*` and `POST /v1/preflight/*` require either the local admin
   token or a per-agent token carrying `eval` scope.
-- Approval, rule, audit, policy/status/test, SSE, and metrics endpoints require
+- Approval, rule, audit, policy/status/test, and SSE endpoints require
   a credential carrying `admin` scope. A valid eval-only credential receives
   `403 Forbidden`.
 - `GET /v1/events/stream` accepts an admin-scoped bearer credential either in
@@ -1367,36 +1367,6 @@ Unauthenticated health check.
 ### curl
 ```bash
 curl "http://127.0.0.1:9090/healthz"
-```
-
-## GET /metrics
-Prometheus metrics endpoint. Available only when server starts with metrics enabled.
-
-### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
-
-### Response
-- `Content-Type`: Prometheus text exposition format
-- Includes Rampart metrics and Go/process collectors
-
-Primary Rampart metrics:
-
-- `rampart_decisions_total{action="...",policy="..."}` (counter)
-- `rampart_eval_duration_seconds` (histogram)
-- `rampart_pending_approvals` (gauge)
-- `rampart_policy_count` (gauge)
-- `rampart_uptime_seconds` (gauge)
-
-### Status Codes
-- `200 OK`
-- `401 Unauthorized`
-- `403 Forbidden` valid credential without admin scope
-- `404 Not Found` when metrics endpoint is disabled
-
-### curl
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:9090/metrics"
 ```
 
 ## Dashboard and Other Routes

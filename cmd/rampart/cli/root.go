@@ -114,7 +114,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	serveCmd := newServeCmd(opts, nil)
 	policyCmd := newPolicyCmd(opts)
 	auditCmd := newAuditCmd(opts)
-	reportCmd := newReportCmd(opts)
 	watchCmd := newWatchCmd(opts)
 	approveCmd := newApproveCmd(opts)
 	denyCmd := newDenyCmd(opts)
@@ -173,7 +172,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	// Group the stragglers so they don't clutter "Additional Commands"
 	auditCmd.GroupID = groupRuntime
-	reportCmd.GroupID = groupRuntime
 	initCmd.GroupID = groupSetup
 	mcpCmd.GroupID = groupHooks
 
@@ -182,7 +180,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(serveCmd)
 	cmd.AddCommand(policyCmd)
 	cmd.AddCommand(auditCmd)
-	cmd.AddCommand(reportCmd)
 	cmd.AddCommand(watchCmd)
 	cmd.AddCommand(newConvertCmd())
 	cmd.AddCommand(approveCmd)
