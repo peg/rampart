@@ -16,6 +16,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,6 +117,10 @@ func resolveAddr(addr string) (string, error) {
 	return resolveServeURLStrict(addr, fmt.Sprintf("http://localhost:%d", defaultServePort))
 }
 
+// errProxyTokenRequired is worded so the CLI error sanitizer leaves it intact:
+// "--token or ..." reads as a flag followed by its value and was redacted.
+var errProxyTokenRequired = errors.New("proxy auth token required: set RAMPART_TOKEN or pass --token")
+
 func resolveApproval(cmd *cobra.Command, addr, token, id string, approved bool) error {
 	resolvedAddr, err := resolveAddr(addr)
 	if err != nil {
@@ -126,7 +131,7 @@ func resolveApproval(cmd *cobra.Command, addr, token, id string, approved bool) 
 		return fmt.Errorf("resolve approval API credentials: %w", err)
 	}
 	if token == "" {
-		return fmt.Errorf("proxy auth token required (--token or RAMPART_TOKEN)")
+		return errProxyTokenRequired
 	}
 
 	body, _ := json.Marshal(map[string]any{
@@ -172,7 +177,7 @@ func listPendingDetails(cmd *cobra.Command, addr, token string, details bool) er
 		return fmt.Errorf("resolve approval API credentials: %w", err)
 	}
 	if token == "" {
-		return fmt.Errorf("proxy auth token required (--token or RAMPART_TOKEN)")
+		return errProxyTokenRequired
 	}
 
 	url := fmt.Sprintf("%s/v1/approvals", strings.TrimRight(resolvedAddr, "/"))

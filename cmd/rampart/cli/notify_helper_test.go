@@ -14,6 +14,8 @@
 package cli
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/peg/rampart/internal/engine"
@@ -242,5 +244,19 @@ func TestNotificationActionMatchesCompatibilityAliases(t *testing.T) {
 		if got := notificationActionMatches(tc.configured, tc.actual); got != tc.want {
 			t.Errorf("notificationActionMatches(%q, %q) = %t, want %t", tc.configured, tc.actual, got, tc.want)
 		}
+	}
+}
+
+// The pending/approve "no token" error goes through the CLI error sanitizer;
+// it must come out readable, not as "--token [REDACTED] RAMPART_TOKEN".
+func TestPendingWithoutTokenErrorSurvivesSanitizer(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	t.Setenv("RAMPART_TOKEN", "")
+	_, _, err := runCLI(t, "pending")
+	if !errors.Is(err, errProxyTokenRequired) {
+		t.Fatalf("pending without token: got %v, want %v", err, errProxyTokenRequired)
+	}
+	if got := sanitizeCommand(err.Error()); got != err.Error() || strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("sanitizer mangled help text: %q", got)
 	}
 }
