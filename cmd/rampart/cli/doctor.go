@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -402,14 +403,13 @@ func runDoctor(w io.Writer, jsonOut bool) error {
 // ~/.local/bin, %USERPROFILE%\.rampart\bin, or RAMPART_INSTALL_DIR), so the
 // running executable is the only reliable source.
 func doctorPathHint(goos, exe string) string {
-	dir := filepath.Dir(exe)
 	if exe == "" {
 		return "add the folder that holds rampart to your PATH"
 	}
 	if goos == "windows" {
-		return fmt.Sprintf(`$env:PATH += ";%s"  (and add it to your user PATH permanently)`, dir)
+		return fmt.Sprintf(`$env:PATH += ";%s"  (and add it to your user PATH permanently)`, filepath.Dir(exe))
 	}
-	return fmt.Sprintf(`export PATH="%s:$PATH"  (add it to your shell profile)`, dir)
+	return fmt.Sprintf(`export PATH="%s:$PATH"  (add it to your shell profile)`, path.Dir(filepath.ToSlash(exe)))
 }
 
 // doctorNotSetUp reports a machine where `rampart protect` has never run: no
