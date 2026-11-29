@@ -19,7 +19,6 @@ import (
 
 	"github.com/peg/rampart/internal/filetxn"
 	ocplugin "github.com/peg/rampart/internal/plugin/openclaw"
-	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
 )
 
@@ -155,9 +154,9 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 	if err != nil {
 		return summary, fmt.Errorf("protect: resolve serve URL: %w", err)
 	}
-	guardPath, err := installManagedGuardPolicy()
+	policyDesc, err := enableGuardPack(cmd.OutOrStdout())
 	if err != nil {
-		return summary, fmt.Errorf("protect: install managed Guard policy: %w", err)
+		return summary, fmt.Errorf("protect: enable managed Guard policy: %w", err)
 	}
 
 	ordered := make([]integrationDriver, 0, len(drivers))
@@ -232,7 +231,7 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 	for _, line := range lines {
 		fmt.Fprintln(out, line)
 	}
-	fmt.Fprintf(out, "✓ Policy: %s\n", guardPath)
+	fmt.Fprintf(out, "✓ Policy: %s\n", policyDesc)
 	if serviceReady {
 		fmt.Fprintf(out, "✓ Rampart serve is running at %s\n", resolvedURL)
 	}
@@ -406,24 +405,17 @@ func openClawPluginCurrent(state openClawPluginState) bool {
 	return ocplugin.Current(state.Dir)
 }
 
-func installManagedGuardPolicy() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve home: %w", err)
-	}
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	if err := os.MkdirAll(policyDir, 0o700); err != nil {
-		return "", fmt.Errorf("create policy directory: %w", err)
-	}
-	content, err := policies.Profile("guard")
-	if err != nil {
+// enableGuardPack turns on the built-in guard pack in policy-mode.yaml, after
+// moving aside copies of built-in profiles that older releases wrote. It
+// returns the active built-in policy for display.
+func enableGuardPack(w io.Writer) (string, error) {
+	if err := moveAsideBuiltInCopies(w, false); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(policyDir, "guard.yaml")
-	if err := atomicWritePrivateFile(dest, versionStampedPolicyContent(content)); err != nil {
+	if err := recordBuiltInPolicy("", "guard"); err != nil {
 		return "", err
 	}
-	return dest, nil
+	return describeBuiltInPolicy(), nil
 }
 
 func configureOpenClawGuardMode(openclawBin, serveURL string, w, errW io.Writer) error {

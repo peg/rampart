@@ -242,11 +242,11 @@ Print the command that upgrades Rampart for how it was installed: `brew upgrade 
 
 ```bash
 rampart upgrade                       # Show the upgrade command for this install
-rampart upgrade --no-binary           # Refresh unmodified built-in policy profiles
-rampart upgrade --no-binary --dry-run # Show which policy profiles would change
+rampart upgrade --no-binary           # Move old built-in profile copies to ~/.rampart/policies/.old
+rampart upgrade --no-binary --dry-run # Show which files would move
 ```
 
-After upgrading, run `rampart upgrade --no-binary` to refresh unmodified built-in policy profiles in `~/.rampart/policies/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
+Built-in profiles load from the binary, so they never go stale. `rampart upgrade --no-binary` moves unedited copies that older releases wrote to `~/.rampart/policies/` into `~/.rampart/policies/.old/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
 
 A custom `serve --background` launch is not a managed service; restart it with its original options and working directory.
 
