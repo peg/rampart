@@ -5,10 +5,13 @@ description: "Fix rampart launch problems with Ollama, llama.cpp and LM Studio: 
 
 # Local model troubleshooting
 
-Before it starts the agent, `rampart launch` checks two things: that something
-answers HTTP at the model server address, and that Rampart's hooks pass the
+Before it starts the agent, `rampart launch` checks two things: that the model
+server lists its models at `/v1/models`, and that Rampart's hooks pass the
 same safe checks as `rampart verify <agent>`. It does not load the model, call
-it, or check what it can do. Problems with the model itself show up only once
+it, or check what it can do. If `--model` is not in the server's list, launch
+prints a warning and starts the agent anyway, because servers accept aliases.
+There is no warning when a `--base-url` server lists a single model, since
+`llama-server` serves its one model under any name. Problems with the model itself show up only once
 the agent is running.
 
 ## The model server is not reachable
@@ -17,13 +20,13 @@ the agent is running.
 launch: no model server answered at http://127.0.0.1:11434; start Ollama (`ollama serve`), then rerun
 ```
 
-Launch sent a `GET` to that address and got no reply within 2 seconds. Start
-the server and check it with `curl`:
+Launch sent a `GET` to `/v1/models` at that address and got no reply within
+2 seconds. Start the server and check it with `curl`:
 
 | Server | Start | Default address | Check |
 |---|---|---|---|
-| Ollama | `ollama serve` or the desktop app | `127.0.0.1:11434` | `curl http://127.0.0.1:11434` |
-| llama.cpp | `llama-server ... --port 8080` | `127.0.0.1:8080` | `curl http://127.0.0.1:8080/health` |
+| Ollama | `ollama serve` or the desktop app | `127.0.0.1:11434` | `curl http://127.0.0.1:11434/v1/models` |
+| llama.cpp | `llama-server ... --port 8080` | `127.0.0.1:8080` | `curl http://127.0.0.1:8080/v1/models` |
 | LM Studio | `lms server start` or **Developer → Start server** | `127.0.0.1:1234` | `curl http://127.0.0.1:1234/v1/models` |
 
 Without `--base-url`, launch uses Ollama. With `--base-url`, it uses that URL,
@@ -39,11 +42,16 @@ which must start with `http://` or `https://`.
   for example `--base-url http://127.0.0.1:1234` for LM Studio. A trailing
   `/v1` is fine either way: launch strips it for Claude Code and adds it for
   Codex.
-- **Any HTTP reply counts**, even a 404. If another service listens on that
-  port (Rampart's own `serve` uses `9090`), launch starts the agent and the
-  agent's first model request fails. The same happens with a server too old
-  to have the endpoint the agent needs: `/v1/messages` for Claude Code,
-  `/v1/responses` for Codex.
+- **Another service on that port** (Rampart's own `serve` uses `9090`) fails
+  the check:
+
+  ```text
+  launch: http://127.0.0.1:9090/v1/models did not return a model list; is http://127.0.0.1:9090 the model server's address?
+  ```
+
+- A server too old to have the endpoint the agent needs (`/v1/messages` for
+  Claude Code, `/v1/responses` for Codex) passes the check, and the agent's
+  first model request fails.
 
 ## The model does not call tools
 
