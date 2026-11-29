@@ -63,15 +63,14 @@ APIs; they cannot turn an agent's own request into operator authorization.
 | `POST /v1/approvals/{id}/resolve` | Yes (admin-scoped Bearer or signed URL) | Resolves one pending approval |
 | `POST /v1/approvals/bulk-resolve` | Yes (admin-scoped Bearer) | Requires exact reviewed IDs and an explicit scope; `scope: "run"` grants future-call authority |
 
-**Signed URLs**: When webhooks fire for approval-gated decisions, the notification includes a self-authenticating signed URL. Opening it shows a confirmation page with Approve and Deny buttons; the decision is made only when a button is pressed, so link previews cannot resolve the request. No Bearer token is needed. The link must reach a `rampart serve` address the reviewer can open: by default it points at `localhost`, so approving from another device requires exposing `serve` over TLS or a trusted HTTPS reverse proxy and setting `--resolve-base-url` to that address.
+**Signed URLs**: When webhooks fire for approval-gated decisions, the notification includes a self-authenticating signed URL. Opening it shows a confirmation page with Approve and Deny buttons; the decision is made only when a button is pressed, so link previews cannot resolve the request. No Bearer token is needed. The link must reach a `rampart serve` address the reviewer can open: by default it points at `localhost`, so approving from another device requires putting `serve` behind `tailscale serve` or a tunnel and setting `--public-url` to that address.
 
 ## Network Access
 
 By default, `rampart serve` binds to `127.0.0.1` (localhost only). Keep that
-binding for local use. Non-loopback bindings require TLS or a trusted HTTPS
-reverse proxy; an address alone does not establish a protected remote service.
-See the [CLI reference](../reference/cli-commands.md) for `--tls-cert`,
-`--tls-key`, and `--tls-auto`.
+binding for local use. Rampart does not terminate TLS; for remote access put
+`serve` behind `tailscale serve` or a tunnel and set `--public-url`. See the
+[CLI reference](../reference/cli-commands.md).
 
 The dashboard token grants approval authority. Restrict access to the service
 and its credentials. Signed approval links likewise carry authority for the

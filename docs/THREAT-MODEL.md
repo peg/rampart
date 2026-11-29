@@ -200,13 +200,11 @@ Glob matching is bounded separately: values used by glob conditions are limited 
 
 ### 8. TLS on HTTP API
 
-As of v0.7.4, `rampart serve` supports TLS via `--tls-auto` (self-signed ECDSA P-256) or `--tls-cert`/`--tls-key` (bring your own). On localhost, plaintext is still acceptable; for remote or team deployments, enable TLS.
+`rampart serve` speaks plain HTTP and does not terminate TLS. On localhost that is acceptable; for remote access, put it behind `tailscale serve` or a tunnel that provides TLS and set `--public-url`.
 
 **Notes:**
 - Default bind is `127.0.0.1` (localhost only). Use `--addr 0.0.0.0` or another explicit interface only when you intend remote access.
-- `--tls-auto` generates a self-signed cert stored in `~/.rampart/tls/` (1-year validity)
-- The SHA-256 fingerprint is printed on startup for manual verification
-- For production, use proper certs via `--tls-cert`/`--tls-key` or a reverse proxy
+- `serve` rejects requests (421) whose Host header is not loopback or the `--public-url` host, which blocks DNS rebinding against a tunneled serve.
 
 ### 9. Approval Persistence Limits
 

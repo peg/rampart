@@ -31,8 +31,6 @@ import (
 	"syscall"
 	"time"
 
-	crypto_tls "crypto/tls"
-
 	"github.com/fsnotify/fsnotify"
 	"github.com/peg/rampart/internal/audit"
 	"github.com/peg/rampart/internal/bridge"
@@ -40,7 +38,6 @@ import (
 	"github.com/peg/rampart/internal/filetxn"
 	"github.com/peg/rampart/internal/proxy"
 	"github.com/peg/rampart/internal/signing"
-	"github.com/peg/rampart/internal/tlsutil"
 	"github.com/peg/rampart/internal/token"
 	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
@@ -92,21 +89,22 @@ func notifyRequiresSignedApprovalLinks(cfg *engine.NotifyConfig) bool {
 	return false
 }
 
+var removedTLSFlags = []string{"tls-cert", "tls-key", "tls-auto"}
+
+var errServeTLSRemoved = errors.New("serve: Rampart no longer terminates TLS; put it behind `tailscale serve` or a tunnel and set --public-url")
+
 func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	var auditDir string
 	var mode string
 	var port int
 	var listenAddr string
-	var resolveBaseURL string
+	var publicURL string
 	var signingKeyPath string
 	var configDir string
 	var reloadInterval time.Duration
 	var approvalTimeout time.Duration
 	var background bool
 	var logFilePath string
-	var tlsCert string
-	var tlsKey string
-	var tlsAuto bool
 	var noOpenClawBridge bool
 
 	resolvedDeps := defaultServeDeps()
@@ -132,6 +130,11 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
+			for _, name := range removedTLSFlags {
+				if cmd.Flags().Changed(name) {
+					return errServeTLSRemoved
+				}
+			}
 			if background {
 				home, err := os.UserHomeDir()
 				if err != nil {
@@ -272,40 +275,15 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				}()
 			}
 
-			// Validate TLS flags.
-			if (tlsCert == "") != (tlsKey == "") {
-				return fmt.Errorf("serve: --tls-cert and --tls-key must be used together")
-			}
-			if tlsCert != "" && tlsAuto {
-				return fmt.Errorf("serve: --tls-cert/--tls-key and --tls-auto are mutually exclusive")
-			}
-
-			// Resolve TLS config.
-			var tlsCfg *crypto_tls.Config
-			var tlsFingerprint string
-			if tlsAuto {
-				var err error
-				tlsCfg, tlsFingerprint, err = tlsutil.LoadOrGenerate(tlsutil.DefaultCertDir())
-				if err != nil {
-					return fmt.Errorf("serve: tls auto: %w", err)
-				}
-			} else if tlsCert != "" {
-				var err error
-				tlsCfg, tlsFingerprint, err = tlsutil.LoadFromFiles(tlsCert, tlsKey)
-				if err != nil {
-					return fmt.Errorf("serve: tls: %w", err)
-				}
-			}
-
 			level := slog.LevelInfo
 			if opts.verbose {
 				level = slog.LevelDebug
 			}
 			logger := audit.NewRedactingLogger(slog.New(slog.NewTextHandler(logOutput, &slog.HandlerOptions{Level: level})))
-			if ip := net.ParseIP(listenAddr); ip != nil && !ip.IsLoopback() && tlsCfg == nil && port > 0 {
-				logger.Warn("serve: listening on a non-loopback interface without TLS; bearer tokens and approval traffic will cross the network in plaintext",
+			if ip := net.ParseIP(listenAddr); ip != nil && !ip.IsLoopback() && port > 0 {
+				logger.Warn("serve: listening on a non-loopback interface; bearer tokens and approval traffic will cross the network in plaintext",
 					"addr", listenAddr,
-					"guidance", "enable --tls-auto/--tls-cert or use a trusted HTTPS reverse proxy",
+					"guidance", "keep --addr on localhost and reach serve through `tailscale serve` or a tunnel, with --public-url set",
 				)
 			}
 
@@ -446,7 +424,7 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				if usingEmbedded {
 					configPathDisplay = "embedded:standard"
 				}
-				proxyOpts = append(proxyOpts, proxy.WithMode(mode), proxy.WithLogger(logger), proxy.WithAuditDir(auditDir), proxy.WithConfigPath(configPathDisplay), proxy.WithTLS(tlsCfg != nil))
+				proxyOpts = append(proxyOpts, proxy.WithMode(mode), proxy.WithLogger(logger), proxy.WithAuditDir(auditDir), proxy.WithConfigPath(configPathDisplay))
 				if approvalTimeout > 0 {
 					proxyOpts = append(proxyOpts, proxy.WithApprovalTimeout(approvalTimeout))
 				}
@@ -462,8 +440,8 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 						proxyOpts = append(proxyOpts, proxy.WithToken(tok))
 					}
 				}
-				if resolveBaseURL != "" {
-					proxyOpts = append(proxyOpts, proxy.WithResolveBaseURL(resolveBaseURL))
+				if publicURL != "" {
+					proxyOpts = append(proxyOpts, proxy.WithResolveBaseURL(publicURL))
 				}
 				// Load notify config once so signing requirements and proxy delivery
 				// cannot disagree about whether approval links will be emitted.
@@ -541,31 +519,18 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				// a log file or redirected stderr (background mode redirects stderr to serve.log).
 				interactiveStderr := logFilePath == "" && isTerminal(os.Stderr)
 				printServeToken(cmd.ErrOrStderr(), token, interactiveStderr)
-				scheme := "http"
-				if tlsCfg != nil {
-					scheme = "https"
-				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "  🌐 Dashboard  : %s://localhost:%d/dashboard/\n", scheme, listenPort)
-				if tlsCfg != nil && tlsFingerprint != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "  🔒 TLS        : sha256:%s\n", tlsFingerprint[:23]+"...")
-				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "  🌐 Dashboard  : http://localhost:%d/dashboard/\n", listenPort)
 
 				// Write serve state file for discovery by doctor/watch/log.
 				if rampartDir != "" {
-					if err := writeServeState(rampartDir, listenPort, os.Getpid(), tlsCfg != nil); err != nil {
+					if err := writeServeState(rampartDir, listenPort, os.Getpid()); err != nil {
 						logger.Warn("serve: failed to write state file", "error", err)
 					}
 				}
 
 				proxyErrCh = make(chan error, 1)
 				go func() {
-					if tlsCfg != nil {
-						// Wrap the listener with TLS.
-						tlsListener := crypto_tls.NewListener(listener, tlsCfg)
-						proxyErrCh <- proxyServer.Serve(tlsListener)
-					} else {
-						proxyErrCh <- proxyServer.Serve(listener)
-					}
+					proxyErrCh <- proxyServer.Serve(listener)
 				}()
 			}
 
@@ -682,17 +647,24 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	cmd.Flags().StringVar(&auditDir, "audit-dir", defaultAuditDir, "Directory for audit logs")
 	cmd.Flags().StringVar(&mode, "mode", "enforce", "Mode: enforce | monitor | disabled")
 	cmd.Flags().IntVar(&port, "port", defaultServePort, "Proxy listen port (0 = SDK-only mode)")
-	cmd.Flags().StringVar(&listenAddr, "addr", "127.0.0.1", "Bind address (default: localhost only). Non-loopback addresses require TLS or a trusted HTTPS reverse proxy")
-	cmd.Flags().StringVar(&resolveBaseURL, "resolve-base-url", "", "Base URL for approval resolve links (e.g. https://rampart.example.com:9090)")
+	cmd.Flags().StringVar(&listenAddr, "addr", "127.0.0.1", "Bind address (default: localhost only). Prefer localhost behind tailscale serve or a tunnel")
+	cmd.Flags().StringVar(&publicURL, "public-url", "", "URL people reach this serve at through tailscale serve or a tunnel (e.g. https://box.tailnet.ts.net); used in approval links and allowed as Host")
+	cmd.Flags().StringVar(&publicURL, "resolve-base-url", "", "Deprecated alias for --public-url")
+	_ = cmd.Flags().MarkHidden("resolve-base-url")
 	cmd.Flags().StringVar(&signingKeyPath, "signing-key", "", "Path to HMAC signing key for resolve URLs (default: ~/.rampart/signing.key, auto-generated)")
 	cmd.Flags().BoolVarP(&background, "background", "b", false, "Run serve in background and write logs to ~/.rampart/serve.log")
 	cmd.Flags().StringVar(&logFilePath, "log-file", "", "Write redacted diagnostics to a rotating file (10 MiB, 3 backups)")
 	cmd.Flags().StringVar(&configDir, "config-dir", "", "Directory of additional policy YAML files (default: ~/.rampart/policies/ if it exists)")
 	cmd.Flags().DurationVar(&reloadInterval, "reload-interval", 0, "How often to re-read policy files (0 = disabled; fsnotify handles hot-reload automatically)")
 	cmd.Flags().DurationVar(&approvalTimeout, "approval-timeout", 0, "How long approvals stay pending before expiring (default: 2m, matches OpenClaw)")
-	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "Path to TLS certificate PEM file")
-	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "Path to TLS private key PEM file")
-	cmd.Flags().BoolVar(&tlsAuto, "tls-auto", false, "Auto-generate self-signed TLS certificate")
+	// Removed TLS flags stay registered (hidden) so old invocations fail with
+	// a clear pointer instead of "unknown flag".
+	cmd.Flags().String("tls-cert", "", "")
+	cmd.Flags().String("tls-key", "", "")
+	cmd.Flags().Bool("tls-auto", false, "")
+	for _, name := range removedTLSFlags {
+		_ = cmd.Flags().MarkHidden(name)
+	}
 	cmd.Flags().BoolVar(&noOpenClawBridge, "no-openclaw-bridge", false, "Disable auto-starting the OpenClaw bridge even if gateway is discoverable")
 
 	cmd.AddCommand(newServeInstallCmd(opts, nil))

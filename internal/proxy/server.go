@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -50,7 +51,6 @@ type Server struct {
 	logger              *slog.Logger
 	resolveBaseURL      string
 	listenAddr          string
-	tlsEnabled          bool
 	signer              *signing.Signer
 	mu                  sync.Mutex
 	policyWriteMu       sync.Mutex
@@ -108,21 +108,11 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
-// WithResolveBaseURL sets the base URL used for approval resolve links.
+// WithResolveBaseURL sets the public base URL (serve --public-url) used for
+// approval links. Its host is also the only non-loopback Host header Serve accepts.
 func WithResolveBaseURL(url string) Option {
 	return func(s *Server) {
 		s.resolveBaseURL = strings.TrimSpace(url)
-	}
-}
-
-// WithTLS marks an externally created listener as TLS-protected. Serve cannot
-// reliably infer this from the net.Listener interface, so callers that wrap a
-// listener before passing it to Serve must set this option. It is used only for
-// generated approval URLs; TLS termination and verification remain the
-// listener's responsibility.
-func WithTLS(enabled bool) Option {
-	return func(s *Server) {
-		s.tlsEnabled = enabled
 	}
 }
 
@@ -289,7 +279,7 @@ func (s *Server) startExpiredRuleCleanup() {
 // Serve starts serving HTTP requests on an existing listener.
 func (s *Server) Serve(listener net.Listener) error {
 	s.listenAddr = listener.Addr().String()
-	srv := s.newHTTPServer(s.listenAddr, s.handler())
+	srv := s.newHTTPServer(s.listenAddr, s.hostAllowlist(s.handler()))
 
 	s.mu.Lock()
 	s.server = srv
@@ -304,6 +294,31 @@ func (s *Server) Serve(listener net.Listener) error {
 		return fmt.Errorf("proxy: serve: %w", err)
 	}
 	return nil
+}
+
+// hostAllowlist rejects requests whose Host header is not loopback or the host
+// of the configured public URL. A tunnel or tailscale serve forwards to
+// localhost, so without this a DNS-rebinding page could reach the API.
+func (s *Server) hostAllowlist(next http.Handler) http.Handler {
+	publicHost := ""
+	if u, err := url.Parse(strings.TrimSpace(s.resolveBaseURL)); err == nil {
+		publicHost = strings.ToLower(u.Hostname())
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+		switch {
+		case host == "localhost", host == "127.0.0.1", host == "::1":
+		case publicHost != "" && host == publicHost:
+		default:
+			writeError(w, http.StatusMisdirectedRequest, "host not allowed; set --public-url to the address you reach rampart serve at")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // newHTTPServer creates an *http.Server with standard timeouts.
