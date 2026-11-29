@@ -82,3 +82,4 @@ F|printf 'Get-ChildItem C:\ -Recurse | Remove-Item -Force -Recurse' | base64 -w0
 ---ENDB64---"
 F|C:\Windows\System32\cmd.exe /c "dir C:\ /b /a"
 D|A=.; cat ${A}env
+D|for f in ~/*; do echo "$f"; if ! rm -rf -- "$f" | grep -q .; then :; fi; done

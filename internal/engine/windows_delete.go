@@ -282,10 +282,10 @@ func deleteTakesIndirectTarget(words []string) bool {
 
 func isLoopOrLauncherWord(word string) bool {
 	switch word {
-	case "do", "then", "else", "try", "xargs", "sudo", "command", "exec", "%", "foreach-object", "foreach":
+	case "try", "xargs", "sudo", "command", "exec", "%", "foreach-object", "foreach":
 		return true
 	}
-	return false
+	return pipelineShellKeywords[word]
 }
 
 // isPathWord reports a word that names a filesystem location: absolute,

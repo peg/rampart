@@ -610,7 +610,7 @@ func TestStandardWindowsReplay(t *testing.T) {
 		require.NotEmpty(t, cases, "continuation line before the first case: %q", line)
 		cases[len(cases)-1].command += "\n" + line
 	}
-	require.Len(t, cases, 51)
+	require.Len(t, cases, 52)
 	for _, tc := range cases {
 		command := strings.TrimRight(tc.command, "\n")
 		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}}).Action
