@@ -58,7 +58,6 @@ type Server struct {
 	startedAt           time.Time
 	notifyConfig        *engine.NotifyConfig
 	notificationSlots   chan struct{}
-	metricsEnabled      bool
 	auditDir            string
 	sse                 *sseHub
 	lastReloadAPI       time.Time // Rate limiting for /v1/policy/reload
@@ -124,13 +123,6 @@ func WithResolveBaseURL(url string) Option {
 func WithTLS(enabled bool) Option {
 	return func(s *Server) {
 		s.tlsEnabled = enabled
-	}
-}
-
-// WithMetrics enables the /metrics Prometheus endpoint.
-func WithMetrics(enabled bool) Option {
-	return func(s *Server) {
-		s.metricsEnabled = enabled
 	}
 }
 
@@ -381,17 +373,6 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
 	mux.HandleFunc("POST /v1/test", s.handleTest)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	if s.metricsEnabled {
-		metricsHandler := MetricsHandler()
-		mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-			// Metrics contain global policy names and activity totals. Agent-scoped
-			// evaluation tokens must not gain cross-agent observability.
-			if !s.checkAdminAuth(w, r) {
-				return
-			}
-			metricsHandler.ServeHTTP(w, r)
-		})
-	}
 	mux.Handle("/dashboard", http.RedirectHandler("/dashboard/", http.StatusMovedPermanently))
 	mux.Handle("/dashboard/", http.StripPrefix("/dashboard/", dashboard.Handler()))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
