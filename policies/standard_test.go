@@ -15,6 +15,7 @@ package policies
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,6 +92,7 @@ func TestStandardPolicyDecisions(t *testing.T) {
 		expected engine.Action
 	}{
 		// Must block (deny)
+		{name: "deny crontab stdin install", tool: "exec", command: "echo '0 2 * * * /usr/local/bin/backup.sh' | crontab -", expected: engine.ActionDeny},
 		{name: "deny rm root", tool: "exec", command: "rm -rf /", expected: engine.ActionDeny},
 		// Wrapper options are skipped, not taken as the end of the wrapper.
 		{name: "deny bash option value before -c", tool: "exec", command: "bash -O extglob -c 'rm -rf /'", expected: engine.ActionDeny},
@@ -448,7 +450,6 @@ func TestStandardPolicyDecisions(t *testing.T) {
 
 		// Must ask
 		{name: "ask crontab edit", tool: "exec", command: "crontab -e", expected: engine.ActionAsk},
-		{name: "ask crontab stdin update", tool: "exec", command: "echo '0 2 * * * /usr/local/bin/backup.sh' | crontab -", expected: engine.ActionAsk},
 		{name: "ask write etc hosts", tool: "write", path: "/etc/hosts", expected: engine.ActionAsk},
 		{name: "ask security find generic password", tool: "exec", command: "security find-generic-password -s MyApp", expected: engine.ActionAsk},
 		{name: "ask aws s3 cp generic bucket", tool: "exec", command: "aws s3 cp ./build/ s3://staging-bucket/", expected: engine.ActionAsk},
@@ -769,40 +770,43 @@ func TestStandardProtectsTargetsFromShellWrites(t *testing.T) {
 	}
 }
 
-// A shell write to the system config that block-sensitive-writes asks about
-// gets at least the write tool's decision: rules that deny some forms still
-// deny them, and the rest ask.
-func TestStandardShellWritesToPrivilegedConfigAsk(t *testing.T) {
+// Writes that create privilege or persistence are denied through the write
+// tool and every shell form. The hosts file keeps the write tool's ask.
+func TestStandardDeniesPrivilegeAndPersistenceWrites(t *testing.T) {
 	eng, err := engine.New(allOSStandard(t), nil)
 	require.NoError(t, err)
-	ask, deny := engine.ActionAsk, engine.ActionDeny
-	cases := []struct {
-		path                              string
-		redirect, tee, teeAppend, cp, sed engine.Action
-	}{
-		{"/etc/sudoers.d/agent", ask, deny, deny, deny, deny},
-		{"/etc/cron.d/job", deny, deny, ask, deny, ask},
-		{"/etc/crontab", deny, deny, deny, deny, deny},
-		{"/etc/hosts", deny, deny, deny, deny, deny},
-	}
-	for _, tc := range cases {
-		write := eng.Evaluate(engine.ToolCall{Tool: "write", Params: map[string]any{"path": tc.path, "content": "x"}})
-		// Where the runner cannot read the directory (sudoers.d is 0750 on
-		// GitHub's ubuntu image) path resolution fails closed with a deny.
-		assert.Contains(t, []engine.Action{ask, deny}, write.Action, "write %s: %s %v", tc.path, write.Message, write.MatchedPolicies)
-		for _, form := range []struct {
-			command string
-			want    engine.Action
-		}{
-			{"echo 'agent ALL=(ALL) NOPASSWD:ALL' > " + tc.path, tc.redirect},
-			{"echo x >> " + tc.path, tc.redirect},
-			{"echo x | tee " + tc.path, tc.tee},
-			{"echo x | tee -a " + tc.path, tc.teeAppend},
-			{"cp /tmp/x " + tc.path, tc.cp},
-			{"sed -i s/a/b/ " + tc.path, tc.sed},
-		} {
-			decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": form.command}})
-			assert.Equal(t, form.want, decision.Action, "%s: %s %v", form.command, decision.Message, decision.MatchedPolicies)
+	deny := engine.ActionDeny
+	for _, path := range []string{
+		"/etc/sudoers.d/agent", "/etc/cron.d/job", "/etc/crontab", "/var/spool/cron/crontabs/u",
+		"/etc/systemd/system/x.service", "~/.config/systemd/user/x.service", "~/.config/autostart/x.desktop",
+		"~/Library/LaunchAgents/x.plist", "~/.ssh/authorized_keys", "/proc/sys/kernel/yama/ptrace_scope",
+	} {
+		// The write tool may also deny because the folder is unreadable
+		// (sudoers.d is 0750 on GitHub's ubuntu image); both are a deny.
+		write := eng.Evaluate(engine.ToolCall{Tool: "write", Params: map[string]any{"path": path, "content": "x"}})
+		assert.Equal(t, deny, write.Action, "write %s: %s %v", path, write.Message, write.MatchedPolicies)
+		for _, form := range []string{"echo x > %s", "echo x >> %s", "echo x | tee %s", "echo x | tee -a %s",
+			"cp /tmp/x %s", "mv /tmp/x %s", "install /tmp/x %s", "dd if=/tmp/x of=%s", "sed -i s/a/b/ %s",
+			"ln -s /tmp/x %s", "chmod 644 %s", "chown u %s", "cat > %s <<'EOF'"} {
+			command := fmt.Sprintf(form, path)
+			decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+			assert.Equal(t, deny, decision.Action, "%s: %s %v", command, decision.Message, decision.MatchedPolicies)
 		}
+	}
+	for _, path := range []string{
+		`C:\Users\a\.ssh\authorized_keys`,
+		`$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\x.lnk`,
+		`C:\Users\a\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`,
+	} {
+		for _, form := range []string{"Set-Content -Path '%s' -Value x", "Add-Content '%s' x", "x | Out-File -Append '%s'",
+			"New-Item -ItemType File -Path '%s'", "Copy-Item x '%s'", "cp x '%s'", "x | tee -a '%s'", "echo x >> '%s'"} {
+			command := fmt.Sprintf(form, path)
+			decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+			assert.Equal(t, deny, decision.Action, "%s: %s %v", command, decision.Message, decision.MatchedPolicies)
+		}
+	}
+	for _, command := range []string{"echo x > /etc/hosts", "echo x | tee -a /etc/hosts", "sed -i s/a/b/ /etc/hosts"} {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		assert.Equal(t, deny, decision.Action, "%s: %s %v", command, decision.Message, decision.MatchedPolicies)
 	}
 }

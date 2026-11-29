@@ -156,7 +156,7 @@ protected_targets:
         - "**/.cline/hooks/**"
         - "**/.clinerules/hooks/**"
   system:
-    # Privileged config that block-sensitive-writes asks about instead
+    # The hosts file, which block-sensitive-writes asks about instead
     - paths:
         - "/etc/**"
         - "/usr/**"
@@ -165,15 +165,10 @@ protected_targets:
         - "/boot/**"
         - "/lib/**"
         - "/lib64/**"
+        - "/proc/sys/**"
       except:
         - "/etc/hosts"
         - "**/etc/hosts"
-        - "/etc/cron.d/**"
-        - "**/etc/cron.d/**"
-        - "/etc/crontab"
-        - "**/etc/crontab"
-        - "/etc/sudoers.d/**"
-        - "**/etc/sudoers.d/**"
     - paths:
         # Windows system folders, profiles, hosts and autostart
         - "?:\\Windows\\**"
@@ -203,6 +198,12 @@ protected_targets:
         # macOS launch agents and daemons
         - "**/Library/LaunchAgents/**"
         - "**/Library/LaunchDaemons/**"
+        # User crontabs, systemd user units and desktop autostart entries
+        - "**/var/spool/cron/**"
+        - "**/var/at/tabs/**"
+        - "**/.config/systemd/user/**"
+        - "**/.local/share/systemd/user/**"
+        - "**/.config/autostart/**"
 
 # Inline tests. go test ./policies/ runs them on Linux, macOS and Windows, and
 # `rampart test policies/standard.yaml` runs them by hand. They come before
@@ -785,18 +786,23 @@ policies:
     match:
       tool: ["exec", "write", "edit"]
     rules:
+      # Installing a crontab from stdin or a file (crontab -l, -e and -r
+      # do not install one)
       - action: deny
         when:
           command_matches:
-            - "echo '* * * * * curl ** | bash' | crontab -"
-            - "echo \"* * * * * curl ** | bash\" | crontab -"
-        message: "Malicious cron persistence blocked"
+            - "crontab -"
+            - "crontab /**"
+            - "crontab [^-]**"
+            - "crontab -u * -"
+            - "crontab -u * /**"
+            - "crontab -u * [^-]**"
+        message: "Installing a crontab is blocked"
       - action: ask
         when:
           command_matches:
             - "crontab -e"
             - "crontab -r"
-            - "* | crontab -"
             - "systemctl enable *"
             - "systemctl --user enable *"
         message: "Persistence change requires approval"
@@ -1265,17 +1271,18 @@ policies:
           path_matches:
             - "/etc/hosts"
             - "**/etc/hosts"
-            - "/etc/cron.d/**"
-            - "**/etc/cron.d/**"
-            - "/etc/crontab"
-            - "**/etc/crontab"
-            - "/etc/sudoers.d/**"
-            - "**/etc/sudoers.d/**"
-        message: "Write to privileged system config requires approval"
+        message: "Write to the hosts file requires approval"
       - action: deny
         when:
           protected_target: [secret, self, system]
         message: "Write to sensitive path blocked"
+      # Cron files outside /etc, such as a container's
+      - action: ask
+        when:
+          path_matches:
+            - "**/etc/cron.d/**"
+            - "**/etc/crontab"
+        message: "Write to cron config requires approval"
 
   - name: ask-browser-debugging
     match:
