@@ -787,7 +787,9 @@ func TestStandardShellWritesToPrivilegedConfigAsk(t *testing.T) {
 	}
 	for _, tc := range cases {
 		write := eng.Evaluate(engine.ToolCall{Tool: "write", Params: map[string]any{"path": tc.path, "content": "x"}})
-		assert.Equal(t, ask, write.Action, "write %s: %s %v", tc.path, write.Message, write.MatchedPolicies)
+		// Where the runner cannot read the directory (sudoers.d is 0750 on
+		// GitHub's ubuntu image) path resolution fails closed with a deny.
+		assert.Contains(t, []engine.Action{ask, deny}, write.Action, "write %s: %s %v", tc.path, write.Message, write.MatchedPolicies)
 		for _, form := range []struct {
 			command string
 			want    engine.Action
