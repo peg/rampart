@@ -191,3 +191,57 @@ policies:
 		}
 	}
 }
+
+// A command an ask rule covers asks in a function body or a later case arm
+// too. Like a shell write's ask, it raises a looser decision and never lowers
+// a deny or a default deny.
+func TestDefinitionBodyGetsAsk(t *testing.T) {
+	const policy = `version: "1"
+default_action: allow
+policies:
+  - name: ask-install
+    match:
+      tool: ["exec"]
+    rules:
+      - action: ask
+        when:
+          command_matches: ["sudo apt-get install **"]
+  - name: watch-apt
+    match:
+      tool: ["exec"]
+    rules:
+      - action: watch
+        when:
+          command_contains: ["apt-get"]
+  - name: deny-wipe
+    match:
+      tool: ["exec"]
+    rules:
+      - action: deny
+        when:
+          command_matches: ["rm -rf /"]
+`
+	eng, err := New(NewMemoryStore([]byte(policy), "a.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for command, want := range map[string]Action{
+		"case x in a) :;; x) sudo apt-get install -y jq ;; esac": ActionAsk,
+		"f() { sudo apt-get install -y jq; }; f":                 ActionAsk, // raises the watch
+		"function f { sudo apt-get install -y jq; }; f":          ActionAsk,
+		"f() { sudo apt-get install -y jq; }; rm -rf /":          ActionDeny,
+		"case x in a) :;; x) go build ./... ;; esac":             ActionAllow,
+		"f() { go test ./...; }; f":                              ActionAllow,
+	} {
+		if got := eng.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": command}}); got.Action != want {
+			t.Errorf("%s = %s (%v), want %s", command, got.Action, got.MatchedPolicies, want)
+		}
+	}
+	strict, err := New(NewMemoryStore([]byte(strings.Replace(policy, "default_action: allow", "default_action: deny", 1)), "b.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strict.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": "case x in a) frob ;; x) sudo apt-get install -y jq ;; esac"}}); got.Action != ActionDeny {
+		t.Errorf("default deny: got %s, want deny", got.Action)
+	}
+}
