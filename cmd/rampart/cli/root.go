@@ -146,7 +146,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	statusCmd.GroupID = groupStart
 
 	setupCmd.GroupID = groupSetup
-	upgradeCmd.GroupID = groupSetup
+	versionCmd.GroupID = groupSetup
 	uninstallCmd.GroupID = groupSetup
 	doctorCmd.GroupID = groupSetup
 

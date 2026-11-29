@@ -37,7 +37,7 @@ func TestUpgradePrintsInstructionWithoutWriting(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute returned error: %v", err)
 	}
-	if !strings.Contains(out.String(), "To upgrade Rampart, run:") {
+	if !strings.Contains(out.String(), "To upgrade: ") {
 		t.Fatalf("missing upgrade instruction: %q", out.String())
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {

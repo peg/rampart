@@ -236,17 +236,15 @@ hook with `failClosed: true`. The setup command does not write Cursor's project,
 team, enterprise, or Cloud Agent configuration. Use `rampart protect cursor`
 for the managed service, Guard policy, setup, and verification journey.
 
-### `rampart upgrade`
+### `rampart version`
 
-Print the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
+Print the version and the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
 
 ```bash
-rampart upgrade                       # Show the upgrade command for this install
-rampart upgrade --no-binary           # Move old built-in profile copies to ~/.rampart/policies/.old
-rampart upgrade --no-binary --dry-run # Show which files would move
+rampart version
 ```
 
-Built-in profiles load from the binary, so they never go stale. `rampart upgrade --no-binary` moves unedited copies that older releases wrote to `~/.rampart/policies/` into `~/.rampart/policies/.old/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
+Run `rampart protect` once after upgrading to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved. Built-in profiles load from the binary, so they never go stale. If `rampart doctor` reports an unedited copy that an older release wrote to `~/.rampart/policies/`, `rampart upgrade --no-binary` moves it to `~/.rampart/policies/.old/` (`--dry-run` shows what would move); edited and custom policy files are never modified.
 
 A custom `serve --background` launch is not a managed service; restart it with its original options and working directory.
 

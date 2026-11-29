@@ -15,9 +15,7 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -25,9 +23,12 @@ import (
 
 func newUpgradeCmd(_ *rootOptions) *cobra.Command {
 	var dryRun, policiesOnly bool
+	// upgrade is hidden: 'rampart version' prints the upgrade command.
+	// --no-binary stays here because doctor points at it.
 	cmd := &cobra.Command{
-		Use:   "upgrade",
-		Short: "Show how to upgrade Rampart, or move aside old built-in policy copies",
+		Use:    "upgrade",
+		Short:  "Old name for 'rampart version'",
+		Hidden: true,
 		Long: "Print the command that upgrades Rampart for how it was installed.\n" +
 			"Built-in profiles load from the binary. 'rampart upgrade --no-binary' moves\n" +
 			"unedited copies that older releases wrote to ~/.rampart/policies into\n" +
@@ -40,10 +41,7 @@ func newUpgradeCmd(_ *rootOptions) *cobra.Command {
 				}
 				return nil
 			}
-			exe, _ := os.Executable()
-			fmt.Fprintf(cmd.OutOrStdout(), "To upgrade Rampart, run:\n  %s\n", upgradeInstruction(runtime.GOOS, exe))
-			fmt.Fprintln(cmd.OutOrStdout(), "Then run 'rampart protect' to refresh agent integrations.")
-			return nil
+			return writeVersionAndUpgrade(cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().BoolVar(&policiesOnly, "no-binary", false, "Move unedited copies of built-in profiles out of ~/.rampart/policies")

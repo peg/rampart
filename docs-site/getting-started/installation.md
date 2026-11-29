@@ -52,16 +52,18 @@ Then [protect and launch your agent](quickstart.md).
 ## Upgrade
 
 ```bash
-rampart upgrade
+rampart version
 ```
 
-This prints the right upgrade command for how you installed Rampart (for
-example `brew upgrade peg/tap/rampart`). After upgrading, run:
+This prints the version and the right upgrade command for how you installed
+Rampart (for example `brew upgrade peg/tap/rampart`). After upgrading, run:
 
 ```bash
-rampart upgrade --no-binary   # refresh built-in policies you have not edited
 rampart protect               # refresh hooks and re-run the checks
 ```
+
+If `rampart doctor` then reports an old copy of a built-in policy, run the
+command it prints.
 
 Your own policies and the audit log are kept. Release notes:
 [GitHub Releases](https://github.com/peg/rampart/releases) and the

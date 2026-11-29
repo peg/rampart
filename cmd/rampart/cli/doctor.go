@@ -667,7 +667,7 @@ func doctorPolicies(emit emitFn) int {
 			emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid placeholder)", rel, count))
 		case lintResult.Warnings > 0:
 			emit("Policy", "ok",
-				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run lint for details)", rel, count, lintResult.Warnings))
+				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run rampart policy check on it for details)", rel, count, lintResult.Warnings))
 		default:
 			if data, readErr := os.ReadFile(path); readErr == nil && builtInProfiles[filepath.Base(path)] {
 				if _, unedited := shippedProfileCopy(filepath.Base(path), data); unedited {

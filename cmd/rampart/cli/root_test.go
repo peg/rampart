@@ -76,6 +76,7 @@ func TestMergedCommandsKeepHiddenOldNames(t *testing.T) {
 		{[]string{"inventory"}, "rampart status", nil},
 		{[]string{"policy", "lint"}, "rampart policy check", []string{"policy"}},
 		{[]string{"pending"}, "rampart pending", nil},
+		{[]string{"upgrade"}, "rampart upgrade", nil},
 	} {
 		var out bytes.Buffer
 		root := NewRootCmd(context.Background(), &out, &out)
