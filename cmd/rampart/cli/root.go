@@ -115,7 +115,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	policyCmd := newPolicyCmd(opts)
 	auditCmd := newAuditCmd(opts)
 	watchCmd := newWatchCmd(opts)
-	openClawCmd := newOpenClawCmd(opts)
 	approveCmd := newApproveCmd(opts)
 	denyCmd := newDenyCmd(opts)
 	pendingCmd := newPendingCmd(opts)
@@ -131,7 +130,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	tokenCmd := newTokenShowCmd()
 	testCmd := newTestCmd(opts)
 	benchCmd := newBenchCmd(opts)
-	quickstartCmd := newQuickstartCmd()
 	protectCmd := newProtectCmd(opts)
 	verifyCmd := newVerifyCmd()
 	launchCmd := newLaunchCmd(opts)
@@ -176,7 +174,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	auditCmd.GroupID = groupRuntime
 	initCmd.GroupID = groupSetup
 	mcpCmd.GroupID = groupHooks
-	openClawCmd.GroupID = groupHooks
 
 	cmd.AddCommand(versionCmd)
 	cmd.AddCommand(initCmd)
@@ -185,7 +182,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(auditCmd)
 	cmd.AddCommand(watchCmd)
 	cmd.AddCommand(newConvertCmd())
-	cmd.AddCommand(openClawCmd)
 	cmd.AddCommand(approveCmd)
 	cmd.AddCommand(denyCmd)
 	cmd.AddCommand(pendingCmd)
@@ -201,7 +197,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(tokenCmd)
 	cmd.AddCommand(testCmd)
 	cmd.AddCommand(benchCmd)
-	cmd.AddCommand(quickstartCmd)
 	cmd.AddCommand(protectCmd)
 	cmd.AddCommand(verifyCmd)
 	cmd.AddCommand(launchCmd)

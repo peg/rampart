@@ -65,41 +65,6 @@ func TestNewInitCmd_DetectEnv(t *testing.T) {
 	}
 }
 
-// --- policy test command alias ---
-
-func TestPolicyTestCmd_Basic(t *testing.T) {
-	dir := t.TempDir()
-	testSetHome(t, dir)
-	p := filepath.Join(dir, "rampart.yaml")
-	if err := os.WriteFile(p, []byte(`version: "1"
-default_action: deny
-policies:
-  - name: allow-echo
-    match:
-      tool: exec
-    rules:
-      - action: allow
-        when:
-          command_matches: ["echo *"]
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"policy", "test", "--config", p, "--tool", "exec", "--json", "echo hello"})
-	if err := root.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	var got bareCmdJSONResult
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("decode decision: %v; output: %s", err, &out)
-	}
-	if got.Command != "echo hello" || got.Action != "allow" || len(got.MatchedPolicies) != 1 || got.MatchedPolicies[0] != "allow-echo" {
-		t.Fatalf("unexpected alias decision: %+v", got)
-	}
-}
-
 // --- followAuditFile with data (audit.go) ---
 
 func TestFollowAuditFile_WithEvents(t *testing.T) {

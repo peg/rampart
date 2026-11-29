@@ -118,7 +118,6 @@ internal/audit/    Hash-chained audit log
 internal/approval/ Approval state
 internal/mcp/      MCP proxy
 internal/plugin/   Embedded agent plugins
-pkg/sdk/           Public Go SDK
 policies/          Built-in policy profiles
 docs-site/         User documentation
 assurance/         Integration claims and their evidence
