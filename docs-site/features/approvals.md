@@ -1,16 +1,17 @@
 ---
-title: Approvals
-description: "Approve or deny Rampart ask decisions from the terminal, the approvals page, or your phone, and get one webhook notification per request."
+title: Approvals and audit
+description: "Approve or deny Rampart ask decisions from the terminal, the approvals page or your phone, get webhook notifications, and read the hash-chained audit log."
 ---
 
-# Approvals
+# Approvals and audit
 
 A policy rule with `action: ask` pauses a tool call until a person decides.
 Calls owned by Rampart's queue (Codex, Cursor and Gemini hooks, `rampart mcp`,
 Claude Code `ask.headless_only`) wait in `rampart serve`; you can resolve them
 in three ways. Claude Code's ordinary `ask` and OpenClaw's native approvals use
 the host's own prompt instead; see
-[approval paths and limits](../getting-started/support-matrix.md#approval-paths-and-limits).
+[approval paths and limits](../integrations/index.md#approval-paths-and-limits).
+Every decision, approved or not, is recorded in the [audit log](#audit-log).
 
 ## From the terminal
 
@@ -35,7 +36,8 @@ without approving.
 
 Open it in a browser on the same machine. The page lists pending requests with
 **Approve** and **Deny** buttons, an **Always allow this** option that writes a
-permanent allow rule, and recent decisions. It refreshes on its own.
+permanent allow rule to `~/.rampart/policies/auto-allowed.yaml`, and recent
+decisions. It refreshes on its own.
 
 Background or logged `serve` output leaves the token out. Run `rampart token show`
 in your own terminal and open `http://localhost:9090/approvals#token=<token>`.
@@ -72,9 +74,12 @@ address too.
 
 ## Notifications
 
-Add one webhook URL to the policy `serve` loads:
+Add one webhook URL to a policy file in `~/.rampart/policies/`, for example
+`~/.rampart/policies/notify.yaml`:
 
 ```yaml
+version: "1"
+policies: []
 notify:
   url: "https://hooks.slack.com/services/T00/B00/xxxx"
   on: ["deny", "ask"]   # any of: deny, watch, ask
@@ -131,3 +136,30 @@ without a link.
 
 See the [API reference](../reference/api-reference.md) for the approval
 endpoints.
+
+## Audit log
+
+Every decision, including each approval and denial, is written to a local
+JSONL audit log in `~/.rampart/audit/`, one file per day.
+
+```bash
+rampart log                # last 20 events
+rampart log -n 50
+rampart log --deny         # denies only
+rampart log --today
+rampart log kubectl        # search every audit file
+rampart log --follow       # stream new events
+rampart log --json         # raw JSON lines
+rampart log verify         # check the hash chain
+```
+
+Each event records the tool, the request, the decision and the matching
+policies, the agent and session, and a SHA-256 hash of the previous event.
+Output scanned after a tool runs is logged as a separate event that records
+only the response size, never the raw output.
+
+The hash chain makes edited or removed entries detectable: `rampart serve`
+verifies the full chain at start, and `rampart log verify` does it on demand.
+It cannot detect a process with access to your account rewriting the whole
+history, or calls that never reached Rampart. For evidence you can rely on,
+ship the JSONL files to a collector the agent cannot write to.

@@ -104,7 +104,7 @@ Changes take effect immediately if 'rampart serve' is running.`,
 }
 
 func addAllowBlockFlags(cmd *cobra.Command, opts *allowBlockOptions) {
-	cmd.Flags().BoolVar(&opts.global, "global", false, "Write to global policy (~/.rampart/policies/custom.yaml)")
+	cmd.Flags().BoolVar(&opts.global, "global", false, "Write to the global tier in ~/.rampart/policies/ (command allows go to user-overrides.yaml, other rules to custom.yaml)")
 	cmd.Flags().BoolVar(&opts.project, "project", false, "Write to project policy (.rampart/policy.yaml)")
 	cmd.Flags().StringVar(&opts.tool, "tool", "", "Tool type: exec, read, write, edit (default: auto-detect)")
 	cmd.Flags().StringVar(&opts.message, "message", "", "Optional reason displayed when the rule matches")

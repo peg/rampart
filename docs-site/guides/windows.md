@@ -192,6 +192,6 @@ irm https://rampart.sh/install.ps1 | iex
 
 ## Next Steps
 
-- [Customizing Policy](customizing-policy.md) — customize what's allowed
+- [How policy works](../features/policy-engine.md): change what is allowed
 - [Approvals](../features/approvals.md) — what happens on an `ask` rule
 - [How it works](../getting-started/how-it-works.md)

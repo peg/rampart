@@ -361,7 +361,6 @@ Write a starter `rampart.yaml` and record the chosen built-in profile in
 rampart init                          # Standard profile
 rampart init --profile strict         # Strict profile
 rampart init --profile monitor        # Log everything, block nothing
-rampart init --profile mcp-server     # Static MCP starter policy
 ```
 
 ## Service Management
