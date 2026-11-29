@@ -124,9 +124,8 @@ These reach the same engine and are secondary to the hook path above:
   server.
 - `rampart wrap` (`cmd/rampart/cli/wrap.go`): a shell shim for agents without
   hooks. It is cooperative; a process can go around it.
-- OpenClaw plugin and bridge (`internal/plugin/openclaw/`, `internal/bridge/`),
-  Hermes and OpenCode plugins (`internal/plugin/hermes/`,
-  `internal/plugin/opencode/`).
+- OpenClaw, Hermes and OpenCode plugins (`internal/plugin/openclaw/`,
+  `internal/plugin/hermes/`, `internal/plugin/opencode/`).
 - `POST /v1/tool/{name}` on serve, for custom agents that call over HTTP.
 
 ## Design choices

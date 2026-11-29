@@ -513,36 +513,6 @@ func TestDetectProtectedAgents_OpenClawPluginRequiresAllowedAndEnabled(t *testin
 	}
 }
 
-func TestDetectProtectedAgents_OpenClawLegacyBridgeRequiresTopLevelBridgeConfig(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	configPath := filepath.Join(home, ".openclaw", "openclaw.json")
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(configPath, []byte(`{"plugins":{"entries":{"rampart":{"enabled":true}}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, agent := range detectProtectedAgents() {
-		if strings.HasPrefix(agent, "OpenClaw (") {
-			t.Fatalf("plugin metadata alone should not be reported as legacy bridge: %v", agent)
-		}
-	}
-
-	if err := os.WriteFile(configPath, []byte(`{"rampart":{"url":"http://127.0.0.1:9090"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, agent := range detectProtectedAgents() {
-		if agent == "OpenClaw (bridge)" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("expected legacy bridge config to be reported")
-	}
-}
-
 func TestExtractEventCommand(t *testing.T) {
 	ev := &audit.Event{
 		Tool:    "exec",

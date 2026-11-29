@@ -18,6 +18,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestServeRemovedBridgeFlagPointsToSetupOpenClaw(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := newServeCmd(&rootOptions{}, nil)
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&stderr)
+	// --tls-auto is rejected right after the notice, so serve never starts.
+	cmd.SetArgs([]string{"--no-openclaw-bridge", "--tls-auto"})
+	cmd.PreRunE = nil
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected the removed TLS flag to stop serve")
+	}
+	if !strings.Contains(stderr.String(), "rampart setup openclaw") {
+		t.Fatalf("stderr = %q, want a pointer to rampart setup openclaw", stderr.String())
+	}
+}
+
 func TestNotifyRequiresSignedApprovalLinks(t *testing.T) {
 	for _, test := range []struct {
 		name string

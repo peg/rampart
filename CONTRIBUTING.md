@@ -53,7 +53,6 @@ internal/approval/   Approval queue
 internal/audit/      Hash-chained JSONL audit log
 internal/mcp/        rampart mcp proxy
 internal/plugin/     Embedded agent plugins (openclaw, hermes, opencode)
-internal/bridge/     Legacy OpenClaw approval bridge
 policies/            Built-in profiles (standard.yaml, guard.yaml, ...)
 policies/testdata/   Attack corpus and Windows replay for the standard profile
 policies/community/  Optional policy packs, each with inline tests

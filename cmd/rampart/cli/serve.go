@@ -34,7 +34,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/peg/rampart/internal/audit"
-	"github.com/peg/rampart/internal/bridge"
 	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/internal/filetxn"
 	"github.com/peg/rampart/internal/proxy"
@@ -115,7 +114,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	var approvalTimeout time.Duration
 	var background bool
 	var logFilePath string
-	var noOpenClawBridge bool
 
 	resolvedDeps := defaultServeDeps()
 	if deps != nil {
@@ -140,6 +138,9 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
+			if cmd.Flags().Changed("no-openclaw-bridge") {
+				fmt.Fprintln(cmd.ErrOrStderr(), noOpenClawBridgeNotice)
+			}
 			for _, name := range removedTLSFlags {
 				if cmd.Flags().Changed(name) {
 					return errServeTLSRemoved
@@ -553,32 +554,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				}()
 			}
 
-			// Auto-start OpenClaw bridge if gateway is discoverable.
-			var openclawBridge *bridge.OpenClawBridge
-			if !noOpenClawBridge && mode != "disabled" {
-				gwURL, gwToken, autoResolveAllowDecisions, discoverErr := bridge.DiscoverGatewayConfigForBridge()
-				if discoverErr == nil {
-					openclawBridge = bridge.NewOpenClawBridge(eng, bridge.Config{
-						GatewayURL:                gwURL,
-						GatewayToken:              gwToken,
-						Logger:                    logger,
-						AuditSink:                 sink,
-						AutoResolveAllowDecisions: &autoResolveAllowDecisions,
-						Mode:                      mode,
-					})
-					bridgeCtx, bridgeCancel := context.WithCancel(cmd.Context())
-					defer bridgeCancel()
-					logger.Info("bridge: starting OpenClaw gateway bridge", "url", gwURL)
-					go func() {
-						if err := openclawBridge.Start(bridgeCtx); err != nil && bridgeCtx.Err() == nil {
-							logger.Warn("bridge: OpenClaw bridge stopped", "error", err)
-						}
-					}()
-				} else {
-					logger.Debug("bridge: OpenClaw gateway not discoverable, skipping bridge", "error", discoverErr)
-				}
-			}
-
 			if readyPath != "" {
 				if err := atomicWritePrivateFile(readyPath, []byte(fmt.Sprintf("%d\n", os.Getpid()))); err != nil {
 					return fmt.Errorf("serve: signal background readiness: %w", err)
@@ -593,9 +568,6 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				select {
 				case <-sigCtx.Done():
 					logger.Info("serve: shutting down...")
-					if openclawBridge != nil {
-						openclawBridge.Close()
-					}
 					if rampartDir != "" {
 						removeServeState(rampartDir)
 					}
@@ -686,7 +658,10 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 	for _, name := range removedTLSFlags {
 		_ = cmd.Flags().MarkHidden(name)
 	}
-	cmd.Flags().BoolVar(&noOpenClawBridge, "no-openclaw-bridge", false, "Disable auto-starting the OpenClaw bridge even if gateway is discoverable")
+	// The OpenClaw bridge was removed; the flag stays so existing service
+	// commands that pass it keep starting (see noOpenClawBridgeNotice).
+	cmd.Flags().Bool("no-openclaw-bridge", false, "No effect; the OpenClaw bridge was removed")
+	_ = cmd.Flags().MarkHidden("no-openclaw-bridge")
 
 	cmd.AddCommand(newServeInstallCmd(opts, nil))
 	cmd.AddCommand(newServeUninstallCmd(nil))
@@ -1009,3 +984,5 @@ func setEnvValue(env []string, key, value string) []string {
 	}
 	return append(filtered, key+"="+value)
 }
+
+const noOpenClawBridgeNotice = "serve: --no-openclaw-bridge has no effect: the OpenClaw bridge was removed; run 'rampart setup openclaw' to use the native plugin"

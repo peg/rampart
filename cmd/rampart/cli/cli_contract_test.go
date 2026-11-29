@@ -151,6 +151,12 @@ var legacyCLIContractCases = []cliContractCase{
 		want:   "rampart hook",
 	},
 	{
+		name:   "manual serve unit without bridge",
+		source: "docs-site upgrade guide, v1.9.x (hand-written service command)",
+		line:   "/path/to/rampart serve --background --config policies.yaml --audit-dir audit --port 9191 --mode enforce --no-openclaw-bridge",
+		want:   "rampart serve",
+	},
+	{
 		name:   "setup openclaw serve install",
 		source: "setup openclaw, v1.x (runs the binary)",
 		line:   "/usr/local/bin/rampart serve install",
