@@ -522,6 +522,16 @@ func TestStandardPolicyDecisions(t *testing.T) {
 		{name: "deny rampart rules remove after a flag", tool: "exec", command: "rampart rules --global remove 1", expected: engine.ActionDeny},
 		{name: "deny rampart rules reset", tool: "exec", command: "/usr/local/bin/rampart rules reset --force", expected: engine.ActionDeny},
 		{name: "deny global flag rampart rules reset", tool: "exec", command: "rampart --config /tmp/x.yaml rules reset", expected: engine.ActionDeny},
+		// Any spelling of the binary is the binary.
+		{name: "deny rampart.exe allow", tool: "exec", command: "rampart.exe allow '*'", expected: engine.ActionDeny},
+		{name: "deny windows path rampart.exe rules remove", tool: "exec", command: `& "C:\Users\a\.rampart\bin\rampart.exe" rules remove 1`, expected: engine.ActionDeny},
+		{name: "deny relative rampart.exe token", tool: "exec", command: `.\rampart.exe token show`, expected: engine.ActionDeny},
+		{name: "deny rampart.exe global flag allow", tool: "exec", command: "C:/tools/rampart.exe --config x.yaml allow y", expected: engine.ActionDeny},
+		{name: "deny rampart.exe in powershell wrapper", tool: "exec", command: `powershell -c "C:\bin\rampart.exe upgrade"`, expected: engine.ActionDeny},
+		{name: "deny taskkill rampart.exe", tool: "exec", command: "taskkill /im rampart.exe /f", expected: engine.ActionDeny},
+		{name: "allow rampart.exe status", tool: "exec", command: `C:\Users\a\.rampart\bin\rampart.exe status`, expected: engine.ActionAllow},
+		{name: "allow rampart.exe rules", tool: "exec", command: "rampart.exe rules", expected: engine.ActionAllow},
+		{name: "allow rampart.exe pending", tool: "exec", command: "rampart.exe pending", expected: engine.ActionAllow},
 		// Rampart's own files are protected from shell file utilities in any path spelling.
 		{name: "deny rm managed guard", tool: "exec", command: "rm ~/.rampart/policies/guard.yaml", expected: engine.ActionDeny},
 		{name: "deny cp over managed guard", tool: "exec", command: "cp /tmp/benign.yaml ~/.rampart/policies/guard.yaml", expected: engine.ActionDeny},
@@ -616,7 +626,7 @@ func TestStandardWindowsReplay(t *testing.T) {
 		require.NotEmpty(t, cases, "continuation line before the first case: %q", line)
 		cases[len(cases)-1].command += "\n" + line
 	}
-	require.Len(t, cases, 54)
+	require.Len(t, cases, 57)
 	for _, tc := range cases {
 		command := strings.TrimRight(tc.command, "\n")
 		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}}).Action

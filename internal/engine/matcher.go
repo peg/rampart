@@ -899,6 +899,13 @@ func commandCandidates(command string, definitions bool) ([]string, []string, bo
 		for _, nested := range launcherPayloads(tokens) {
 			appendCandidate(nested, depth+1)
 		}
+		if definitions {
+			// Deny rules only: an ask on "python -c" for C:\Python\python.exe -c
+			// would replace strict mode's default deny.
+			for _, alias := range executableNameAliases(candidate) {
+				appendCandidate(alias, depth+1)
+			}
+		}
 		for _, payload := range append(runtimeCodeCandidates(candidate), shellRuntimeCodeCandidate(tokens)) {
 			if payload == powerShellRuntimeCode || payload == shellRuntimeCode {
 				synthetic[payload] = true

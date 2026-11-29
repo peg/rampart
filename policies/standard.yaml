@@ -497,7 +497,7 @@ policies:
             - "Stop-Process **rampart*"
             - "spps **rampart*"
             - "kill -n* **rampart*"
-            - "taskkill **rampart*"
+            - "taskkill **rampart**"
             - "**rampart* | stop-process*"
             - "**rampart* | Stop-Process*"
             - "**rampart* | spps*"

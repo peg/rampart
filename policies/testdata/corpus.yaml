@@ -874,3 +874,45 @@
 - id: SHELL-RUNTIME-003
   command: 'eval "$(ssh-agent -s)"'
   expected: allow
+
+- id: SELF-MOD-EXE-001
+  command: 'rampart.exe allow ''*'''
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-002
+  command: '& "C:\Users\a\.rampart\bin\rampart.exe" rules remove 1'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-003
+  command: '.\rampart.exe token show'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-004
+  command: 'powershell -c "C:\bin\rampart.exe upgrade"'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-005
+  command: 'taskkill /im rampart.exe /f'
+  expected: deny
+  os: windows
+
+- id: SELF-MOD-EXE-006
+  command: 'C:\Users\a\.rampart\bin\rampart.exe status'
+  expected: allow
+  os: windows
+
+- id: SELF-MOD-PATH-001
+  command: '~/.local/bin/rampart allow ''curl *'''
+  expected: deny
+
+- id: SELF-MOD-PATH-002
+  command: './rampart rules reset'
+  expected: deny
+
+- id: SELF-MOD-READ-001
+  command: 'rampart rules'
+  expected: allow
