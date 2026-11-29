@@ -62,13 +62,25 @@ func (r *launchRecorder) deps(onPath ...string) launchDeps {
 
 func runLaunch(t *testing.T, deps launchDeps, args ...string) (string, error) {
 	t.Helper()
+	out, _, err := runLaunchWithServer(t, nil, deps, args...)
+	return out, err
+}
+
+// runLaunchWithServer runs launch with the model server check answering
+// serverErr, and returns the URL that was checked.
+func runLaunchWithServer(t *testing.T, serverErr error, deps launchDeps, args ...string) (string, string, error) {
+	t.Helper()
+	var probed string
+	orig := modelServerReachable
+	modelServerReachable = func(_ context.Context, url string) error { probed = url; return serverErr }
+	t.Cleanup(func() { modelServerReachable = orig })
 	var out, errOut bytes.Buffer
 	cmd := newLaunchCmdWith(&rootOptions{}, deps)
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
-	return out.String() + errOut.String(), err
+	return out.String() + errOut.String(), probed, err
 }
 
 func TestLaunchArgumentMapping(t *testing.T) {
@@ -304,5 +316,60 @@ func TestReportLaunchVerification(t *testing.T) {
 		if err == nil || errors.Is(err, errCodexHooksUntrusted) || !strings.Contains(out.String(), "Rampart boundary verification") {
 			t.Fatalf("%s: err = %v, want full report and failure:\n%s", name, err, out.String())
 		}
+	}
+}
+
+// Launch checks the model server before anything else runs, so a stopped
+// server is one clear line rather than a confusing agent failure, and names
+// the server on success.
+func TestLaunchChecksModelServer(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+	tests := []struct {
+		name, ollamaHost string
+		onPath, args     []string
+		wantURL, wantOK  string
+		wantDown         string
+	}{
+		{"ollama", "", []string{"ollama"}, []string{"claude", "--model", "qwen3-coder"},
+			"http://127.0.0.1:11434", "rampart: protecting Claude Code with qwen3-coder via Ollama\n",
+			"launch: no model server answered at http://127.0.0.1:11434; start Ollama (`ollama serve`), then rerun"},
+		{"OLLAMA_HOST", "0.0.0.0:11500/", []string{"ollama"}, []string{"opencode"},
+			"http://0.0.0.0:11500", "rampart: protecting OpenCode with Ollama\n", "start Ollama"},
+		{"codex --oss", "", []string{"codex"}, []string{"codex", "--model", "gpt-oss:20b"},
+			"http://127.0.0.1:11434", "rampart: protecting Codex with gpt-oss:20b via Ollama\n", "start Ollama"},
+		{"llama.cpp", "", []string{"claude"}, []string{"claude", "--base-url", "http://127.0.0.1:8080/", "--model", "local"},
+			"http://127.0.0.1:8080", "rampart: protecting Claude Code with local via http://127.0.0.1:8080\n",
+			"launch: no model server answered at http://127.0.0.1:8080; start llama-server or LM Studio's local server there, then rerun"},
+	}
+	for _, host := range []string{"localhost", "example.com:8000", ":11500", "https://ollama.lan", "http://[::1]:9000/x", " \"10.0.0.2\" "} {
+		tests = append(tests, struct {
+			name, ollamaHost string
+			onPath, args     []string
+			wantURL, wantOK  string
+			wantDown         string
+		}{"OLLAMA_HOST " + host, host, []string{"ollama"}, []string{"opencode"}, map[string]string{
+			"localhost":           "http://localhost:11434",
+			"example.com:8000":    "http://example.com:8000",
+			":11500":              "http://127.0.0.1:11500",
+			"https://ollama.lan":  "https://ollama.lan:443",
+			"http://[::1]:9000/x": "http://[::1]:9000",
+			" \"10.0.0.2\" ":      "http://10.0.0.2:11434",
+		}[host], "rampart: protecting OpenCode with Ollama\n", "start Ollama"})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("OLLAMA_HOST", tt.ollamaHost)
+			args := append([]string{"--no-sandbox"}, tt.args...)
+			rec := &launchRecorder{}
+			out, probed, err := runLaunchWithServer(t, nil, rec.deps(tt.onPath...), args...)
+			if err != nil || !rec.ran || probed != tt.wantURL || !strings.HasSuffix(out, tt.wantOK) {
+				t.Fatalf("up: err = %v ran = %v probed = %q output:\n%s", err, rec.ran, probed, out)
+			}
+			rec = &launchRecorder{}
+			_, _, err = runLaunchWithServer(t, errors.New("connection refused"), rec.deps(tt.onPath...), args...)
+			if err == nil || !strings.Contains(err.Error(), tt.wantDown) || rec.protected != "" || rec.ran {
+				t.Fatalf("down: err = %v protected = %q ran = %v, want %q before protecting", err, rec.protected, rec.ran, tt.wantDown)
+			}
+		})
 	}
 }
