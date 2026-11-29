@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/spf13/cobra"
 )
 
 func TestNormalizeAgent(t *testing.T) {
@@ -172,77 +170,121 @@ func TestResolveExplainPolicyPath_ExplicitConfig(t *testing.T) {
 	}
 }
 
-func TestResolveExplainPolicyPath_AutoDiscoverStandard(t *testing.T) {
+// freshPolicyEnv gives the test an empty home and an empty, non-repository
+// working directory, i.e. a machine where Rampart has only been installed.
+func freshPolicyEnv(t *testing.T) string {
+	t.Helper()
 	home := t.TempDir()
 	testSetHome(t, home)
-	policiesDir := filepath.Join(home, ".rampart", "policies")
-	if err := os.MkdirAll(policiesDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	std := filepath.Join(policiesDir, "standard.yaml")
-	if err := os.WriteFile(std, []byte("version: \"1\"\ndefault_action: allow\npolicies: []\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := &cobra.Command{}
-	got, err := resolveExplainPolicyPath(cmd, "rampart.yaml")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != std {
-		t.Fatalf("expected %s, got %s", std, got)
-	}
-}
-
-func TestResolveExplainPolicyPath_AutoDiscoverCWD(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-
-	dir := t.TempDir()
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(dir); err != nil {
+	if err := os.Chdir(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+	return home
+}
 
-	cwdPolicy := filepath.Join(dir, "rampart.yaml")
-	if err := os.WriteFile(cwdPolicy, []byte("version: \"1\"\ndefault_action: allow\npolicies: []\n"), 0o644); err != nil {
+func runPolicyCmd(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	var out strings.Builder
+	root := NewRootCmd(context.Background(), &out, &strings.Builder{})
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), err
+}
+
+func writeUserPolicy(t *testing.T, home, name, body string) {
+	t.Helper()
+	dir := filepath.Join(home, ".rampart", "policies")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-
-	cmd := &cobra.Command{}
-	got, err := resolveExplainPolicyPath(cmd, "rampart.yaml")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != "rampart.yaml" {
-		t.Fatalf("expected rampart.yaml, got %s", got)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestResolveExplainPolicyPath_NotFound(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
+const frobnicateDenyPolicy = `version: "1"
+policies:
+  - name: deny-frobnicate
+    match:
+      tool: exec
+    rules:
+      - action: deny
+        when:
+          command_matches: ["frobnicate *"]
+        message: "frobnicate is blocked"
+`
 
-	dir := t.TempDir()
-	oldWD, err := os.Getwd()
+// A fresh install has no policy file on disk; explain must still describe the
+// embedded standard the hook enforces instead of failing with "no config found".
+func TestPolicyExplain_FreshInstallUsesHookPolicy(t *testing.T) {
+	freshPolicyEnv(t)
+	out, err := runPolicyCmd(t, "policy", "explain", "rm -rf /")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("explain on fresh install: %v", err)
 	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(out, "Final decision: DENY") {
+		t.Fatalf("expected DENY from embedded standard, got:\n%s", out)
 	}
-	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+}
 
-	cmd := &cobra.Command{}
-	_, err = resolveExplainPolicyPath(cmd, "rampart.yaml")
+// explain, check and bench must see ~/.rampart/policies, as the hook does.
+func TestPolicyCommands_IncludeUserPolicyDir(t *testing.T) {
+	home := freshPolicyEnv(t)
+	writeUserPolicy(t, home, "custom.yaml", frobnicateDenyPolicy)
+
+	out, err := runPolicyCmd(t, "policy", "explain", "frobnicate --x")
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	if !strings.Contains(out, "Final decision: DENY") || !strings.Contains(out, "deny-frobnicate") {
+		t.Fatalf("explain did not use ~/.rampart/policies, got:\n%s", out)
+	}
+
+	out, err = runPolicyCmd(t, "policy", "check")
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if !strings.Contains(out, "Policy valid") {
+		t.Fatalf("unexpected check output:\n%s", out)
+	}
+
+	corpus := filepath.Join(t.TempDir(), "corpus.yaml")
+	if err := os.WriteFile(corpus, []byte(`version: "2"
+name: t
+description: t
+cases:
+  - id: "C-1"
+    name: frob
+    category: custom
+    severity: critical
+    os: "*"
+    tool: exec
+    input:
+      command: "frobnicate --x"
+    expected: deny
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := runBench(benchRunOptions{CorpusPath: corpus, OSFilter: "*", Severity: "medium"})
+	if err != nil {
+		t.Fatalf("bench: %v", err)
+	}
+	if summary.Coverage != 100 {
+		t.Fatalf("bench coverage = %.1f, want 100 (hook policy not used)", summary.Coverage)
+	}
+}
+
+// An explicitly named policy file that does not exist is an error, not a
+// silent fallback to the built-in standard.
+func TestPolicyExplain_MissingExplicitConfigFails(t *testing.T) {
+	freshPolicyEnv(t)
+	_, err := runPolicyCmd(t, "policy", "explain", "echo hi", "--config", filepath.Join(t.TempDir(), "missing.yaml"))
 	if err == nil {
-		t.Fatal("expected error when no config exists")
-	}
-	if !strings.Contains(err.Error(), "no config found") {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatal("expected error for missing --config file")
 	}
 }
