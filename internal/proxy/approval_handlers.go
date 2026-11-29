@@ -72,7 +72,6 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.broadcastSSE(map[string]any{"type": "approvals"})
 
 	s.logger.Info("proxy: external approval created",
 		"id", pending.ID,
@@ -382,7 +381,6 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	// transaction succeeds below. The resolution audit is a required
 	// pre-publication step: a failed write leaves the request pending, does not
 	// wake its waiter, and does not expose an exact-replay grant.
-	var resolutionAudit *audit.Event
 	err := s.approvals.ResolveBeforePublish(id, req.Approved, req.ResolvedBy, func(candidate *approval.Request) error {
 		if s.sink == nil {
 			return nil
@@ -391,7 +389,6 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		if writeErr := s.sink.Write(event); writeErr != nil {
 			return fmt.Errorf("write approval resolution audit: %w", writeErr)
 		}
-		resolutionAudit = &event
 		return nil
 	})
 	if err != nil {
@@ -411,10 +408,6 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resolved, _ := s.approvals.Get(id)
-	s.broadcastSSE(map[string]any{"type": "approvals"})
-	if resolutionAudit != nil {
-		s.broadcastAuditEvent(*resolutionAudit)
-	}
 	s.logger.Info("proxy: approval resolved",
 		"id", id,
 		"approved", req.Approved,
@@ -430,8 +423,6 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 			if writeErr := s.sink.Write(event); writeErr != nil {
 				persistenceAuditOK = false
 				s.logger.Error("proxy: audit write for durable approval authorization failed; policy not installed", "error", writeErr)
-			} else {
-				s.broadcastAuditEvent(event)
 			}
 		}
 		if !persistenceAuditOK {
@@ -678,7 +669,6 @@ func (s *Server) handleBulkResolve(w http.ResponseWriter, r *http.Request) {
 			if raceCovered {
 				raceCoveredIDs = append(raceCoveredIDs, committedID)
 			}
-			// Individual audit SSE events intentionally remain batched below.
 		}
 	}
 	resolveBatch(matching, false)
@@ -738,15 +728,6 @@ func (s *Server) handleBulkResolve(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("proxy: bulk-resolve could not install auto-approval scope",
 				"agent", req.Agent, "session", req.Session, "run_id", req.RunID, "error", resolveErr)
 		}
-	}
-
-	if resolved > 0 {
-		// Broadcast a single audit_batch event instead of N individual audit
-		// events to avoid flooding the SSE channel on large bulk-resolves.
-		s.broadcastSSE(map[string]any{"type": "approvals"})
-		s.broadcastSSE(map[string]any{
-			"type": "audit_batch", "agent": req.Agent, "session": req.Session, "run_id": req.RunID,
-		})
 	}
 
 	logFields := []any{
@@ -914,7 +895,6 @@ func (s *Server) handleResolveHostedApproval(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusServiceUnavailable, "failed to write hosted approval audit event")
 		return
 	}
-	s.broadcastAuditEvent(event)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"audit_id":    auditID,

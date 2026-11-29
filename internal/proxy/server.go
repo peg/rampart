@@ -58,7 +58,6 @@ type Server struct {
 	notifyConfig        *engine.NotifyConfig
 	notificationSlots   chan struct{}
 	auditDir            string
-	sse                 *sseHub
 	lastReloadAPI       time.Time // Rate limiting for /v1/policy/reload
 	lastLearnAPI        time.Time // Rate limiting for /v1/rules/learn
 	stopCleanup         chan struct{}
@@ -175,7 +174,6 @@ func New(eng *engine.Engine, sink audit.AuditSink, opts ...Option) *Server {
 		mode:              defaultMode,
 		logger:            slog.Default(),
 		startedAt:         time.Now().UTC(),
-		sse:               newSSEHub(),
 		stopCleanup:       make(chan struct{}),
 		notificationSlots: make(chan struct{}, maxConcurrentNotifications),
 	}
@@ -205,7 +203,6 @@ func New(eng *engine.Engine, sink audit.AuditSink, opts ...Option) *Server {
 	}
 	storeOpts = append(storeOpts, approval.WithLogger(s.logger))
 	storeOpts = append(storeOpts, approval.WithExpireCallback(func(req *approval.Request) {
-		s.broadcastSSE(map[string]any{"type": "approvals"})
 		// Write audit event so expired approvals appear in History as denied.
 		if s.sink != nil {
 			ev := audit.Event{
@@ -229,7 +226,6 @@ func New(eng *engine.Engine, sink audit.AuditSink, opts ...Option) *Server {
 			if err := s.sink.Write(ev); err != nil {
 				s.logger.Error("proxy: audit write for approval expiry failed", "error", err)
 			}
-			s.broadcastAuditEvent(ev)
 		}
 	}))
 	s.approvals = approval.NewStore(storeOpts...)
@@ -343,9 +339,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// was installed, and do so before waiting for active handlers to drain.
 	s.stopCleanupOnce.Do(func() { close(s.stopCleanup) })
 
-	// Close SSE connections first so they don't block server shutdown.
-	// Without this, long-lived SSE clients keep the server alive past the deadline.
-	s.sse.Close()
 	// Stop the approval store's background cleanup goroutine and unblock any
 	// watchExpiry goroutines waiting on pending approvals.
 	s.approvals.Close()
@@ -373,19 +366,12 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("POST /v1/approvals/bulk-resolve", s.handleBulkResolve)
 	mux.HandleFunc("POST /v1/hosted-approvals/{auditID}/resolve", s.handleResolveHostedApproval)
-	mux.HandleFunc("GET /v1/rules/auto-allowed", s.handleGetAutoAllowed)
-	mux.HandleFunc("DELETE /v1/rules/auto-allowed/{name}", s.handleDeleteAutoAllowed)
 	mux.HandleFunc("POST /v1/rules/learn", s.handleLearnRule)
 	mux.HandleFunc("GET /v1/audit/events", s.handleAuditEvents)
-	mux.HandleFunc("GET /v1/audit/dates", s.handleAuditDates)
-	mux.HandleFunc("GET /v1/audit/export", s.handleAuditExport)
-	mux.HandleFunc("GET /v1/audit/stats", s.handleAuditStats)
-	mux.HandleFunc("GET /v1/events/stream", s.handleEventStream)
 	mux.HandleFunc("GET /v1/policy/summary", s.handlePolicySummary)
 	mux.HandleFunc("GET /v1/policies", s.handlePoliciesSnapshot)
 	mux.HandleFunc("POST /v1/policy/reload", s.handlePolicyReload)
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
-	mux.HandleFunc("POST /v1/test", s.handleTest)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /{$}", s.handleApprovalsPage)
 	mux.HandleFunc("GET /approvals", s.handleApprovalsPage)

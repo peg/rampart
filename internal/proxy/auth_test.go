@@ -13,7 +13,7 @@ import (
 	"github.com/peg/rampart/internal/token"
 )
 
-func TestExtractBearerTokenRestrictsQueryAuthenticationToSSE(t *testing.T) {
+func TestExtractBearerTokenIgnoresQueryString(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
@@ -23,9 +23,8 @@ func TestExtractBearerTokenRestrictsQueryAuthenticationToSSE(t *testing.T) {
 	}{
 		{name: "header on API", method: http.MethodPost, path: "/v1/tool/exec?token=query", header: "Bearer header", want: "header"},
 		{name: "query rejected on API", method: http.MethodGet, path: "/v1/approvals?token=query", want: ""},
-		{name: "query accepted on SSE", method: http.MethodGet, path: "/v1/events/stream?token=query", want: "query"},
-		{name: "query accepted on SSE probe", method: http.MethodHead, path: "/v1/events/stream?token=query", want: "query"},
-		{name: "query rejected for SSE mutation", method: http.MethodPost, path: "/v1/events/stream?token=query", want: ""},
+		{name: "query rejected on former SSE route", method: http.MethodGet, path: "/v1/events/stream?token=query", want: ""},
+		{name: "query rejected on audit events", method: http.MethodGet, path: "/v1/audit/events?token=query", want: ""},
 	}
 
 	for _, tt := range tests {
