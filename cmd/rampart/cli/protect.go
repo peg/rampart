@@ -86,7 +86,7 @@ protects each one through its strongest available native boundary.`,
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false, "Do not restart the OpenClaw gateway after configuration")
 	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "Skip active behavioral verification")
 	cmd.Flags().BoolVar(&reinstall, "reinstall", false, "Reinstall the bundled OpenClaw plugin even when it is current")
-	cmd.Flags().StringVar(&serveURL, "serve-url", "", "Rampart service URL override used for startup, host configuration, and verification")
+	addServeURLFlag(cmd, &serveURL, "Rampart service URL override used for startup, host configuration, and verification")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "Timeout for each active verification check")
 	return cmd
 }

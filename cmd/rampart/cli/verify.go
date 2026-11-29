@@ -216,7 +216,7 @@ service build identity.`,
 
 	cmd.Flags().BoolVar(&all, "all", false, "Verify policy and every behaviorally verifiable configured integration without invoking a model")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output a machine-readable verification report")
-	cmd.Flags().StringVar(&serveURL, "serve-url", "", "Rampart service URL override (default: auto-discover)")
+	addServeURLFlag(cmd, &serveURL, "Rampart service URL override (default: auto-discover)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "Timeout per active policy request or host observation (not a total command deadline)")
 	return cmd
 }
