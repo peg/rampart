@@ -1,11 +1,11 @@
 #!/bin/sh
 # Rampart install script.
 #
-# Canonical source for the website and legacy installer copies. Keep
-# docs/install and docs/install.sh byte-for-byte synced
-# with this file.
+# The single source is docs/install (served at https://rampart.sh/install);
+# install.sh and docs/install.sh are symlinks to it.
 # Usage: curl -fsSL https://rampart.sh/install | sh
-#        curl -fsSL https://rampart.sh/install | sh -s -- --version v0.1.0
+#        curl -fsSL https://rampart.sh/install | sh -s -- --version v1.6.0
+#        curl -fsSL https://rampart.sh/install | RAMPART_VERSION=v1.6.0 sh
 #        curl -fsSL https://rampart.sh/install | sh -s -- --auto-setup
 #        RAMPART_INSTALL_DRY_RUN=1 sh install.sh --version v1.6.0
 #        RAMPART_VERSION=v1.6.0 RAMPART_INSTALL_DIR=$HOME/.local/bin sh install.sh
@@ -532,21 +532,19 @@ info "Installed to ${BOLD}${RAMPART_BIN}${RESET}"
 printf "\n%s\n" "$VALIDATION_OUTPUT"
 
 case ":${PATH}:" in
-*":${INSTALL_DIR}:"*)
-    printf "\n${GREEN}${BOLD}Ready!${RESET} Run ${BOLD}rampart protect${RESET} to get started.\n"
-    ;;
+*":${INSTALL_DIR}:"*) ;;
 *)
-    printf "\n${YELLOW}Note:${RESET} ${INSTALL_DIR} may not be in your PATH.\n"
-    printf "Add it: ${BOLD}export PATH=\"${INSTALL_DIR}:\$PATH\"${RESET}\n"
-    printf "Then run: ${BOLD}rampart protect${RESET}\n"
+    printf "\n${YELLOW}Note:${RESET} ${INSTALL_DIR} is not in your PATH. Add it:\n"
+    printf "  ${BOLD}export PATH=\"${INSTALL_DIR}:\$PATH\"${RESET}\n"
     ;;
 esac
 
-printf "\n"
 if [ "$AUTO_SETUP" = "1" ]; then
-    printf "${GREEN}▸${RESET} Auto-setup: detecting and protecting supported AI agents...\n"
+    printf "\n${GREEN}▸${RESET} Auto-setup: running rampart protect...\n"
     "$RAMPART_BIN" protect 2>&1 || printf "${YELLOW}  ↳ Auto-setup failed — run manually: rampart protect${RESET}\n"
+    printf "\n${GREEN}${BOLD}Ready!${RESET} Next: ${BOLD}rampart launch <agent> --model <model>${RESET}\n"
 else
-    printf "  Detect, protect, and verify supported AI agents:\n"
-    printf "    ${BOLD}rampart protect${RESET}\n\n"
+    printf "\n${GREEN}${BOLD}Ready!${RESET} Next steps:\n"
+    printf "  ${BOLD}rampart protect${RESET}\n"
+    printf "  ${BOLD}rampart launch <agent> --model <model>${RESET}\n"
 fi
