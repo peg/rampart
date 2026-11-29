@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -56,12 +57,22 @@ const (
 
 var inspectBackgroundServeProcess = isRampartServeProcess
 
-func printServeToken(w io.Writer, token string, interactive bool) {
-	if interactive {
-		fmt.Fprintf(w, "  🔑 Full token : %s\n", token)
-		return
+// printServeAccess prints the approvals page URL. The token rides in the URL
+// fragment, which browsers never send to a server, and is only printed to an
+// interactive terminal, never to a log file.
+func printServeAccess(w io.Writer, token string, port int, publicURL string, interactive bool) {
+	urls := []string{fmt.Sprintf("http://localhost:%d/approvals", port)}
+	if publicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/"); publicURL != "" {
+		urls = append(urls, publicURL+"/approvals")
 	}
-	fmt.Fprintln(w, "  🔑 Token      : saved to ~/.rampart/token")
+	fragment := "#token=" + url.QueryEscape(token)
+	if !interactive {
+		fmt.Fprintln(w, "  🔑 Token      : saved to ~/.rampart/token")
+		fragment = ""
+	}
+	for _, u := range urls {
+		fmt.Fprintf(w, "  🌐 Approvals  : %s%s\n", u, fragment)
+	}
 }
 
 func defaultServeDeps() serveDeps {
@@ -518,8 +529,7 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				// Only print the full token to an interactive terminal, never to
 				// a log file or redirected stderr (background mode redirects stderr to serve.log).
 				interactiveStderr := logFilePath == "" && isTerminal(os.Stderr)
-				printServeToken(cmd.ErrOrStderr(), token, interactiveStderr)
-				fmt.Fprintf(cmd.ErrOrStderr(), "  🌐 Dashboard  : http://localhost:%d/dashboard/\n", listenPort)
+				printServeAccess(cmd.ErrOrStderr(), token, listenPort, publicURL, interactiveStderr)
 
 				// Write serve state file for discovery by doctor/watch/log.
 				if rampartDir != "" {

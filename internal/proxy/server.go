@@ -27,7 +27,6 @@ import (
 
 	"github.com/peg/rampart/internal/approval"
 	"github.com/peg/rampart/internal/audit"
-	"github.com/peg/rampart/internal/dashboard"
 	"github.com/peg/rampart/internal/engine"
 	"github.com/peg/rampart/internal/signing"
 	"github.com/peg/rampart/internal/token"
@@ -370,7 +369,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/approvals", s.handleCreateApproval)
 	mux.HandleFunc("GET /v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("GET /v1/approvals/{id}", s.handleGetApproval)
-	mux.HandleFunc("GET /v1/approvals/{id}/resolve", s.handleApprovalLinkPage)
+	mux.HandleFunc("GET /v1/approvals/{id}/resolve", s.handleSignedLinkRedirect)
 	mux.HandleFunc("POST /v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("POST /v1/approvals/bulk-resolve", s.handleBulkResolve)
 	mux.HandleFunc("POST /v1/hosted-approvals/{auditID}/resolve", s.handleResolveHostedApproval)
@@ -388,8 +387,11 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
 	mux.HandleFunc("POST /v1/test", s.handleTest)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.Handle("/dashboard", http.RedirectHandler("/dashboard/", http.StatusMovedPermanently))
-	mux.Handle("/dashboard/", http.StripPrefix("/dashboard/", dashboard.Handler()))
+	mux.HandleFunc("GET /{$}", s.handleApprovalsPage)
+	mux.HandleFunc("GET /approvals", s.handleApprovalsPage)
+	// The old dashboard URL is printed in docs and terminals; keep it working.
+	mux.Handle("/dashboard", http.RedirectHandler("/approvals", http.StatusMovedPermanently))
+	mux.Handle("/dashboard/", http.RedirectHandler("/approvals", http.StatusMovedPermanently))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
