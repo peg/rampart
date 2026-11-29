@@ -151,7 +151,7 @@ nav:
     - CI/Headless Agents: guides/ci-headless.md
   - Operate:
     - Configuration: getting-started/configuration.md
-    - Approval Dashboard: features/dashboard.md
+    - Approvals: features/approvals.md
     - Audit Trail: features/audit-trail.md
     - User Separation: deployment/user-separation.md
     - Production Checklist: deployment/production-checklist.md
@@ -160,7 +160,6 @@ nav:
     - Uninstall: getting-started/uninstall.md
   - Advanced:
     - Agent Teams: features/agent-teams.md
-    - Webhooks: features/webhooks.md
   - Reference:
     - CLI Commands: reference/cli-commands.md
     - API Reference: reference/api-reference.md

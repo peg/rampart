@@ -46,7 +46,7 @@ ask:
 
 For native Claude asks, this enables best-effort pending-state mirroring to a
 reachable `rampart serve` and outcome correlation from later host tool events.
-The native prompt still owns execution. Resolving the mirrored dashboard entry
+The native prompt still owns execution. Resolving the mirrored approvals-page entry
 does not resume or cancel Claude's prompt, and a missing later event does not
 prove which choice the human made. Ordinary policy decisions are audited
 independently of this optional mirroring.

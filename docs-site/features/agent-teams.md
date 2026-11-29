@@ -15,30 +15,18 @@ A shared session alone does not establish that every delegated agent belongs
 to the same approval scope. See
 [approval paths and limits](../getting-started/support-matrix.md#approval-paths-and-limits).
 
-## Dashboard View
+## Grouped Decisions
 
-When 2 or more pending approvals share the same agent, session, run ID, and
-credential owner, the dashboard's **Active** tab groups them into a cluster
-card:
+The [approvals page](approvals.md) and `rampart approve` decide one request at
+a time. To decide a whole run, call the [bulk resolve API](#bulk-resolve-a-run)
+with the run's identity and the exact IDs you reviewed.
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  Run: a1b2c3d4…  credential-3fa87c…  (3 pending)    ▼   │
-├─────────────────────────────────────────────────────────┤
-│  exec  kubectl apply -f deploy.yaml    claude-code      │
-│  exec  kubectl delete pod old-pod      claude-code      │
-│  exec  kubectl rollout restart app     claude-code      │
-├─────────────────────────────────────────────────────────┤
-│ [✓ Approve Pending] [Allow Future (2m)] [✗ Deny Pending]│
-└─────────────────────────────────────────────────────────┘
-```
-
-**Approve Pending** resolves only the calls that are pending now. Later calls
+`scope: "pending"` resolves only the calls that are pending now. Later calls
 from the same run still require approval.
 
-**Allow Future** is a separate, explicit grant. It approves the pending calls
+`scope: "run"` is a separate, explicit grant. It approves the pending calls
 and authorizes later calls from the exact same agent/session/run and credential
-owner for the duration shown on the button (default: 2 minutes). Calls that
+owner for `--approval-timeout` (default: 2 minutes). Calls that
 are already pending for that owner must all appear in the reviewed request.
 The window begins at Rampart's validation snapshot; resolving raced calls does
 not restart or extend it.
@@ -48,22 +36,19 @@ separately from the reviewed IDs. If one of those calls is denied, expires, is
 deleted, or is approved by another resolver first, Rampart aborts the future
 grant and requires a refresh rather than overriding the intervening decision.
 
-**Deny Pending** blocks only the currently pending requests. The agents get a
+`action: "deny"` blocks only the currently pending requests. The agents get a
 denial response and can try a different approach.
-
-Solo approvals (no run ID, or unique run ID) render exactly as before — no UI change for single-agent users.
 
 ---
 
 ## Explicit Run Grants
 
-After you confirm **Allow Future**, Rampart caches the complete agent, session,
+After a successful `scope: "run"` request, Rampart caches the complete agent, session,
 run, and credential-owner identity. New tool calls in that exact scope are
 allowed immediately — the agent doesn't wait and no approval card is created.
 
 The grant expires after the configured `--approval-timeout` (default: 2
-minutes). The confirmation names the exact scope and duration before authority
-is granted. This window begins when Rampart validates the reviewed snapshot,
+minutes). This window begins when Rampart validates the reviewed snapshot,
 not when the last raced call settles. After expiry, the next call from that run
 queues for approval again.
 
@@ -94,7 +79,7 @@ Content-Type: application/json
   "action": "approve",
   "scope": "pending",
   "ids": ["01KHT3...", "01KHT4...", "01KHT5..."],
-  "resolved_by": "dashboard"
+  "resolved_by": "ops-script"
 }
 ```
 

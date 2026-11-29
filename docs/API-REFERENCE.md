@@ -35,9 +35,13 @@ Notes:
 - Approval, rule, audit, and policy/status endpoints require
   a credential carrying `admin` scope. A valid eval-only credential receives
   `403 Forbidden`.
-- `POST /v1/approvals/{id}/resolve` may also be authorized by signed URL query params (`sig`, `exp`) when server-side signing is enabled.
-- `GET /v1/approvals/{id}/resolve` requires a valid signed URL and only renders
-  an HTML confirmation page; it never resolves the approval.
+- `GET /v1/approvals/{id}` and `POST /v1/approvals/{id}/resolve` may also be
+  authorized by signed URL query params (`sig`, `exp`) when server-side signing
+  is enabled.
+- `GET /v1/approvals/{id}/resolve` redirects a signed link to the approvals
+  page; it never resolves the approval.
+- Every route answers only when the `Host` header is `localhost`, `127.0.0.1`,
+  `::1`, or the `--public-url` host. Other hosts get `421 Misdirected Request`.
 
 ## API Conventions
 
@@ -522,7 +526,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 Returns one approval by ID.
 
 ### Request Headers
-- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected)
+- `Authorization: Bearer <admin-scoped-token>` (eval-only credentials are rejected),
+  or the `sig` and `exp` query parameters of a signed link for this ID
 
 ### Response Body Schema
 
@@ -641,28 +646,14 @@ curl -X POST "http://127.0.0.1:9090/v1/approvals/01J.../resolve" \
 ```
 
 ## GET /v1/approvals/{id}/resolve
-Renders the HTML confirmation page that a signed approval link opens. It is
-for people following a notification link and never changes approval state, so
-link previews and prefetchers cannot approve a request. The page shows the
-redacted tool, action, agent, reason, and expiry, and posts the chosen decision
-back to `POST /v1/approvals/{id}/resolve` with the same `sig` and `exp`.
+The URL a signed approval link points at. It never changes approval state, so
+link previews and prefetchers cannot approve a request. It redirects to
+`/approvals?id=…&sig=…&exp=…`, where the page shows the redacted request and
+posts the chosen decision to `POST /v1/approvals/{id}/resolve` with the same
+`sig` and `exp`.
 
-### Request Parameters
-- `sig`, `exp` query parameters from a server-generated signed URL. Bearer
-  tokens are not accepted here.
-
-### Responses
-All responses are `text/html` with `Cache-Control: no-store`,
-`Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
-`X-Content-Type-Options: nosniff`, and a `Content-Security-Policy` that allows
-no scripts and only same-origin form submission.
-
-- `200 OK` pending approval; confirmation page with Approve and Deny buttons
-- `403 Forbidden` missing, invalid, or expired signature, or signing disabled
-- `404 Not Found` valid signature for an approval the server no longer holds
-- `410 Gone` approval already approved, denied, or expired
-
-The `403` and `404` pages are identical and contain no approval details.
+### Status Codes
+- `302 Found` with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`
 
 ## POST /v1/approvals/bulk-resolve
 Bulk approves or denies pending approvals for one exact
@@ -1089,29 +1080,19 @@ Unauthenticated health check.
 curl "http://127.0.0.1:9090/healthz"
 ```
 
-## Dashboard and Other Routes
+## Approvals Page and Other Routes
 
-## GET /dashboard
-Redirects to `/dashboard/`.
-
-### Status Codes
-- `301 Moved Permanently`
-
-### curl
-```bash
-curl -i "http://127.0.0.1:9090/dashboard"
-```
-
-## GET /dashboard/
-Serves Rampart dashboard UI assets.
+## GET /approvals
+Serves the approvals page (also at `GET /`). The page holds no data and needs
+no authentication to load. It reads the admin token from the URL fragment
+(`#token=…`), keeps it in `localStorage`, and calls the `/v1` APIs with an
+`Authorization` header. With `?id=&sig=&exp=` it shows one signed request
+instead. Responses carry `Cache-Control: no-store`, `Referrer-Policy:
+no-referrer`, and a nonce-based `Content-Security-Policy`. `/dashboard` and
+`/dashboard/` redirect here with `301`.
 
 ### Status Codes
 - `200 OK`
-
-### curl
-```bash
-curl -i "http://127.0.0.1:9090/dashboard/"
-```
 
 ## Any unmatched route
 Returns JSON 404.

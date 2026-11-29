@@ -126,6 +126,6 @@ A: Yes — Rampart hooks into Claude Code's hook system, which operates independ
 
 **Q: What if Rampart's service goes down?**  
 A: Core allow/deny policy evaluation runs inside `rampart hook`, so it continues
-without the background service. Approval APIs, dashboard mirroring, and other
+without the background service. Approval APIs, approvals-page mirroring, and other
 service-backed features are unavailable until `rampart serve` returns. Invalid
 or unreadable local policy fails closed.

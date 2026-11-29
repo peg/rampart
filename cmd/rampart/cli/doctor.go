@@ -510,7 +510,7 @@ func printDoctorSummary(w io.Writer, useColor bool) {
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  %s→ rampart watch%s    — see policy decisions in real time\n", dim, reset)
 	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history\n", dim, reset)
-	fmt.Fprintf(w, "  %s→ rampart status%s   — dashboard summary\n", dim, reset)
+	fmt.Fprintf(w, "  %s→ rampart status%s   — protection summary\n", dim, reset)
 }
 
 type emitFn func(name, status, msg string)
@@ -528,7 +528,7 @@ func doctorToken(emit emitFn) (issues int, token string) {
 	}
 	// On Windows, token is optional since serve is optional for basic protection
 	if runtime.GOOS == "windows" {
-		emit("Token", "warn", "no token found (optional — only needed for dashboard/approvals)")
+		emit("Token", "warn", "no token found (optional — only needed for approvals)")
 		return 0, ""
 	}
 	emit("Token", "fail", "no token found"+hintSep+"rampart serve install")
@@ -749,12 +749,12 @@ func doctorServer(emit emitFn, protected []string) (int, string) {
 	health, err := fetchRampartHealth(context.Background(), client, url)
 	if err != nil {
 		// Hook-based agents (Claude Code, Cline) evaluate policies locally.
-		// Serve is only required for LD_PRELOAD/shim modes and the dashboard.
+		// Serve is only required for LD_PRELOAD/shim modes and approvals.
 		hookOnly := isHookBasedOnly(protected)
 		if hookOnly || runtime.GOOS == "windows" {
 			emit("Server", "info",
 				fmt.Sprintf("not reachable at %s (optional — hooks evaluate policies locally)", serveURL)+hintSep+
-					"rampart serve install  # for dashboard + approvals")
+					"rampart serve install  # for approvals")
 			return 0, ""
 		}
 

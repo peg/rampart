@@ -18,7 +18,7 @@ Before running AI agents unsupervised in production, verify each item.
 ## Monitoring
 
 - [ ] **Audit forwarding** — JSONL audit log shipped to your SIEM with a log forwarder
-- [ ] **Webhook notifications** — Alerts configured for `deny` events ([guide](../features/webhooks.md))
+- [ ] **Webhook notifications** — Alerts configured for `deny` events ([guide](../features/approvals.md#notifications))
 - [ ] **Service monitoring** — Rampart process monitored (systemd, Nagios, etc.)
 - [ ] **Audit verification** — Periodic `rampart audit verify` in cron
 
