@@ -303,13 +303,12 @@ rampart serve --addr 127.0.0.1             # Bind to localhost only
 rampart serve --port 8080                  # Custom port
 rampart serve --config policy.yaml         # Custom policy
 rampart serve --audit-dir /var/log/rampart # Custom audit log directory
-rampart serve --tls-auto                   # HTTPS with auto-generated self-signed cert
-rampart serve --tls-cert cert.pem --tls-key key.pem  # HTTPS with your own cert
+rampart serve --public-url https://box.tailnet.ts.net  # Reached via tailscale serve or a tunnel
 ```
 
 `--addr` takes a bare IP address (e.g. `127.0.0.1`, `0.0.0.0`, `::1`). Defaults to `127.0.0.1` (localhost only) — use `--addr 0.0.0.0` to listen on all interfaces. `--audit-dir` sets the directory for audit log output (defaults to `~/.rampart/audit/`).
 
-`--tls-auto` generates a self-signed ECDSA P-256 certificate (1-year validity) and stores it in `~/.rampart/tls/`. A truncated SHA-256 fingerprint is printed on startup. `--tls-cert` and `--tls-key` must be used together and are mutually exclusive with `--tls-auto`.
+Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address (`--resolve-base-url` is an old alias). `serve` only answers requests whose Host is loopback or the `--public-url` host. The old `--tls-cert`, `--tls-key` and `--tls-auto` flags now exit with an error.
 
 #### Diagnostic log retention
 

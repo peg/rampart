@@ -379,7 +379,7 @@ func TestServeStatePublishesPrivateExecutableIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	const pid = 4242
-	if err := writeServeState(dir, 19090, pid, false); err != nil {
+	if err := writeServeState(dir, 19090, pid); err != nil {
 		t.Fatal(err)
 	}
 	want, err := os.Executable()
@@ -532,4 +532,31 @@ func TestWriteActivePolicyMarkdownReplacesSymlinkWithoutFollowingIt(t *testing.T
 	if info.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("ACTIVE_POLICY.md remained a symlink")
 	}
+}
+
+func TestServeRemovedTLSFlagsFailWithPointer(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	for _, args := range [][]string{
+		{"--tls-auto"},
+		{"--tls-cert", "cert.pem", "--tls-key", "key.pem"},
+		{"--tls-key", "key.pem"},
+	} {
+		cmd := newServeCmd(&rootOptions{configPath: "rampart.yaml"}, nil)
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		require.ErrorIs(t, err, errServeTLSRemoved, "args %v", args)
+		require.Contains(t, err.Error(), "tailscale serve")
+	}
+	cmd := newServeCmd(&rootOptions{}, nil)
+	for _, name := range append(removedTLSFlags, "resolve-base-url") {
+		require.True(t, cmd.Flags().Lookup(name).Hidden, "%s should be hidden", name)
+	}
+}
+
+func TestServeResolveBaseURLIsAliasForPublicURL(t *testing.T) {
+	cmd := newServeCmd(&rootOptions{}, nil)
+	require.NoError(t, cmd.ParseFlags([]string{"--resolve-base-url", "https://box.tailnet.ts.net"}))
+	require.Equal(t, "https://box.tailnet.ts.net", cmd.Flags().Lookup("public-url").Value.String())
 }

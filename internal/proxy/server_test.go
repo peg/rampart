@@ -1403,13 +1403,6 @@ func TestResolveURLBaseFromListenAddr(t *testing.T) {
 	assert.Equal(t, "http://localhost:8080", srv.resolveURLBase())
 }
 
-func TestResolveURLBaseFromTLSListenAddr(t *testing.T) {
-	eng := buildApprovalEngine(t)
-	srv := New(eng, nil, WithToken("tok"), WithTLS(true))
-	srv.listenAddr = "127.0.0.1:8443"
-	assert.Equal(t, "https://localhost:8443", srv.resolveURLBase())
-}
-
 func TestNewInvalidModeFailsClosedToEnforce(t *testing.T) {
 	eng := buildApprovalEngine(t)
 	srv := New(eng, nil, WithToken("tok"), WithMode("unexpected"))
@@ -2961,4 +2954,37 @@ func grantRun(t *testing.T, srv *Server, call engine.ToolCall) {
 	_, _, installed, err := srv.approvals.AutoApproveRunBeforePublishForRunScopeSnapshot(snapshot, nil)
 	require.NoError(t, err)
 	require.True(t, installed)
+}
+
+func TestHostAllowlist(t *testing.T) {
+	srv := New(buildApprovalEngine(t), nil, WithToken("tok"), WithResolveBaseURL("https://Box.tailnet.ts.net"))
+	h := srv.hostAllowlist(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for host, want := range map[string]int{
+		"localhost":              http.StatusNoContent,
+		"localhost:9090":         http.StatusNoContent,
+		"127.0.0.1:9090":         http.StatusNoContent,
+		"[::1]:9090":             http.StatusNoContent,
+		"[::1]":                  http.StatusNoContent,
+		"box.tailnet.ts.net":     http.StatusNoContent,
+		"box.tailnet.ts.net:443": http.StatusNoContent,
+		"evil.example.com:9090":  http.StatusMisdirectedRequest,
+		"127.0.0.2:9090":         http.StatusMisdirectedRequest,
+		"localhost.evil.com":     http.StatusMisdirectedRequest,
+		"":                       http.StatusMisdirectedRequest,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, want, rec.Code, "host %q", host)
+	}
+
+	noPublic := New(buildApprovalEngine(t), nil, WithToken("tok")).hostAllowlist(http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.Host = "box.tailnet.ts.net"
+	rec := httptest.NewRecorder()
+	noPublic.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusMisdirectedRequest, rec.Code)
 }

@@ -992,9 +992,5 @@ func (s *Server) resolveURLBase() string {
 	if strings.TrimSpace(port) == "" {
 		return ""
 	}
-	scheme := "http"
-	if s.tlsEnabled {
-		scheme = "https"
-	}
-	return scheme + "://localhost:" + port
+	return "http://localhost:" + port
 }

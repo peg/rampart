@@ -80,10 +80,10 @@ a small confirmation page with the redacted request and **Approve** and
 only pressing a button does, once. The link expires with the approval and
 cannot make a permanent allow rule.
 
-The link points at `localhost` unless you set `--resolve-base-url`, so it works
+The link points at `localhost` unless you set `--public-url`, so it works
 only on the machine running `serve`. To approve from a phone or another
-computer, expose `serve` over TLS or a trusted HTTPS reverse proxy and set
-`--resolve-base-url` to that address. Anyone who has the link can decide that
+computer, put `serve` behind `tailscale serve` or a tunnel and set
+`--public-url` to that address. Anyone who has the link can decide that
 request, so send approval notifications only to channels limited to reviewers.
 
 `rampart mcp` in enforce mode leaves approval notifications to `serve`, so an
