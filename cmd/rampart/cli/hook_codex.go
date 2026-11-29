@@ -158,29 +158,6 @@ func movePatchPayload(params map[string]any) {
 	params["patch"] = patch
 }
 
-// clinePatchText moves Cline's apply_patch text (input, or the older command
-// alias) into the "patch" parameter. Before execution, aliases that disagree
-// fail closed so every evaluated target comes from the text Cline applies.
-func clinePatchText(params map[string]any, enforce bool) (string, error) {
-	if enforce {
-		patch, _, err := normalizeHookStringAliases(params, "patch", "hook: Cline apply_patch", "patch", "input", "command")
-		if err != nil {
-			return "", err
-		}
-		delete(params, "command")
-		return patch, nil
-	}
-	patch, _ := params["input"].(string)
-	if strings.TrimSpace(patch) == "" {
-		patch, _ = params["command"].(string)
-	}
-	movePatchPayload(params)
-	if strings.TrimSpace(patch) != "" {
-		params["patch"] = patch
-	}
-	return patch, nil
-}
-
 type patchSyntax uint8
 
 const (
@@ -401,19 +378,13 @@ func resolveExternalHookApproval(
 		)
 	}
 
-	client := &hookApprovalClient{
-		serveURL:       strings.TrimRight(serveURL, "/"),
-		token:          serveToken,
-		logger:         logger,
-		autoDiscovered: autoDiscovered,
-		// Codex treats stdout as the hook protocol and may surface stderr as
-		// a hook failure. Its configured statusMessage provides progress while
-		// this call waits in Rampart's approval queue.
-		errWriter: io.Discard,
-	}
+	// Codex treats stdout as the hook protocol and may surface stderr as a
+	// hook failure. Its configured statusMessage provides progress while this
+	// call waits in Rampart's approval queue.
+	client := newHookApprovalClient(serveURL, serveToken, autoDiscovered, logger, io.Discard)
 	approvalMessage := reason
-	if format == "codex" {
-		approvalMessage += "\n\n" + codexApprovalScopeNotice
+	if adapter, _ := findHookAdapter(format); adapter.approvalNotice != "" {
+		approvalMessage += "\n\n" + adapter.approvalNotice
 	}
 	result := client.requestApprovalCtx(
 		cmd.Context(),
@@ -426,4 +397,33 @@ func resolveExternalHookApproval(
 		reason += "; Rampart approval service was unavailable"
 	}
 	return outputHookResult(cmd, format, result, false, reason, extractCommand(call))
+}
+
+func outputCodexHookResult(w io.Writer, decision hookDecisionType, reason string) error {
+	var out hookOutput
+	switch decision {
+	case hookDeny:
+		out.HookSpecificOutput = &hookDecision{
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       "deny",
+			PermissionDecisionReason: "Rampart: " + reason,
+		}
+	case hookAsk:
+		// Codex currently rejects permissionDecision:"ask" from PreToolUse.
+		// Approval-requiring calls must be resolved through rampart serve
+		// before reaching this formatter; fail closed if one reaches it.
+		out.HookSpecificOutput = &hookDecision{
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       "deny",
+			PermissionDecisionReason: "Rampart: approval required — " + reason,
+		}
+	case hookAllow:
+		// Empty output leaves Codex's own sandbox and approval policy intact.
+		// An explicit allow without updatedInput is rejected by current Codex,
+		// and Rampart must never bypass Codex's native permission system.
+	case hookBlock:
+		out.Decision = "block"
+		out.Reason = "Rampart: " + reason
+	}
+	return json.NewEncoder(w).Encode(out)
 }

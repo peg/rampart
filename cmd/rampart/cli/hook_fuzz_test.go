@@ -2,8 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"log/slog"
-	"os"
 	"strings"
 	"testing"
 )
@@ -56,11 +54,10 @@ func FuzzParseClaudeCodeInput(f *testing.F) {
 			}
 		}()
 
-		logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 		reader := strings.NewReader(data)
 
 		// Should never panic, even with malformed JSON
-		result, err := parseClaudeCodeInput(reader, logger)
+		result, err := parseClaudeCodeInput(reader)
 		_, _ = result, err
 		// We don't care if it fails, just that it doesn't panic
 	})
@@ -125,11 +122,10 @@ func FuzzParseClineInput(f *testing.F) {
 			}
 		}()
 
-		logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 		reader := strings.NewReader(data)
 
 		// Should never panic, even with malformed JSON
-		result, err := parseClineInput(reader, logger)
+		result, err := parseClineInput(reader)
 		_, _ = result, err
 		// We don't care if it fails, just that it doesn't panic
 	})
@@ -189,13 +185,11 @@ func FuzzHookInputStructures(f *testing.F) {
 			}
 		}()
 
-		logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-
 		// Test both parsers with the same data to see how they handle unexpected structures
 		reader1 := bytes.NewReader([]byte(jsonData))
-		parseClaudeCodeInput(reader1, logger)
+		parseClaudeCodeInput(reader1)
 
 		reader2 := bytes.NewReader([]byte(jsonData))
-		parseClineInput(reader2, logger)
+		parseClineInput(reader2)
 	})
 }

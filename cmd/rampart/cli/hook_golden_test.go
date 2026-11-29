@@ -153,8 +153,10 @@ func TestHookGolden(t *testing.T) {
 		{name: "invalid_input", mode: "enforce", raw: "{not json"},
 		{name: "invalid_input_monitor", mode: "monitor", raw: "{not json"},
 	}
-	formats := []string{"claude-code", "codex", "cline", "gemini", "antigravity", "copilot", "cursor", "opencode"}
-	for _, format := range formats {
+	if len(hookFormats()) != len(hookGoldenFormats) {
+		t.Fatalf("golden payloads cover %d formats, hook accepts %d", len(hookGoldenFormats), len(hookFormats()))
+	}
+	for _, format := range hookFormats() {
 		payloads, ok := hookGoldenFormats[format]
 		if !ok {
 			t.Fatalf("no golden payload for --format %s", format)
@@ -239,5 +241,33 @@ func TestHookGoldenRejectsUnknownOptions(t *testing.T) {
 		if err == nil || err.Error() != tc.want {
 			t.Fatalf("%v: err = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// Every hook adapter belongs to an integration driver, so setup, verify and
+// status know the host the hook serves.
+func TestHookAdaptersMatchIntegrationDrivers(t *testing.T) {
+	for _, format := range hookFormats() {
+		if driver, ok := findIntegrationDriver(format); !ok || driver.ID != format {
+			t.Errorf("--format %s has no integration driver with that ID", format)
+		}
+	}
+}
+
+// PostToolUseFailure guidance must point at commands that exist.
+func TestHookPostToolUseFailureGuidance(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	policyPath := filepath.Join(home, "policy.yaml")
+	if err := os.WriteFile(policyPath, []byte(hookGoldenPolicy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"session_id":"golden","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_use_id":"toolu_golden","tool_input":{"command":"golden-deny-me"}}`
+	stdout, _, err := runHookWithStdin(t, &rootOptions{configPath: policyPath}, payload, "--audit-dir", filepath.Join(home, "audit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "`rampart log`") || strings.Contains(stdout, "rampart watch") {
+		t.Fatalf("guidance = %s, want `rampart log` and no `rampart watch`", stdout)
 	}
 }
