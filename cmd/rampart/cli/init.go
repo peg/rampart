@@ -60,8 +60,12 @@ policies:
   #       message: "Production secrets are read-only for AI agents"
 `
 
-func runInitProject(cmd *cobra.Command) error {
+func runInitProject(cmd *cobra.Command, dryRun bool) error {
 	dir := ".rampart"
+	if dryRun {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Dry run: would create %s\n", filepath.Join(dir, "policy.yaml"))
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("cli: create %s directory: %w", dir, err)
 	}
@@ -96,13 +100,33 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				return runInitFromAudit(cmd.OutOrStdout(), auditOpts)
 			}
 			if project {
-				return runInitProject(cmd)
+				return runInitProject(cmd, auditOpts.dryRun)
 			}
+			dryRun := auditOpts.dryRun
 
-			// Always ensure directories exist first
-			rampartHome, err := ensureRampartDirs()
+			// Always ensure directories exist first (except in dry-run, which writes nothing).
+			var rampartHome string
+			var err error
+			if dryRun {
+				var home string
+				home, err = os.UserHomeDir()
+				rampartHome = filepath.Join(home, ".rampart")
+			} else {
+				rampartHome, err = ensureRampartDirs()
+			}
 			if err != nil {
 				return err
+			}
+			writeFile := func(p string, data []byte) error {
+				if dryRun {
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), "Dry run: would write %s (%d bytes)\n", p, len(data))
+					return err
+				}
+				return os.WriteFile(p, data, 0o600)
+			}
+			created := "Created"
+			if dryRun {
+				created = "Dry run: would create"
 			}
 
 			path := opts.configPath
@@ -222,7 +246,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 			// Write config file (skip if exists and no --force)
 			configWritten := false
 			if !configExists || force {
-				if err := os.WriteFile(path, content, 0o600); err != nil {
+				if err := writeFile(path, content); err != nil {
 					return fmt.Errorf("cli: write config file %s: %w", path, err)
 				}
 				configWritten = true
@@ -244,7 +268,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 					// Stamp installed profiles with version and content provenance so upgrades can
 					// distinguish Rampart-managed content from local edits.
 					stamped := versionStampedPolicyContent(content)
-					if err := os.WriteFile(profilePath, stamped, 0o600); err != nil {
+					if err := writeFile(profilePath, stamped); err != nil {
 						return fmt.Errorf("cli: write profile file %s: %w", profilePath, err)
 					}
 					policyWritten = true
@@ -253,15 +277,15 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				// Print summary of what was done
 				switch {
 				case configWritten && policyWritten:
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Created %s and ~/.rampart/policies/%s.yaml\n", path, selectedProfile); err != nil {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s and ~/.rampart/policies/%s.yaml\n", created, path, selectedProfile); err != nil {
 						return fmt.Errorf("cli: write init output: %w", err)
 					}
 				case configWritten:
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Created %s (policy already exists — use --force to overwrite)\n", path); err != nil {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s (policy already exists — use --force to overwrite)\n", created, path); err != nil {
 						return fmt.Errorf("cli: write init output: %w", err)
 					}
 				case policyWritten:
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Created ~/.rampart/policies/%s.yaml (config already exists at %s — use --force to overwrite)\n", selectedProfile, path); err != nil {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s ~/.rampart/policies/%s.yaml (config already exists at %s — use --force to overwrite)\n", created, selectedProfile, path); err != nil {
 						return fmt.Errorf("cli: write init output: %w", err)
 					}
 				default:
@@ -280,8 +304,11 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				}
 			}
 
+			if dryRun {
+				return nil
+			}
 			printFirstRunTest(cmd.OutOrStdout())
-			printNextStep(cmd.OutOrStdout(), "rampart setup claude-code   # or: codex, cline, openclaw")
+			printNextStep(cmd.OutOrStdout(), "rampart protect")
 			return nil
 		},
 	}
@@ -293,7 +320,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 	cmd.Flags().BoolVar(&project, "project", false, "Create .rampart/policy.yaml in the current directory for team-shared project rules")
 	cmd.Flags().StringVar(&auditOpts.auditPath, "from-audit", "", "Generate policy from audit log (JSONL file or directory)")
 	cmd.Flags().StringVar(&auditOpts.since, "since", "", "Only process events from the last duration (e.g. 24h, 7d)")
-	cmd.Flags().BoolVar(&auditOpts.dryRun, "dry-run", false, "Preview generated policy without writing")
+	cmd.Flags().BoolVar(&auditOpts.dryRun, "dry-run", false, "Print what would be written without writing any files")
 	cmd.Flags().StringVar(&auditOpts.output, "output", "", "Output path for generated policy (default: ~/.rampart/policies/generated.yaml)")
 	cmd.Flags().BoolVar(&auditOpts.merge, "merge", false, "Merge into existing policy file instead of overwriting")
 	cmd.Flags().BoolVar(&auditOpts.allowUnverified, "allow-unverified", false, "With --from-audit, learn from audit history that fails or lacks hash verification")
