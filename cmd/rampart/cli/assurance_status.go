@@ -424,6 +424,7 @@ func integrationEnvironmentFingerprintAt(driver integrationDriver, home, policyE
 			return "", fmt.Errorf("fingerprint OpenClaw enforcement configuration: %w", err)
 		}
 	}
+	fmt.Fprintf(hash, "builtin:%s\n", describeBuiltInPolicy())
 	policyDir := filepath.Join(home, ".rampart", "policies")
 	entries, err := os.ReadDir(policyDir)
 	if err != nil {

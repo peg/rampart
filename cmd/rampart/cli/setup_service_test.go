@@ -15,7 +15,7 @@ func TestInstallSystemd(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	err := installSystemd(cmd, dir, "/usr/bin/rampart", "/etc/rampart.yaml", "tok123", 9090)
+	err := installSystemd(cmd, dir, "/usr/bin/rampart", "tok123", 9090)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestInstallLaunchd(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	err := installLaunchd(cmd, dir, "/usr/bin/rampart", "/etc/rampart.yaml", "tok456", 8080)
+	err := installLaunchd(cmd, dir, "/usr/bin/rampart", "tok456", 8080)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	hermesplugin "github.com/peg/rampart/internal/plugin/hermes"
-	"github.com/peg/rampart/policies"
 	"github.com/spf13/cobra"
 )
 
@@ -24,33 +23,11 @@ var osExecutable = os.Executable
 var detectOpenClawVersionForSetup = detectOpenClawVersion
 var runSetupOpenClawPluginForSetup = runSetupOpenClawPlugin
 
-// hasInstalledPolicy reports whether ~/.rampart/policies holds a complete base
-// profile. custom.yaml is an empty managed placeholder and guard.yaml is a
-// supplemental layer with no default_action, so a home containing only these
-// files still needs a base profile.
-func hasInstalledPolicy() bool {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return false
-	}
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	entries, err := os.ReadDir(policyDir)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := strings.ToLower(e.Name())
-		if name == "custom.yaml" || name == "guard.yaml" {
-			continue
-		}
-		if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
-			return true
-		}
-	}
-	return false
+// openClawPackEnabled reports whether policy-mode.yaml layers the built-in
+// openclaw profile on the mode.
+func openClawPackEnabled() bool {
+	sel, err := loadPolicySelection()
+	return err == nil && containsString(sel.Packs, "openclaw")
 }
 
 // resolveRampartHookBinary returns the executable that managed hook files
@@ -714,15 +691,6 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 				}
 			}
 
-			// Copy default policy if none exists
-			policyPath := filepath.Join(home, ".rampart", "policies", "standard.yaml")
-			if _, err := os.Stat(policyPath); os.IsNotExist(err) {
-				if err := os.WriteFile(policyPath, []byte(defaultPolicyContent()), 0o600); err != nil {
-					return fmt.Errorf("setup: write default policy: %w", err)
-				}
-				fmt.Fprintf(out, "✓ Default policy written to %s\n", policyPath)
-			}
-
 			// Create user-overrides.yaml if it doesn't exist.
 			// This file holds allow-always rules and is never overwritten by upgrades.
 			overridesPath := filepath.Join(home, ".rampart", "policies", "user-overrides.yaml")
@@ -747,7 +715,7 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 			}
 
 			// Create Rampart proxy service (rampart serve)
-			if err := installService(cmd, home, rampartBin, policyPath, token, port); err != nil {
+			if err := installService(cmd, home, rampartBin, token, port); err != nil {
 				return err
 			}
 
@@ -830,12 +798,12 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 				}
 			}
 			fmt.Fprintln(out, "")
-			fmt.Fprintf(out, "Policy: %s\n", policyPath)
+			fmt.Fprintf(out, "Policy: %s\n", describeBuiltInPolicy())
 			fmt.Fprintf(out, "Audit:  %s\n", filepath.Join(home, ".rampart", "audit"))
 			fmt.Fprintf(out, "Watch:  rampart watch\n")
-			if !hasInstalledPolicy() {
+			if !openClawPackEnabled() {
 				fmt.Fprintln(out, "")
-				fmt.Fprintln(out, "💡 No policy installed yet. For OpenClaw, the openclaw profile is recommended:")
+				fmt.Fprintln(out, "💡 For OpenClaw, the openclaw profile is recommended:")
 				fmt.Fprintln(out, "   rampart init --profile openclaw")
 			}
 
@@ -1244,11 +1212,11 @@ func removeOpenClaw(cmd *cobra.Command) error {
 	return nil
 }
 
-func installService(cmd *cobra.Command, home, rampartBin, policyPath, token string, port int) error {
+func installService(cmd *cobra.Command, home, rampartBin, token string, port int) error {
 	if runtime.GOOS == "darwin" {
-		return installLaunchd(cmd, home, rampartBin, policyPath, token, port)
+		return installLaunchd(cmd, home, rampartBin, token, port)
 	}
-	return installSystemd(cmd, home, rampartBin, policyPath, token, port)
+	return installSystemd(cmd, home, rampartBin, token, port)
 }
 
 // plistXMLEscape escapes a string for safe embedding inside a plist <string>
@@ -1271,7 +1239,7 @@ func systemdEnvEscape(s string) string {
 	return s
 }
 
-func installSystemd(cmd *cobra.Command, home, rampartBin, policyPath, token string, port int) error {
+func installSystemd(cmd *cobra.Command, home, rampartBin, token string, port int) error {
 	serviceDir := filepath.Join(home, ".config", "systemd", "user")
 	if err := os.MkdirAll(serviceDir, 0o700); err != nil {
 		return fmt.Errorf("setup: create systemd dir: %w", err)
@@ -1282,7 +1250,7 @@ Description=Rampart Policy Proxy
 Before=openclaw-gateway.service
 
 [Service]
-ExecStart=%s serve --port %d --config %s
+ExecStart=%s serve --port %d
 Restart=always
 RestartSec=3
 Environment=HOME="%s"
@@ -1290,7 +1258,7 @@ Environment=RAMPART_TOKEN="%s"
 
 [Install]
 WantedBy=default.target
-`, rampartBin, port, policyPath, home, systemdEnvEscape(token))
+`, rampartBin, port, home, systemdEnvEscape(token))
 
 	// 0o600: unit file contains RAMPART_TOKEN — must not be world-readable.
 	// Chmod after write because os.WriteFile only applies the mode on creation.
@@ -1302,7 +1270,7 @@ WantedBy=default.target
 	return nil
 }
 
-func installLaunchd(cmd *cobra.Command, home, rampartBin, policyPath, token string, port int) error {
+func installLaunchd(cmd *cobra.Command, home, rampartBin, token string, port int) error {
 	agentDir := filepath.Join(home, "Library", "LaunchAgents")
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		return fmt.Errorf("setup: create LaunchAgents dir: %w", err)
@@ -1321,8 +1289,6 @@ func installLaunchd(cmd *cobra.Command, home, rampartBin, policyPath, token stri
         <string>serve</string>
         <string>--port</string>
         <string>%d</string>
-        <string>--config</string>
-        <string>%s</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -1344,7 +1310,6 @@ func installLaunchd(cmd *cobra.Command, home, rampartBin, policyPath, token stri
 `,
 		plistXMLEscape(rampartBin),
 		port,
-		plistXMLEscape(policyPath),
 		plistXMLEscape(home),
 		plistXMLEscape(token),
 		plistXMLEscape(logPath),
@@ -1381,14 +1346,6 @@ func startService(cmd *cobra.Command) error {
 	enable := osexec.Command("systemctl", "--user", "enable", "--now", "rampart-proxy")
 	enable.Stderr = cmd.ErrOrStderr()
 	return enable.Run()
-}
-
-func defaultPolicyContent() string {
-	b, err := policies.Profile("standard")
-	if err != nil {
-		panic("embedded standard policy missing: " + err.Error())
-	}
-	return string(b)
 }
 
 // toGitBashPath converts a Windows path to Git Bash compatible format.

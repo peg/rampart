@@ -30,7 +30,6 @@ import (
 
 	ochardening "github.com/peg/rampart/internal/openclaw/hardening"
 	ocplugin "github.com/peg/rampart/internal/plugin/openclaw"
-	"github.com/peg/rampart/policies"
 )
 
 // openclawPluginDir is the well-known directory where the Rampart OpenClaw
@@ -1439,29 +1438,15 @@ func restoreOpenClawExecAskFromReceipt(stateDir, configPath string) (bool, error
 	return true, nil
 }
 
-// installOpenClawPolicy copies the embedded openclaw.yaml policy to ~/.rampart/policies/.
+// installOpenClawPolicy turns on the built-in openclaw pack in policy-mode.yaml.
 func installOpenClawPolicy(w io.Writer, errW io.Writer) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("resolve home: %w", err)
+	if err := moveAsideBuiltInCopies(w, false); err != nil {
+		return err
 	}
-
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	if err := os.MkdirAll(policyDir, 0o700); err != nil {
-		return fmt.Errorf("create policy dir: %w", err)
+	if err := recordBuiltInPolicy("", "openclaw"); err != nil {
+		return fmt.Errorf("enable OpenClaw policy profile: %w", err)
 	}
-
-	policyData, err := policies.Profile("openclaw")
-	if err != nil {
-		return fmt.Errorf("load embedded openclaw.yaml: %w", err)
-	}
-
-	destPath := filepath.Join(policyDir, "openclaw.yaml")
-	if err := atomicWritePrivateFile(destPath, versionStampedPolicyContent(policyData)); err != nil {
-		return fmt.Errorf("write %s: %w", destPath, err)
-	}
-
-	fmt.Fprintf(w, "✓ OpenClaw policy profile installed at %s\n", destPath)
+	fmt.Fprintf(w, "✓ Policy: %s\n", describeBuiltInPolicy())
 	return nil
 }
 
