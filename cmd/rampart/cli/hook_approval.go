@@ -37,6 +37,16 @@ type hookApprovalClient struct {
 	onQueued func(serveNotified bool)
 }
 
+func newHookApprovalClient(serveURL, token string, autoDiscovered bool, logger *slog.Logger, errWriter io.Writer) *hookApprovalClient {
+	return &hookApprovalClient{
+		serveURL:       strings.TrimRight(serveURL, "/"),
+		token:          token,
+		logger:         logger,
+		autoDiscovered: autoDiscovered,
+		errWriter:      errWriter,
+	}
+}
+
 // createApprovalResponse is the JSON returned from POST /v1/approvals.
 type createApprovalResponse struct {
 	ActionVersion int    `json:"action_version"`

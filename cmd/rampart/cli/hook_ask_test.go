@@ -174,7 +174,7 @@ func TestParseClaudeCodeInput_SessionAndToolUseID(t *testing.T) {
 		t.Fatalf("marshal payload: %v", err)
 	}
 
-	result, err := parseClaudeCodeInput(strings.NewReader(string(data)), testLogger())
+	result, err := parseClaudeCodeInput(strings.NewReader(string(data)))
 	if err != nil {
 		t.Fatalf("parseClaudeCodeInput error: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestParseClaudeCodeInput_SessionIDEmpty(t *testing.T) {
 	}
 	data, _ := json.Marshal(payload)
 
-	result, err := parseClaudeCodeInput(strings.NewReader(string(data)), testLogger())
+	result, err := parseClaudeCodeInput(strings.NewReader(string(data)))
 	if err != nil {
 		t.Fatalf("parseClaudeCodeInput error: %v", err)
 	}

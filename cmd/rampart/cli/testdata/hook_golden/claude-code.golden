@@ -1,0 +1,72 @@
+### allow
+--- stdout
+{}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### deny
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Rampart: golden deny"}}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Rampart: golden ask"}}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_audit
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Rampart: golden audited ask"}}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_headless_only
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Rampart: ask.headless_only requires rampart serve, but no serve instance is reachable; denying"}}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### monitor_deny
+--- stdout
+{}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### post_block
+--- stdout
+{"decision":"block","reason":"Rampart: golden response","hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":"[blocked by Rampart response policy]"}}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### invalid_input
+--- stdout
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Rampart: parse failure: invalid character 'n' looking for beginning of object key string"}}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### invalid_input_monitor
+--- stdout
+{}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+

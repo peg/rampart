@@ -267,7 +267,7 @@ func TestClinePatchTargetsMatchHostWhitespaceSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseClineInput(bytes.NewReader(input), testLogger())
+	parsed, err := parseClineInput(bytes.NewReader(input))
 	if err != nil {
 		t.Fatal(err)
 	}
