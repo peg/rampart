@@ -899,6 +899,12 @@ func commandCandidates(command string, definitions bool) ([]string, []string, bo
 		for _, nested := range launcherPayloads(tokens) {
 			appendCandidate(nested, depth+1)
 		}
+		for _, payload := range append(runtimeCodeCandidates(candidate), shellRuntimeCodeCandidate(tokens)) {
+			if payload == powerShellRuntimeCode || payload == shellRuntimeCode {
+				synthetic[payload] = true
+			}
+			appendCandidate(payload, depth+1)
+		}
 		// Files a command writes, and directories it moves into, are offered
 		// as "tee <path>" so one tee rule covers every way of naming the same
 		// change. Redirections are read from the quote-masked text so a quoted

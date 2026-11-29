@@ -165,3 +165,12 @@ policies:
             - "[Reflection.Assembly]"
             - "Add-Type"
         message: "This command runs code Rampart can't read from its text"
+      # Other code a command builds at runtime ($s | iex, & powershell $sw $b,
+      # bash -c "$cmd") stays denied: standard asks about it, and the first
+      # matching rule of a policy wins, so this keeps strict's default deny.
+      - action: deny
+        when:
+          command_matches:
+            - "Invoke-Expression runtime-built-code"
+            - "sh -c runtime-built-code"
+        message: "This command runs code it builds at runtime, which strict denies"
