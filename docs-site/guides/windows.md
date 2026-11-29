@@ -27,7 +27,7 @@ What differs on Windows:
   workspace-write`. Running the agent as a separate local user keeps it away
   from your saved passwords and browser data.
 - **OpenCode** is not supported on Windows; use Claude Code or Codex.
-- **`rampart wrap` and `rampart preload`** are Unix only.
+- **`rampart wrap`** is Unix only.
 - **`rampart serve`** runs as a login-time background process, not a boot
   service.
 
@@ -81,7 +81,6 @@ rampart test "rm -rf /"
 |---------|--------|-------|
 | `rampart serve install` | ❌ | Use Task Scheduler or NSSM for automatic startup |
 | `rampart wrap` | ❌ Unix only | Uses `$SHELL` |
-| `rampart preload` | ❌ Unix only | Source-built native library; macOS SIP and hardened-runtime limits apply |
 
 For every binary upgrade, rerun `irm https://rampart.sh/install.ps1 | iex`.
 The installer verifies the archive checksum and embedded version in a staging

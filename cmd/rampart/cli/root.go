@@ -163,7 +163,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	denyCmd.GroupID = groupApprovals
 
 	hookCmd.GroupID = groupHooks
-	preloadCmd.GroupID = groupHooks
 	wrapCmd.GroupID = groupHooks
 
 	// Group the stragglers so they don't clutter "Additional Commands"

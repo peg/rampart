@@ -83,7 +83,7 @@ func newWrapCmd(opts *rootOptions, deps *wrapDeps) *cobra.Command {
 Wrap covers commands launched through $SHELL or the PATH-resolved bash, zsh,
 and sh wrappers supplied to the child. It does not interpose direct process
 APIs or absolute shell paths such as /bin/sh. Use a native integration when
-available, or rampart preload for compatible exec-family interposition.`,
+available.`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return fmt.Errorf("wrap: command is required (use: rampart wrap -- <command> [args...])")

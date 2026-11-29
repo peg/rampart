@@ -122,9 +122,8 @@ These reach the same engine and are secondary to the hook path above:
 
 - `rampart mcp proxy` (`internal/mcp/`): a stdio proxy in front of an MCP
   server.
-- `rampart wrap` / `rampart preload` (`cmd/rampart/cli/wrap.go`, `preload/`):
-  a shell shim or `LD_PRELOAD` library for agents without hooks. Both are
-  cooperative; a process can go around them.
+- `rampart wrap` (`cmd/rampart/cli/wrap.go`): a shell shim for agents without
+  hooks. It is cooperative; a process can go around it.
 - OpenClaw plugin and bridge (`internal/plugin/openclaw/`, `internal/bridge/`),
   Hermes and OpenCode plugins (`internal/plugin/hermes/`,
   `internal/plugin/opencode/`).

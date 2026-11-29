@@ -398,7 +398,7 @@ func openClawProtectionState(home string) string {
 		return "OpenClaw (plugin)"
 	}
 	if _, err := os.Stat(openclawDropIn); err == nil {
-		return "OpenClaw (preload+bridge)"
+		return "OpenClaw (legacy drop-in)"
 	}
 	if _, err := os.Stat(openclawShim); err == nil {
 		return "OpenClaw (shim+bridge)"

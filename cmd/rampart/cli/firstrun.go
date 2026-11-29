@@ -54,7 +54,7 @@ func printStatusHints(w io.Writer, serverRunning bool, protected []string, allow
 		fmt.Fprintln(w, "\n→ Hooks configured. Optional: rampart serve   (for approvals)")
 
 	case !serverRunning:
-		// LD_PRELOAD/shim agents need serve running
+		// Shim agents need serve running
 		if runtime.GOOS == "windows" {
 			fmt.Fprintln(w, "\n→ Next: rampart serve --background   (use Task Scheduler for automatic startup)")
 		} else {

@@ -102,15 +102,14 @@ func TestFollowAuditDir_WithEvents(t *testing.T) {
 	})
 }
 
-// --- preload command arg validation ---
+// --- removed preload command stub ---
 
-func TestNewPreloadCmd_NoArgs(t *testing.T) {
-	var out bytes.Buffer
-	root := NewRootCmd(context.Background(), &out, &bytes.Buffer{})
-	root.SetArgs([]string{"preload"})
+func TestPreloadStubFailsClosed(t *testing.T) {
+	root := NewRootCmd(context.Background(), &bytes.Buffer{}, &bytes.Buffer{})
+	root.SetArgs([]string{"preload", "--mode", "monitor", "--", "true"})
 	err := root.Execute()
-	if err == nil {
-		t.Error("expected error for missing command")
+	if err == nil || !strings.Contains(err.Error(), "rampart setup codex") {
+		t.Fatalf("preload stub error = %v, want pointer to rampart setup codex", err)
 	}
 }
 
