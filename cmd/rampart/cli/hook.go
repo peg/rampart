@@ -420,11 +420,8 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 			// return the integration's protocol-shaped deny response.
 			rampartDirErr := ensureDefaultRampartDirAccessible()
 
-			if mode != "enforce" && mode != "monitor" && mode != "audit" {
-				return fmt.Errorf("hook: invalid mode %q (must be enforce, monitor, or audit)", mode)
-			}
-			if format != "claude-code" && format != "codex" && format != "cline" && format != "gemini" && format != "antigravity" && format != "copilot" && format != "cursor" && format != "opencode" {
-				return fmt.Errorf("hook: invalid format %q (must be claude-code, codex, cline, gemini, antigravity, copilot, cursor, or opencode)", format)
+			if err := validateHookOptions(mode, format); err != nil {
+				return err
 			}
 
 			// Read the protocol payload before any local setup which might fail. That
@@ -1040,6 +1037,19 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 	cmd.Flags().StringVar(&configDir, "config-dir", "", "Directory of additional policy YAML files (default: ~/.rampart/policies/ if it exists)")
 
 	return cmd
+}
+
+// validateHookOptions rejects --mode and --format values the hook does not
+// handle. Installed agent configs pass these values, so the hook contract
+// test checks them too.
+func validateHookOptions(mode, format string) error {
+	if mode != "enforce" && mode != "monitor" && mode != "audit" {
+		return fmt.Errorf("hook: invalid mode %q (must be enforce, monitor, or audit)", mode)
+	}
+	if format != "claude-code" && format != "codex" && format != "cline" && format != "gemini" && format != "antigravity" && format != "copilot" && format != "cursor" && format != "opencode" {
+		return fmt.Errorf("hook: invalid format %q (must be claude-code, codex, cline, gemini, antigravity, copilot, cursor, or opencode)", format)
+	}
+	return nil
 }
 
 // parseClaudeCodeInput parses Claude Code hook input format.

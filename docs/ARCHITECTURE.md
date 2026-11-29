@@ -1,144 +1,140 @@
 # Architecture
 
-## Overview
+Rampart checks each tool call an AI coding agent makes against a YAML policy
+and tells the agent to allow it, deny it, or ask a person. Every decision is
+written to a local, hash-chained audit log. This page follows one tool call
+through the code.
 
-Rampart is a policy enforcement layer between AI agents and their tools.
-Supported integrations send host-exposed tool calls through Rampart, which
-evaluates them against YAML policies and returns allow, deny, watch, or ask. Decisions that reach Rampart are written
-to a hash-chained audit trail.
-
-```
-Agent → Tool Call → Rampart → Policy Engine → Allow / Deny / Watch / Ask
-                                            → Audit (always)
-```
-
-## Design Decisions
-
-**Boundary-specific failure behavior.** Failure behavior depends on the
-boundary. Native hooks evaluate policy in-process, and what happens when a hook
-cannot run is partly up to the host. `rampart protect openclaw` configures the
-OpenClaw plugin to fail closed. The preload library fails open by default. See the
-[threat model](https://docs.rampart.sh/reference/threat-model/) for the trade-offs and exact boundary guarantees.
-
-**Custom YAML over OPA/Rego.** The domain is narrow — "should this tool call
-run?" — and doesn't need a general-purpose policy language. The custom engine's
-hot path is benchmarked in this repository; results vary by policy set and host.
-
-**Local-first by default.** Rampart has no telemetry or mandatory cloud
-dependency. Data leaves the machine only when the operator explicitly
-configures a notification.
-
-**Deny-wins evaluation.** If any policy says deny, the call is denied. No ambiguity, no override. Within a priority level, first match wins.
-
-## Components
-
-### Policy Engine (`internal/engine/`)
-
-Loads YAML policies, evaluates tool calls. The hot path.
-
-Evaluation order:
-1. Collect all policies whose `match` clause fits the tool call
-2. Within each policy, rules evaluate top-to-bottom (first match wins)
-3. Across policies, the restrictive precedence is `deny`,
-   `require_approval`, `ask`, `watch`, then `allow`
-4. Nothing matches → configurable default action
-
-Policies hot-reload via fsnotify. Edit the YAML, Rampart picks it up.
-
-### Audit Sink (`internal/audit/`)
-
-JSONL records are written in append mode and linked by SHA-256 hashes.
-Verification detects inconsistent hashes and broken links in retained history;
-the local files remain writable by their owner.
-
-- ULID event IDs (time-ordered, sortable)
-- Local `audit-anchor.json` checkpoint every 100 events by default; independent
-  evidence requires retention outside the agent's write authority
-- Validated local chain state avoids full-history scans in one-shot native hooks
-- fsync on long-running service writes; native hooks avoid per-call fsync latency
-- Log rotation with chain continuity across files
-
-### Proxy Server (`internal/proxy/`)
-
-HTTP server that accepts tool calls, evaluates them, and returns decisions. Bearer token auth, localhost-only by default.
-
-| Endpoint | Purpose |
-|----------|---------|
-| `POST /v1/tool/{name}` | Evaluate a host-owned tool call |
-| `POST /v1/preflight/{name}` | Policy preview, or host-owned execution check with `enforce: true` |
-| `GET /v1/approvals` | Pending approvals |
-| `POST /v1/approvals/{id}/resolve` | Approve/deny |
-| `GET /healthz` | Health check |
-
-### Approval Store (`internal/approval/`)
-
-Thread-safe store for human approval decisions. ULID-keyed, configurable timeouts. The proxy blocks the request until a human resolves it or it times out.
-
-### Wrap Command (`cmd/rampart/cli/wrap.go`)
-
-`rampart wrap -- <command>` starts an embedded proxy, generates a shell shim, sets `$SHELL`, prepends PATH-resolved shell wrappers, and starts the child process. Commands that use that cooperative shell boundary are checked before execution. Absolute shell paths and direct process APIs do not pass through the shim.
-
-## Integration Patterns
-
-**Codex lifecycle hooks** — `rampart setup codex` installs user-level
-`PreToolUse` and `PostToolUse` hooks shared by Codex CLI, IDE, and desktop.
-This is the preferred Codex path and preserves Codex's native sandbox.
-
-**Claude Code lifecycle hooks** — `rampart setup claude-code` installs
-user-level `PreToolUse`, `PostToolUse`, and `PostToolUseFailure` hooks.
-Pre-tool policy controls execution; post-tool policy can replace denied
-response content with shape-preserving redacted output before the next model
-turn.
-
-**GitHub Copilot lifecycle hooks** — `rampart setup copilot` installs one
-PascalCase `PreToolUse`/`PostToolUse` hook file shared by Copilot CLI and VS
-Code's agent host. The adapter emits both hosts' decision schemas. Copilot CLI
-also supports an administrator-owned machine policy file; that policy directory
-does not apply to VS Code.
-
-**Antigravity policy plugin** — `rampart setup antigravity` installs one
-global plugin shared by Antigravity CLI and IDE. Its `PreToolUse` handler maps
-the documented camelCase tool payload to Rampart's local policy engine and
-uses the host's native `force_ask` decision for approval rules. Antigravity's
-current `PostToolUse` payload omits the tool call and result, so Rampart does
-not install a misleading post-result scanner.
-
-**`rampart wrap`** — Add a cooperative shell boundary without agent code changes. Best for agents that honor `$SHELL` or resolve common shells through `PATH`; it is not subprocess interposition.
-
-**HTTP Proxy** — Point your agent's tool calls at `localhost:9090`. Framework-agnostic. Best for: custom agents and anything that makes HTTP calls; see the [HTTP API reference](https://docs.rampart.sh/reference/api-reference/).
-
-**OpenClaw Plugin** — Rampart evaluates the tool call first. Allow decisions pass through, deny decisions are blocked immediately, and matched exec `ask` decisions are routed into OpenClaw's native approval flow without turning on prompts for every exec. Best for: OpenClaw deployments that want native approval UX with selective policy-driven exec approvals.
-
-**OpenClaw compatibility bridge** — Older OpenClaw releases can use the
-approval-event bridge hosted by `rampart serve`. Current releases should use the
-native plugin installed by `rampart protect openclaw`.
-
-## Policy Profiles
-
-Built-in profiles (`standard`, `paranoid`, `yolo`) provide ready-to-use policy sets for common use cases. Profiles include platform-specific policies where relevant — in v0.4.4, 17 macOS hardening policies were added covering Keychain access, Gatekeeper bypass, persistence mechanisms, user management, and osascript (AppleScript shell execution).
-
-## Project Layout
-
-```
-cmd/rampart/         CLI (cobra)
-internal/
-  engine/            Policy evaluation (the core)
-  audit/             Hash-chained JSONL audit trail
-  proxy/             HTTP proxy server
-  approval/          Human approval flow
-  bridge/            Legacy OpenClaw compatibility bridge
-  watch/             Terminal dashboard (bubbletea)
-policies/            Built-in profiles (standard, paranoid, yolo)
+```mermaid
+flowchart TD
+    protect["rampart protect / rampart launch<br/>install hooks, start serve, verify"] -.-> agent
+    agent["Agent (Claude Code, Codex, OpenCode, ...)"] -->|"tool call JSON on stdin"| hook["rampart hook --format ..."]
+    hook --> engine["Policy engine<br/>internal/engine"]
+    engine -->|"allow / watch / deny"| hook
+    engine -->|"ask"| approvals["rampart serve<br/>/v1/approvals + /approvals page"]
+    approvals -->|"approved / denied"| hook
+    hook -->|"decision in the host's protocol"| agent
+    hook --> audit[("~/.rampart/audit<br/>hash-chained JSONL")]
+    approvals --> audit
 ```
 
-## Known Limitations
+## 1. Setup: `rampart protect` and `rampart launch`
 
-**Pattern matching has gaps.** Common evasion techniques (shell wrappers like `bash -c`, quoted binaries, escaped characters) are handled via normalization and `command_contains` substring matching. However, forms the normalizer does not recognize, such as variable expansion, can bypass static patterns.
+Code: `cmd/rampart/cli/protect.go`, `launch.go`, `integration_driver.go`,
+`setup_*.go`.
 
-**Compatibility boundaries are voluntary.** A compromised agent can bypass an
-HTTP proxy by making direct calls, and it can bypass `rampart wrap` by ignoring
-`$SHELL`, using an absolute shell path, or calling a process API directly. Use a
-native hook/plugin where one is supported. For mandatory process or network
-enforcement, pair Rampart with operating-system sandboxing or network controls.
+- `rampart protect [agent]` finds installed agents (or takes one), writes the
+  managed guard policy to `~/.rampart/policies/guard.yaml`, installs the
+  agent's native hook (the same code as `rampart setup <agent>`), starts
+  `rampart serve` in the background, and runs the safe canaries from
+  `rampart verify`.
+- `rampart launch <agent> --model X` checks that the model server (Ollama, or
+  `--base-url` for llama.cpp / LM Studio) answers, does the same protection
+  steps for that one agent, and refuses to start the agent if any canary
+  fails. It then runs `ollama launch <agent>`, or the agent directly against
+  `--base-url`, with the agent's own sandbox turned on where it has one.
 
-**Response-side evaluation is pattern-based.** Rampart scans tool responses for credential patterns (AWS keys, private keys, API tokens) using regex matching. This catches accidental credential leaks but is not a full DLP solution.
+Each supported agent is one `integrationDriver` entry in
+`integration_driver.go`: how to detect it, how to set it up, how to verify it.
+
+## 2. Per call: `rampart hook`
+
+Code: `cmd/rampart/cli/hook.go` and `hook_<agent>.go`.
+
+The agent runs `rampart hook --format <agent>` before (and for some agents
+after) each tool call, with the call as JSON on stdin. The hook:
+
+1. Parses the host's JSON into an `engine.ToolCall` (`parse*Input`).
+2. Builds the policy with `hookPolicyStore`: the embedded `standard` profile
+   (or an explicit `--config`), plus every file in `~/.rampart/policies/`,
+   plus a repository `rampart.yaml` or `<git root>/.rampart/policy.yaml`
+   layered on top. Project policy can only tighten, never loosen.
+   `rampart test`, `rampart policy check` and `rampart policy explain` use the
+   same function, so they show what the hook would decide.
+3. Evaluates the call with the engine.
+4. Appends an audit event.
+5. Writes the decision back in the host's own format and exit code.
+
+The hook is a short-lived process; it does not need `rampart serve` for
+allow, watch or deny. In enforce mode, any error it cannot recover from
+(unparseable input, unreadable policy) becomes a deny.
+
+## 3. Decision: the policy engine
+
+Code: `internal/engine/` (`engine.go`, `policy.go`, `matcher.go`,
+`shellparse.go`). Built-in profiles: `policies/*.yaml`, embedded by
+`policies/embed.go`.
+
+- Policies whose `match` fits the tool call are collected and sorted by
+  priority. Inside a policy, rules run top to bottom and the first match wins.
+- Across policies the most restrictive result wins: `deny`, then `ask`, then
+  `watch`, then `allow`. A deny returns immediately.
+- No matching policy means the file's `default_action` (`deny` in
+  `standard`).
+- Shell commands are normalized first (quotes, backslashes, env prefixes,
+  `bash -c`, compound commands, `$(...)`), and each part is checked. See the
+  limits in [THREAT-MODEL.md](THREAT-MODEL.md).
+
+`policies/testdata/corpus.yaml` is the attack corpus for `standard`, replayed
+by `TestStandardCorpus`.
+
+## 4. Approvals: `rampart serve`
+
+Code: `cmd/rampart/cli/serve.go`, `internal/proxy/`, `internal/approval/`.
+
+`rampart serve` is the long-running local service, on `127.0.0.1:9090` by
+default, behind a bearer token (`rampart token` prints it). It loads the
+embedded `standard` profile (or `--config`) plus `~/.rampart/policies/`,
+reloads on file changes (fsnotify), and holds the approval queue. It builds
+that store in `serve.go`, not through `hookPolicyStore`, so it does not layer
+repository policy.
+
+What happens on `ask` depends on the agent:
+
+- **Claude Code**: its own permission prompt. With `ask.audit: true` the hook
+  also mirrors the request into serve; with `ask.headless_only: true` it waits
+  on serve instead of prompting.
+- **Codex, Gemini, Cursor**: the hook posts to `POST /v1/approvals` and polls
+  `GET /v1/approvals/{id}` until someone decides or it times out. No serve
+  means deny.
+- **OpenCode**: deny; there is no approval bridge yet.
+
+A person resolves a pending request with `rampart approve` / `rampart deny`,
+or on the approvals page (`GET /approvals`, a single static file:
+`internal/proxy/approvals.html`). The page holds no data; it calls the `/v1`
+API with the token from its URL fragment, or with a signed link from a
+notification. The HTTP API is in [API-REFERENCE.md](API-REFERENCE.md).
+
+## 5. Record: the audit log
+
+Code: `internal/audit/`.
+
+Hook and serve append JSONL events to `~/.rampart/audit/`. Each event has a
+ULID and the SHA-256 hash of the previous one, so `rampart audit verify` can
+detect edits and gaps. Secrets are redacted before writing. Read it with
+`rampart log`, `rampart audit tail` or `rampart watch`. The files are still
+owned by the user, so the chain shows tampering; it does not prevent it.
+
+## Other entry points
+
+These reach the same engine and are secondary to the hook path above:
+
+- `rampart mcp proxy` (`internal/mcp/`): a stdio proxy in front of an MCP
+  server.
+- `rampart wrap` / `rampart preload` (`cmd/rampart/cli/wrap.go`, `preload/`):
+  a shell shim or `LD_PRELOAD` library for agents without hooks. Both are
+  cooperative; a process can go around them.
+- OpenClaw plugin and bridge (`internal/plugin/openclaw/`, `internal/bridge/`),
+  Hermes and OpenCode plugins (`internal/plugin/hermes/`,
+  `internal/plugin/opencode/`).
+- `POST /v1/tool/{name}` on serve, for custom agents that call over HTTP.
+
+## Design choices
+
+- **Local only.** No telemetry and no cloud dependency. Data leaves the
+  machine only through a notification you configure.
+- **Fail closed** where Rampart owns the decision. Where the host decides
+  what a failed hook means, that is documented per agent.
+- **YAML, not a general policy language.** The question is narrow ("may this
+  tool call run?"), so the engine is small and fast enough to run in a
+  per-call process.
