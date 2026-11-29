@@ -1,5 +1,5 @@
 ---
-title: Securing OpenCode
+title: OpenCode
 description: "Experimental Rampart policy enforcement for supported OpenCode 1.x and 2.x tool calls on Linux and macOS, including local-model limitations."
 ---
 
@@ -12,11 +12,20 @@ refuses unsupported or approval-required calls.
 
 The plugin supports OpenCode 1.x and 2.x on Linux and macOS with a supported
 POSIX shell. One file carries both plugin formats: 1.x calls its `server`
-hook and 2.x calls its `setup` hook. The [support matrix](../getting-started/support-matrix.md)
-records adapter and setup evidence; this integration has no active
-installed-host verifier.
+hook and 2.x calls its `setup` hook. This integration has no active installed-host verifier.
 
-## Setup
+## Run on a local model
+
+```bash
+rampart launch opencode --model qwen3-coder
+```
+
+OpenCode launches through Ollama only (`ollama launch opencode`). For
+llama.cpp or LM Studio, add the server as a provider in `opencode.json`, run
+`rampart setup opencode`, then start `opencode` yourself. See
+[Local models](local-models.md).
+
+## Setup without launch
 
 ```bash
 rampart setup opencode

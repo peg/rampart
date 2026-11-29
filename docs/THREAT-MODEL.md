@@ -48,7 +48,7 @@ Rampart does **not** claim to stop a skilled human who has already compromised y
 
 Policy files are the security boundary. If an attacker can modify policy files,
 Rampart's guarantees do not hold. This is why
-[user separation](https://docs.rampart.sh/deployment/user-separation/) is
+user separation is
 recommended for production.
 
 ## Known Limitations
@@ -94,7 +94,7 @@ unusual secret formats or sensitive source text can still appear in request
 content, so operators must continue to protect audit storage and exports.
 
 **Mitigations:**
-- Run `rampart serve` as a [separate user](https://docs.rampart.sh/deployment/user-separation/) so the agent can't access audit files
+- Run `rampart serve` as a separate user so the agent can't access audit files
 - Forward the JSONL audit log with a log shipper to a separately controlled
   collector to retain events outside the agent's write authority. The shipper
   and collector determine delivery and retention guarantees.
@@ -117,7 +117,7 @@ The `rampart wrap` shim needs a bearer token to authenticate with `rampart serve
 - Run `rampart serve` as a separate user and store the token in that user's home directory with restricted permissions
 - Use native hooks (`rampart setup claude-code`) instead of wrap mode — hooks don't require a token file
 
-**Resolution:** Use [user separation](https://docs.rampart.sh/deployment/user-separation/) for production deployments, or prefer native hooks which don't require a token file.
+**Resolution:** Use user separation for production deployments, or prefer native hooks which don't require a token file.
 
 ### 4. Encoding and Obfuscation
 

@@ -230,7 +230,7 @@ policies:
 See [`configs/examples/mcp-server.yaml`](https://github.com/peg/rampart/blob/main/configs/examples/mcp-server.yaml) for a ready-to-use template.
 
 The `ask` rules above wait in the `rampart serve` approval queue, subject to the
-[approval limits](#usage). See the [support matrix](../getting-started/support-matrix.md#approval-paths-and-limits)
+[approval limits](#usage). See [approval paths](../integrations/index.md#approval-paths-and-limits)
 for how each integration handles approval.
 
 ## Example: Infrastructure MCP Policy

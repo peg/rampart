@@ -1,41 +1,39 @@
 ---
-title: Windows Setup Guide
+title: Windows
 description: Install Rampart on Windows and configure its tested native hook paths.
 ---
 
-# Windows Setup Guide
+# Windows
 
-Rampart builds and tests its policy engine plus Claude Code, Codex, Cline,
-Cursor, Copilot, and Antigravity setup paths on Windows CI. Physical Windows
-host E2E is still pending, and Unix-specific integration modes remain unavailable.
-
-## Quick Install
+Install, protect, launch, the same as elsewhere:
 
 ```powershell
 irm https://rampart.sh/install.ps1 | iex
+rampart protect
+rampart launch claude --model qwen3-coder
 ```
 
-This downloads and validates the latest release, transactionally installs it
-to `~\.rampart\bin`, and adds that directory to your user PATH. It deliberately
-does not modify agent configuration. Run `rampart protect` afterward to detect,
-configure, and behaviorally verify supported installed agents.
+The installer checks the release, installs to `~\.rampart\bin`, and adds it
+to your user PATH. It does not touch agent configuration; `rampart protect`
+does that. Manual install: download the `.zip` from
+[GitHub Releases](https://github.com/peg/rampart/releases) and put
+`rampart.exe` on your PATH.
 
-**Manual install:** Download the `.zip` from [GitHub Releases](https://github.com/peg/rampart/releases), extract `rampart.exe`, and add to your PATH.
+What differs on Windows:
 
-## Setup Claude Code
+- **No Claude Code sandbox.** Claude Code's Bash sandbox is not available on
+  native Windows (it is under WSL2), so `rampart launch claude` prints a note
+  and only Rampart's checks apply. Codex still gets `--sandbox
+  workspace-write`. Running the agent as a separate local user keeps it away
+  from your saved passwords and browser data.
+- **OpenCode** is not supported on Windows; use Claude Code or Codex.
+- **`rampart wrap` and `rampart preload`** are Unix only.
+- **`rampart serve`** runs as a login-time background process, not a boot
+  service.
 
-```powershell
-rampart setup claude-code
-```
-
-This adds lifecycle hooks to `~\.claude\settings.json`. Claude Code routes
-hook-visible Bash and PowerShell calls through Rampart.
-
-## Basic Hook Protection Is Configured
-
-After setup, matched hook-visible calls can be denied locally without
-`rampart serve`. This does not create an OS sandbox or cover host actions that
-Claude does not emit to hooks.
+Rampart's policy engine and the Claude Code, Codex, Cline, Cursor, Copilot
+and Antigravity setup paths are tested on Windows CI. Physical Windows host
+end-to-end tests are still pending.
 
 ## Optional: Policy Server
 
@@ -197,5 +195,5 @@ irm https://rampart.sh/install.ps1 | iex
 ## Next Steps
 
 - [Customizing Policy](customizing-policy.md) — customize what's allowed
-- [Native Ask Prompt](native-ask.md) — inline approval dialogs for sensitive commands
-- [Live Monitoring](../getting-started/how-it-works.md) — monitor in real-time with `rampart watch`
+- [Approvals](../features/approvals.md) — what happens on an `ask` rule
+- [How it works](../getting-started/how-it-works.md)
