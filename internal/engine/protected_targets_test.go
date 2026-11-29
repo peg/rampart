@@ -6,6 +6,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -123,5 +124,27 @@ policies:
 	}
 	if got := strict.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": "echo x > /etc/app.d/conf"}}); got.Action != ActionDeny {
 		t.Errorf("default deny: got %s, want deny", got.Action)
+	}
+}
+
+// PowerShell cmdlets and Windows redirects name the files they write.
+func TestCommandWritesReadsWindowsForms(t *testing.T) {
+	const file = `C:\a\b.txt`
+	for command, writes := range map[string]bool{
+		`Set-Content -Path C:\a\b.txt -Value x`:           true,
+		`Add-Content C:\a\b.txt x`:                        true,
+		`Out-File -Append -FilePath C:\a\b.txt`:           true,
+		`New-Item -ItemType File C:\a\b.txt`:              true,
+		`Copy-Item C:\src.txt -Destination:C:\a\b.txt`:    true,
+		`Move-Item -Force C:\src.txt C:\a\b.txt`:          true,
+		`echo x >> C:\a\b.txt`:                            true,
+		`Copy-Item C:\a\b.txt backup.txt`:                 false,
+		`Get-Content C:\a\b.txt`:                          false,
+		`Set-Content -Path notes.txt -Value "C:\a\b.txt"`: false,
+	} {
+		got := commandWrites(ToolCall{Tool: "exec", Params: map[string]any{"command": command}})
+		if slices.Contains(got, file) != writes {
+			t.Errorf("%s: writes %q, want %s written: %v", command, got, file, writes)
+		}
 	}
 }

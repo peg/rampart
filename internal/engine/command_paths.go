@@ -123,6 +123,9 @@ func commandWrites(call ToolCall) []string {
 			return true
 		})
 	}
+	for _, candidate := range candidates {
+		written = append(written, windowsWriteTargets(tokenizeForOS(candidate, "powershell"))...)
+	}
 	seen := map[string]bool{}
 	var paths []string
 	for _, path := range written {
@@ -134,6 +137,74 @@ func commandWrites(call ToolCall) []string {
 		paths = append(paths, path)
 	}
 	return paths
+}
+
+// windowsWriteTargets returns the files a PowerShell cmdlet writes, and the
+// redirect targets the POSIX reading cannot see because they hold
+// backslashes. Like pathChangeTargets it errs toward returning a word.
+func windowsWriteTargets(tokens []string) []string {
+	var out []string
+	for i := 0; i < len(tokens); i++ {
+		op := strings.TrimLeft(tokens[i], "0123456789*")
+		if !strings.HasPrefix(op, ">") {
+			continue
+		}
+		target := strings.TrimLeft(op, ">")
+		if target == "" && i+1 < len(tokens) {
+			i++
+			target = tokens[i]
+		}
+		if strings.Contains(target, `\`) {
+			out = append(out, target)
+		}
+	}
+	if len(tokens) < 2 {
+		return out
+	}
+	// The positional index of the written path, and the names of the
+	// parameters that take it (any unambiguous prefix of three letters on).
+	position, names := 0, []string{"path", "literalpath", "filepath", "pspath"}
+	cmdlet := shellWrapperBasename(tokens[0])
+	switch cmdlet {
+	case "set-content", "add-content", "out-file", "new-item", "tee-object", "tee":
+	case "copy-item", "move-item", "copy", "move", "cp", "mv":
+		position, names = 1, []string{"destination"}
+	default:
+		return out
+	}
+	// The POSIX reading already covers tee, cp and mv, and offers each
+	// directory cd enters as "tee <dir>"; only backslash paths are new here.
+	posix := cmdlet == "tee" || cmdlet == "cp" || cmdlet == "mv"
+	add := func(path string) {
+		if !posix || strings.Contains(path, `\`) {
+			out = append(out, path)
+		}
+	}
+	for i := 1; i < len(tokens); i++ {
+		token := tokens[i]
+		if !strings.HasPrefix(token, "-") {
+			if position == 0 {
+				add(token)
+			}
+			position--
+			continue
+		}
+		name, value, attached := strings.Cut(token[1:], ":")
+		name = strings.ToLower(name)
+		if !attached && strings.Contains(" force append noclobber nonewline passthru whatif confirm recurse container", " "+name) {
+			continue // a switch, or a prefix of one, takes no value
+		}
+		if !attached && i+1 < len(tokens) {
+			i++
+			value = tokens[i]
+		}
+		for _, n := range names {
+			if (len(name) >= 3 && strings.HasPrefix(n, name)) || (name == "lp" && n == "literalpath") {
+				add(value)
+			}
+		}
+	}
+	return out
 }
 
 // commandPathDecision checks each path an exec command names as a read of
