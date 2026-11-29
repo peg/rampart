@@ -358,7 +358,9 @@ func TestBuildServiceArgs_Defaults(t *testing.T) {
 func mockRunner(calls *[]string) commandRunner {
 	return func(name string, args ...string) *exec.Cmd {
 		*calls = append(*calls, name+" "+strings.Join(args, " "))
-		return exec.Command("true")
+		// The test binary running no tests exits 0 on every OS; `true` is
+		// not on a Windows PATH.
+		return exec.Command(os.Args[0], "-test.run=^$")
 	}
 }
 
@@ -1085,9 +1087,9 @@ func TestInstallAndRemoveWindowsTask(t *testing.T) {
 	if err := installWindows(cmd, cfg, true, false, 9090, mockRunner(&calls)); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 4 || !strings.HasPrefix(calls[1], `schtasks.exe /Create /TN Rampart\Serve /XML `) ||
-		!strings.HasSuffix(calls[1], " /F") || calls[2] != `schtasks.exe /End /TN Rampart\Serve` ||
-		calls[3] != `schtasks.exe /Run /TN Rampart\Serve` {
+	if len(calls) != 3 || !strings.HasPrefix(calls[0], `schtasks.exe /Create /TN Rampart\Serve /XML `) ||
+		!strings.HasSuffix(calls[0], " /F") || calls[1] != `schtasks.exe /End /TN Rampart\Serve` ||
+		calls[2] != `schtasks.exe /Run /TN Rampart\Serve` {
 		t.Fatalf("unexpected schtasks calls: %q", calls)
 	}
 	if tok, err := readPersistedToken(); err != nil || tok != "tok" {
@@ -1097,6 +1099,24 @@ func TestInstallAndRemoveWindowsTask(t *testing.T) {
 	windowsServeReady = func(context.Context, int) bool { return false }
 	if err := installWindows(cmd, cfg, true, false, 9090, mockRunner(new([]string))); err == nil || !strings.Contains(err.Error(), "not answering") {
 		t.Fatalf("install must fail when serve never answers, got %v", err)
+	}
+
+	// An existing task is kept only while its server answers with a token on
+	// disk; a stale one is replaced without --force.
+	windowsServeReady = func(context.Context, int) bool { return true }
+	answering := windowsServeAnswering
+	t.Cleanup(func() { windowsServeAnswering = answering })
+	for _, tc := range []struct {
+		answering, generated, replaced bool
+	}{{true, false, false}, {false, false, true}, {true, true, true}} {
+		windowsServeAnswering = func(int) bool { return tc.answering }
+		calls = nil
+		if err := installWindows(cmd, cfg, false, tc.generated, 9090, mockRunner(&calls)); err != nil {
+			t.Fatal(err)
+		}
+		if replaced := len(calls) > 1; replaced != tc.replaced {
+			t.Fatalf("answering=%v generated=%v: calls=%q", tc.answering, tc.generated, calls)
+		}
 	}
 
 	calls = nil

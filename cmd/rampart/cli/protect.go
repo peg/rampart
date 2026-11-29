@@ -174,13 +174,14 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 
 	// Setup and verification details go to a buffer. They are shown only when
 	// a step fails, so a successful run stays a short summary.
-	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	origOut, origErr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	out, errOut := statusWriter(origOut), statusWriter(origErr)
 	var detail bytes.Buffer
 	cmd.SetOut(&detail)
 	cmd.SetErr(&detail)
 	defer func() {
-		cmd.SetOut(out)
-		cmd.SetErr(errOut)
+		cmd.SetOut(origOut)
+		cmd.SetErr(origErr)
 	}()
 	var protectErrors []error
 	fail := func(err error) {
@@ -255,7 +256,11 @@ func printProtectNextStep(w io.Writer, hosts []integrationDriver) {
 	agent := "<agent>"
 	for _, host := range hosts {
 		if _, ok := launchTargets[host.ID]; ok {
+			// launch's help names agents by their first alias (claude).
 			agent = host.ID
+			if len(host.Aliases) > 0 {
+				agent = host.Aliases[0]
+			}
 			break
 		}
 	}

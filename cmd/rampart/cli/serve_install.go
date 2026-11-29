@@ -499,7 +499,10 @@ func generateWindowsTask(cfg serviceConfig, user string) ([]byte, error) {
 }
 
 func installWindows(cmd *cobra.Command, cfg serviceConfig, force, generated bool, port int, runner commandRunner) error {
-	if runner("schtasks.exe", "/Query", "/TN", windowsTaskName).Run() == nil && !force {
+	// Keep an existing task only while its server answers and its token is
+	// on disk. Otherwise it is stale (for example ~/.rampart was deleted), and
+	// launch and protect, which install when serve is down, must repair it.
+	if !force && !generated && windowsServeAnswering(port) && runner("schtasks.exe", "/Query", "/TN", windowsTaskName).Run() == nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Service already installed as scheduled task %s\nUse --force to overwrite.\n", windowsTaskName)
 		return nil
 	}
@@ -563,6 +566,12 @@ var windowsServeReady = func(ctx context.Context, port int) bool {
 		}
 	}
 	return false
+}
+
+// windowsServeAnswering probes serve once. A variable so tests can skip the
+// network.
+var windowsServeAnswering = func(port int) bool {
+	return isSetupServeReachableAt(fmt.Sprintf("http://127.0.0.1:%d", port))
 }
 
 // removeWindowsServeTask deletes the logon task if it exists.
