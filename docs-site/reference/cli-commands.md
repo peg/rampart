@@ -49,7 +49,18 @@ rampart launch codex --model gpt-oss:20b    # via ollama, or `codex --oss -m` wi
 rampart launch opencode --model qwen3-coder # via `ollama launch opencode`
 rampart launch claude --base-url http://127.0.0.1:8080 --model local  # llama.cpp or LM Studio
 rampart launch claude -- -p "hello"         # args after -- go to the agent
+rampart launch codex --no-sandbox           # skip the agent's own sandbox
 ```
+
+Launch also turns on the agent's own sandbox as a second wall. Claude Code
+gets its Bash sandbox (macOS, Linux and WSL2, not native Windows) with
+credential and browser folders unreadable. On Linux it needs `bubblewrap` and
+`socat`; launch stops and says so if they are missing. Claude Code exits if the
+sandbox can't
+start. Codex gets `--sandbox workspace-write`. Your own `--settings` (Claude
+Code) or `--sandbox` (Codex) after `--` takes precedence. On native Windows,
+running the agent as a separate local user is the way to keep it away from
+saved passwords and browser data.
 
 ### `rampart verify`
 

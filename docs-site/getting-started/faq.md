@@ -63,4 +63,4 @@ See the [Native Ask Prompt guide](../guides/native-ask.md) for full details.
 
 ## Is this a sandbox?
 
-No. Sandboxes isolate the entire process — great for untrusted code, but they break workflows that need real file and network access. Rampart is a policy engine: it lets your agent work normally and only blocks the dangerous stuff.
+No. Rampart is a policy engine: it checks each command, file read and network call the agent's hooks show it, and lets everything else run normally. It does not isolate the process. A sandbox does, and the two work well together. `rampart launch` turns on the agent's own sandbox where it has one (Claude Code on macOS, Linux and WSL2, and Codex); pass `--no-sandbox` to skip it.

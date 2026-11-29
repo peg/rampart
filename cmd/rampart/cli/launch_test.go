@@ -103,7 +103,8 @@ func TestLaunchArgumentMapping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := &launchRecorder{}
-			_, err := runLaunch(t, rec.deps(tt.onPath...), tt.args...)
+			// Sandbox arguments are covered by TestLaunchTurnsOnAgentSandbox.
+			_, err := runLaunch(t, rec.deps(tt.onPath...), append([]string{"--no-sandbox"}, tt.args...)...)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tt.wantErr)
@@ -125,7 +126,7 @@ func TestLaunchArgumentMapping(t *testing.T) {
 
 func TestLaunchRefusesWhenProtectionFails(t *testing.T) {
 	rec := &launchRecorder{protectErr: errors.New("verification did not pass (1 failed, 0 unverified of 3 checks)")}
-	out, err := runLaunch(t, rec.deps("ollama"), "claude", "--model", "qwen3-coder")
+	out, err := runLaunch(t, rec.deps("ollama"), "--no-sandbox", "claude", "--model", "qwen3-coder")
 	if ExitCode(err) != 1 {
 		t.Fatalf("exit = %d (%v), want 1", ExitCode(err), err)
 	}
@@ -201,11 +202,54 @@ func TestLaunchAllowsExperimentalIntegration(t *testing.T) {
 
 func TestLaunchClaudeOnLocalServerKeepsAnthropicKeyHome(t *testing.T) {
 	rec := &launchRecorder{}
-	if _, err := runLaunch(t, rec.deps("claude"), "claude", "--base-url", "http://127.0.0.1:8899/v1"); err != nil {
+	if _, err := runLaunch(t, rec.deps("claude"), "--no-sandbox", "claude", "--base-url", "http://127.0.0.1:8899/v1"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:8899", "ANTHROPIC_AUTH_TOKEN=local", "ANTHROPIC_API_KEY="}
 	if !reflect.DeepEqual(rec.env, want) {
 		t.Fatalf("env = %q, want %q", rec.env, want)
+	}
+}
+
+func TestLaunchTurnsOnAgentSandbox(t *testing.T) {
+	claude := claudeSandbox("linux", nil)
+	if len(claude) != 2 || claude[0] != "--settings" ||
+		!strings.Contains(claude[1], `"failIfUnavailable":true`) || !strings.Contains(claude[1], `"~/.ssh"`) {
+		t.Fatalf("claude sandbox args = %q", claude)
+	}
+	for name, got := range map[string][]string{
+		"claude on native Windows":  claudeSandbox("windows", nil),
+		"claude with own settings":  claudeSandbox("darwin", []string{"--settings", "x.json"}),
+		"codex with own sandbox":    codexSandbox("linux", []string{"--sandbox=read-only"}),
+		"codex with sandbox bypass": codexSandbox("linux", []string{"--dangerously-bypass-approvals-and-sandbox"}),
+	} {
+		if got != nil {
+			t.Errorf("%s: got %q, want no sandbox args", name, got)
+		}
+	}
+	if got := codexSandbox("windows", nil); !reflect.DeepEqual(got, []string{"--sandbox", "workspace-write"}) {
+		t.Errorf("codex sandbox args = %q", got)
+	}
+
+	// Claude Code's Linux sandbox needs bubblewrap and socat; launch says so
+	// before starting rather than letting Claude Code exit.
+	driver, target, err := resolveLaunchTarget("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	if _, err := sandboxArgs(cmd, driver, target, "linux", nil, fakeLookPath("socat")); err == nil || !strings.Contains(err.Error(), "bubblewrap") {
+		t.Fatalf("missing bwrap: err = %v, want bubblewrap hint", err)
+	}
+	if got, err := sandboxArgs(cmd, driver, target, "linux", nil, fakeLookPath("bwrap", "socat")); err != nil || len(got) != 2 {
+		t.Fatalf("with bwrap and socat: args = %q err = %v", got, err)
+	}
+
+	rec := &launchRecorder{}
+	if _, err := runLaunch(t, rec.deps("codex"), "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"--oss", "--sandbox", "workspace-write"}; !reflect.DeepEqual(rec.args, want) {
+		t.Fatalf("codex launch args = %q, want %q", rec.args, want)
 	}
 }

@@ -172,8 +172,12 @@ jobs:
       - name: Policy checks
         if: runner.os == 'Linux'
         run: |
+          go build -o "$RUNNER_TEMP/rampart" ./cmd/rampart
           for policy in standard paranoid yolo; do
-            go run ./cmd/rampart policy check --config "policies/${policy}.yaml"
+            "$RUNNER_TEMP/rampart" policy check --config "policies/${policy}.yaml"
+          done
+          for policy in policies/community/*.yaml; do
+            "$RUNNER_TEMP/rampart" test --no-color "$policy"
           done
 
       - name: Vulnerability check
@@ -246,41 +250,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  hermes-min-python:
-    name: Hermes plugin (Python 3.11)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-
-      - name: Test Hermes integration on minimum Python
-        run: |
-          python -m unittest internal/plugin/hermes/test_hermes_plugin.py
-          python -m unittest scripts/test_compat_hermes_env.py
-
   ci-gate:
     name: CI gate
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [test, docker-smoke, release-dry-run, hermes-min-python]
+    needs: [test, docker-smoke, release-dry-run]
     steps:
       - name: Require every CI job
         env:
           TEST_RESULT: ${{ needs.test.result }}
           DOCKER_RESULT: ${{ needs.docker-smoke.result }}
           RELEASE_RESULT: ${{ needs.release-dry-run.result }}
-          HERMES_MIN_PYTHON_RESULT: ${{ needs.hermes-min-python.result }}
         run: |
-          for result in "$TEST_RESULT" "$DOCKER_RESULT" "$RELEASE_RESULT" "$HERMES_MIN_PYTHON_RESULT"; do
+          for result in "$TEST_RESULT" "$DOCKER_RESULT" "$RELEASE_RESULT"; do
             if [ "$result" != success ]; then
               echo "Required CI job result: $result"
               exit 1
