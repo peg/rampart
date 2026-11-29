@@ -64,6 +64,7 @@ Examples:
   rampart test                    # auto-discovers rampart-tests.yaml or rampart.yaml`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			noColor = noColor || !writerSupportsColor(cmd.OutOrStdout())
 			// Zero-arg: discover test file from CWD.
 			var arg string
 			if len(args) == 0 {
