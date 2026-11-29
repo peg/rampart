@@ -561,14 +561,6 @@ rampart log verify            # Check hash chain integrity
 rampart log verify --since 2026-03-20
 ```
 
-### `rampart watch`
-
-Live terminal dashboard showing decisions in real time.
-
-```bash
-rampart watch
-```
-
 ## Policy Customization
 
 ### `rampart allow`

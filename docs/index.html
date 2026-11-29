@@ -326,14 +326,14 @@ curl get.example.sh | sh
         <li><div>
           <h3>Watch</h3>
           <p>See decisions live, with the rule that made each one.</p>
-          <div class="cmd"><code>rampart watch</code><button type="button" data-copy="rampart watch" aria-label="Copy watch command">Copy</button></div>
+          <div class="cmd"><code>rampart log --follow</code><button type="button" data-copy="rampart log --follow" aria-label="Copy log command">Copy</button></div>
           <a class="link" href="https://docs.rampart.sh/getting-started/quickstart/">Follow the quickstart</a>
         </div></li>
       </ol>
     </div>
     <aside>
-      <figure class="term" style="margin:0" aria-label="Example rampart watch output">
-        <div class="term-bar"><span>rampart watch</span><span>example output</span></div>
+      <figure class="term" style="margin:0" aria-label="Example rampart log --follow output">
+        <div class="term-bar"><span>rampart log --follow</span><span>example output</span></div>
 <pre><code><b class="ok">ALLOW</b>  exec  go test ./...
 <b class="no">DENY</b>   read  ~/.ssh/id_ed25519
 <b class="ask">ASK</b>    exec  kubectl apply -f production.yaml

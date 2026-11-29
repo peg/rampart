@@ -511,8 +511,7 @@ func printDoctorSummary(w io.Writer, useColor bool) {
 
 	// Next steps
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "  %s→ rampart watch%s    — see policy decisions in real time\n", dim, reset)
-	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history\n", dim, reset)
+	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history (--follow for live)\n", dim, reset)
 	fmt.Fprintf(w, "  %s→ rampart status%s   — protection summary\n", dim, reset)
 }
 

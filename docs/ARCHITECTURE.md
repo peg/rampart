@@ -112,7 +112,7 @@ Code: `internal/audit/`.
 Hook and serve append JSONL events to `~/.rampart/audit/`. Each event has a
 ULID and the SHA-256 hash of the previous one, so `rampart log verify` can
 detect edits and gaps. Secrets are redacted before writing. Read it with
-`rampart log` or `rampart watch`. The files are still
+`rampart log`. The files are still
 owned by the user, so the chain shows tampering; it does not prevent it.
 
 ## Other entry points

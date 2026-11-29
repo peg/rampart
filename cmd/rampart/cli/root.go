@@ -152,7 +152,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	policyCmd.GroupID = groupPolicy
 	testCmd.GroupID = groupPolicy
-	watchCmd.GroupID = groupPolicy
 	allowCmd.GroupID = groupPolicy
 	blockRuleCmd.GroupID = groupPolicy
 	rulesCmd.GroupID = groupPolicy

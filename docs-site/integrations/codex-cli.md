@@ -88,7 +88,7 @@ policies use Rampart's blocking external approval queue:
 
 ```bash
 rampart serve
-rampart watch
+rampart approve      # list and approve pending calls
 ```
 
 If the approval service is unavailable, the call is denied.

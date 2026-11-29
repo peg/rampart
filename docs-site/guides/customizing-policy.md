@@ -243,7 +243,7 @@ rampart allow "npm install *" --message "Allowed: frontend dependencies during d
 rampart block "npm publish *" --message "Publishing to npm requires manual review"
 ```
 
-Messages appear in `rampart watch` and the audit log.
+Messages appear in `rampart log`.
 
 ## Manually editing override files
 

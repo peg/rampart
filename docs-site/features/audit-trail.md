@@ -37,26 +37,6 @@ rampart log kubectl
 rampart log verify
 ```
 
-## Live View
-
-```bash
-rampart watch
-```
-
-```
-╔══════════════════════════════════════════════════════════════╗
-║  RAMPART — enforce — 3 policies                             ║
-╠══════════════════════════════════════════════════════════════╣
-║  ✅ 21:03:42 exec  "git push origin main"     [allow-git]   ║
-║  ✅ 21:03:41 read  ~/project/src/main.go      [default]     ║
-║  🔴 21:03:38 exec  "rm -rf /tmp/*"            [protect-sys] ║
-║  ✅ 21:03:35 exec  "npm test"                 [allow-dev]   ║
-║  🟡 21:03:33 exec  "curl https://api.io"      [log-http]    ║
-╠══════════════════════════════════════════════════════════════╣
-║  1,247 total │ 1,201 allow │ 12 deny │ 34 log               ║
-╚══════════════════════════════════════════════════════════════╝
-```
-
 ## Log Format
 
 Each event is a JSON line:

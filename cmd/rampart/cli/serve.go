@@ -540,7 +540,7 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				interactiveStderr := logFilePath == "" && isTerminal(os.Stderr)
 				printServeAccess(cmd.ErrOrStderr(), token, listenPort, publicURL, interactiveStderr)
 
-				// Write serve state file for discovery by doctor/watch/log.
+				// Write serve state file for discovery by doctor/log.
 				if rampartDir != "" {
 					if err := writeServeState(rampartDir, listenPort, os.Getpid()); err != nil {
 						logger.Warn("serve: failed to write state file", "error", err)
@@ -985,7 +985,7 @@ func writeActivePolicyMarkdown(eng *engine.Engine) error {
 	if len(rules) == 0 {
 		b.WriteString("| (none) | - | No active rules loaded |\n")
 	}
-	b.WriteString("\nUse `rampart watch`, `rampart log`, and `rampart approve` for live transparency and approvals.\n")
+	b.WriteString("\nUse `rampart log` and `rampart approve` for live transparency and approvals.\n")
 
 	outPath := filepath.Join(rampartDir, "ACTIVE_POLICY.md")
 	if err := atomicWriteRecoverablePrivateFile(outPath, []byte(b.String())); err != nil {
