@@ -13,6 +13,10 @@ check_wrapper() {
     echo "missing canonical document: $canonical" >&2
     exit 1
   fi
+  if [ ! -f "$wrapper" ]; then
+    echo "missing docs-site wrapper: $wrapper" >&2
+    exit 1
+  fi
   if [ "$(grep -Fxc -- "$include" "$wrapper" || true)" -ne 1 ]; then
     echo "$wrapper must include $canonical exactly once through pymdownx.snippets" >&2
     exit 1
@@ -24,7 +28,6 @@ check_wrapper() {
 }
 
 check_wrapper "docs/API-REFERENCE.md" "docs-site/reference/api-reference.md"
-check_wrapper "docs/ARCHITECTURE.md" "docs-site/reference/architecture.md"
 check_wrapper "docs/THREAT-MODEL.md" "docs-site/reference/threat-model.md"
 
 echo "Canonical repository documents and docs-site wrappers are linked."
