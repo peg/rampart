@@ -32,13 +32,20 @@ type rootOptions struct {
 func Execute() error {
 	cmd := NewRootCmd(context.Background(), os.Stdout, os.Stderr)
 	if err := cmd.Execute(); err != nil {
-		var ec interface{ ExitCode() int }
-		if !errors.As(err, &ec) {
+		if printsError(err) {
 			fmt.Fprintln(os.Stderr, sanitizeCommand(err.Error()))
 		}
 		return err
 	}
 	return nil
+}
+
+// printsError reports whether Execute should print err. Only a bare exit
+// code stays silent; a wrapped one, such as a failed schtasks or launchctl
+// run, carries a message the user needs.
+func printsError(err error) bool {
+	_, silent := err.(interface{ ExitCode() int })
+	return !silent
 }
 
 // ExitCode returns the process exit code implied by err.

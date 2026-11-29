@@ -15,6 +15,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/spf13/cobra"
 )
@@ -36,6 +39,9 @@ func TestGeneratePlist(t *testing.T) {
 	out, err := generatePlist(cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, `<?xml version="1.0" encoding="UTF-8"?>`) {
+		t.Errorf("plist must start with an unescaped XML declaration, got %.40q", out)
 	}
 	for _, want := range []string{
 		"sh.rampart.serve",
@@ -1017,5 +1023,85 @@ func TestServeUninstallCmd_Exists(t *testing.T) {
 	// Just verify it builds.
 	if cmd.Use != "uninstall" {
 		t.Error("unexpected Use")
+	}
+}
+
+func TestWindowsCommandLineQuoting(t *testing.T) {
+	got := windowsCommandLine([]string{"serve", `C:\Program Files\x`, `C:\dir with space\`, `a"b`, ""})
+	want := `serve "C:\Program Files\x" "C:\dir with space\\" "a\"b" ""`
+	if got != want {
+		t.Fatalf("windowsCommandLine = %s, want %s", got, want)
+	}
+}
+
+func TestGenerateWindowsTask(t *testing.T) {
+	data, err := generateWindowsTask(serviceConfig{
+		Binary:  `C:\Users\A B\rampart.exe`,
+		Args:    buildServiceArgs(9090, "rampart.yaml", "", `C:\Users\A B\.rampart\audit`, "enforce", "5m"),
+		HomeDir: `C:\Users\A B`,
+	}, `PC\A B`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 2 || data[0] != 0xff || data[1] != 0xfe || len(data)%2 != 0 {
+		t.Fatalf("task XML must be UTF-16LE with BOM")
+	}
+	u := make([]uint16, 0, len(data)/2-1)
+	for i := 2; i < len(data); i += 2 {
+		u = append(u, uint16(data[i])|uint16(data[i+1])<<8)
+	}
+	xml := string(utf16.Decode(u))
+	if !strings.HasPrefix(xml, `<?xml version="1.0" encoding="UTF-16"?>`) {
+		t.Errorf("task XML must start with an unescaped declaration, got %.40q", xml)
+	}
+	for _, want := range []string{
+		"<WorkingDirectory>" + filepath.Join(`C:\Users\A B`, ".rampart") + "</WorkingDirectory>",
+		`<LogonTrigger><Enabled>true</Enabled><UserId>PC\A B</UserId>`,
+		`<RunLevel>LeastPrivilege</RunLevel>`,
+		`<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>`,
+		`<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
+		`<Command>C:\Users\A B\rampart.exe</Command>`,
+		`<Arguments>serve --background --port 9090 --audit-dir &#34;C:\Users\A B\.rampart\audit&#34;</Arguments>`,
+	} {
+		if !strings.Contains(xml, want) {
+			t.Errorf("task XML missing %q:\n%s", want, xml)
+		}
+	}
+}
+
+func TestInstallAndRemoveWindowsTask(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("USERNAME", "alice")
+	t.Setenv("USERDOMAIN", "PC")
+	var calls []string
+	ready := windowsServeReady
+	windowsServeReady = func(context.Context, int) bool { return true }
+	t.Cleanup(func() { windowsServeReady = ready })
+	cmd := &cobra.Command{}
+	cmd.SetErr(io.Discard)
+	cfg := serviceConfig{Binary: `C:\rampart.exe`, Args: []string{"--port", "9090"}, Token: "tok", HomeDir: home}
+	if err := installWindows(cmd, cfg, true, false, 9090, mockRunner(&calls)); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 4 || !strings.HasPrefix(calls[1], `schtasks.exe /Create /TN Rampart\Serve /XML `) ||
+		!strings.HasSuffix(calls[1], " /F") || calls[2] != `schtasks.exe /End /TN Rampart\Serve` ||
+		calls[3] != `schtasks.exe /Run /TN Rampart\Serve` {
+		t.Fatalf("unexpected schtasks calls: %q", calls)
+	}
+	if tok, err := readPersistedToken(); err != nil || tok != "tok" {
+		t.Fatalf("token not persisted: %q %v", tok, err)
+	}
+
+	windowsServeReady = func(context.Context, int) bool { return false }
+	if err := installWindows(cmd, cfg, true, false, 9090, mockRunner(new([]string))); err == nil || !strings.Contains(err.Error(), "not answering") {
+		t.Fatalf("install must fail when serve never answers, got %v", err)
+	}
+
+	calls = nil
+	removed, failed := removeManagedServeServices(home, "windows", mockRunner(&calls))
+	if len(failed) != 0 || len(removed) != 1 || calls[1] != `schtasks.exe /Delete /TN Rampart\Serve /F` {
+		t.Fatalf("removed=%q failed=%q calls=%q", removed, failed, calls)
 	}
 }

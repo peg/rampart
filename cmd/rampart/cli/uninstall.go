@@ -247,6 +247,13 @@ func removeManagedServeServices(home, goos string, runner commandRunner) (remove
 			removed = append(removed, "LaunchAgent service "+service.Label)
 		}
 
+	case "windows":
+		if ok, err := removeWindowsServeTask(runner); err != nil {
+			failed = append(failed, fmt.Sprintf("remove scheduled task %s: %v", windowsTaskName, err))
+		} else if ok {
+			removed = append(removed, "scheduled task "+windowsTaskName)
+		}
+
 	case "linux":
 		serviceDir := filepath.Join(home, ".config", "systemd", "user")
 		services := []struct {
