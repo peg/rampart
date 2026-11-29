@@ -23,8 +23,8 @@ flowchart TD
 Code: `cmd/rampart/cli/protect.go`, `launch.go`, `integration_driver.go`,
 `setup_*.go`.
 
-- `rampart protect [agent]` finds installed agents (or takes one), writes the
-  managed guard policy to `~/.rampart/policies/guard.yaml`, installs the
+- `rampart protect [agent]` finds installed agents (or takes one), turns on the
+  built-in `guard` pack in `~/.rampart/policy-mode.yaml`, installs the
   agent's native hook (the same code as `rampart setup <agent>`), starts
   `rampart serve` in the background, and runs the safe canaries from
   `rampart verify`.
@@ -45,8 +45,9 @@ The agent runs `rampart hook --format <agent>` before (and for some agents
 after) each tool call, with the call as JSON on stdin. The hook:
 
 1. Parses the host's JSON into an `engine.ToolCall` (`parse*Input`).
-2. Builds the policy with `hookPolicyStore`: the embedded `standard` profile
-   (or an explicit `--config`), plus every file in `~/.rampart/policies/`,
+2. Builds the policy with `hookPolicyStore`: the embedded profiles that
+   `~/.rampart/policy-mode.yaml` selects (or an explicit `--config`), plus
+   every file in `~/.rampart/policies/`,
    plus a repository `rampart.yaml` or `<git root>/.rampart/policy.yaml`
    layered on top. Project policy can only tighten, never loosen.
    `rampart test`, `rampart policy check` and `rampart policy explain` use the
@@ -84,7 +85,7 @@ Code: `cmd/rampart/cli/serve.go`, `internal/proxy/`, `internal/approval/`.
 
 `rampart serve` is the long-running local service, on `127.0.0.1:9090` by
 default, behind a bearer token (`rampart token` prints it). It loads the
-embedded `standard` profile (or `--config`) plus `~/.rampart/policies/`,
+same embedded profiles (or `--config`) plus `~/.rampart/policies/`,
 reloads on file changes (fsnotify), and holds the approval queue. It builds
 that store in `serve.go`, not through `hookPolicyStore`, so it does not layer
 repository policy.
