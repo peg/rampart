@@ -224,9 +224,19 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 
 // decide evaluates call against the rules of cfg.
 func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts EvalOptions, start time.Time) Decision {
-	if decision, denied := e.commandPathDeny(cfg, call, opts); denied {
-		decision.EvalDuration = time.Since(start)
-		return decision
+	pathDecision := e.commandPathDecision(cfg, call, opts)
+	if pathDecision.Action == ActionDeny {
+		pathDecision.EvalDuration = time.Since(start)
+		return pathDecision
+	}
+	// A command that writes a file the write tool asks about asks too, unless
+	// the decision is already stricter or a durable allow covers it.
+	atLeastPathAsk := func(d Decision) Decision {
+		if pathDecision.Action == ActionAsk && defaultRank(d.Action.String()) < defaultRank("ask") {
+			pathDecision.EvalDuration = time.Since(start)
+			return pathDecision
+		}
+		return d
 	}
 
 	// Collect matching policies, sorted by priority.
@@ -258,11 +268,11 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 		if hasDurableAllow {
 			return durableAllow
 		}
-		return Decision{
+		return atLeastPathAsk(Decision{
 			Action:       defaultAction,
 			Message:      "no matching policy; using default action",
 			EvalDuration: time.Since(start),
-		}
+		})
 	}
 
 	// Evaluate rules across all matching policies.
@@ -364,10 +374,10 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 		if defaultAction == ActionDeny {
 			decision.Suggestions = GenerateSuggestions(call)
 		}
-		return decision
+		return atLeastPathAsk(decision)
 	}
 
-	return Decision{
+	return atLeastPathAsk(Decision{
 		Action:             finalAction,
 		Audit:              finalAudit,
 		HeadlessOnly:       finalHeadlessOnly,
@@ -378,7 +388,7 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 		ConsumedOnce:       consumedOnce,
 		ConsumedRulePolicy: consumedPolicy,
 		ConsumedRuleIndex:  consumedRuleIdx,
-	}
+	})
 }
 
 // Enforce records an actual host tool invocation and atomically consumes any

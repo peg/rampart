@@ -79,3 +79,49 @@ func TestProtectedTargetValidation(t *testing.T) {
 		}
 	}
 }
+
+// A command that writes a file the write tool asks about asks too, unless a
+// rule denies the command.
+func TestShellWriteGetsWriteToolAsk(t *testing.T) {
+	const policy = `version: "1"
+default_action: allow
+policies:
+  - name: ask-config-writes
+    match:
+      tool: ["write"]
+    rules:
+      - action: ask
+        when:
+          path_matches: ["/etc/app.d/**"]
+  - name: deny-wipe
+    match:
+      tool: ["exec"]
+    rules:
+      - action: deny
+        when:
+          command_matches: ["rm -rf **"]
+`
+	eng, err := New(NewMemoryStore([]byte(policy), "a.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for command, want := range map[string]Action{
+		"echo x > /etc/app.d/conf":      ActionAsk,
+		"sed -i s/a/b/ /etc/app.d/conf": ActionAsk,
+		"rm -rf /etc/app.d":             ActionDeny,
+		"cat /etc/app.d/conf":           ActionAllow, // a read, not a write
+		"echo x > /tmp/conf":            ActionAllow,
+	} {
+		if got := eng.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": command}}); got.Action != want {
+			t.Errorf("%s = %s (%v), want %s", command, got.Action, got.MatchedPolicies, want)
+		}
+	}
+	// The ask raises a looser decision; it never lowers a default deny.
+	strict, err := New(NewMemoryStore([]byte(strings.Replace(policy, "default_action: allow", "default_action: deny", 1)), "b.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strict.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": "echo x > /etc/app.d/conf"}}); got.Action != ActionDeny {
+		t.Errorf("default deny: got %s, want deny", got.Action)
+	}
+}
