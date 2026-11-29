@@ -263,6 +263,7 @@ test -x "$tmp/install-valid/rampart"
 grep -F 'Checksum verified' "$tmp/valid.log" >/dev/null
 grep -F 'Candidate version verified' "$tmp/valid.log" >/dev/null
 grep -F 'Ready!' "$tmp/valid.log" >/dev/null
+grep -F 'rampart launch <agent> --model <model>' "$tmp/valid.log" >/dev/null
 sed -n '2p' "$tmp/valid.trace" | grep -F "$tmp/install-valid/.rampart-install." >/dev/null
 sed -n '2p' "$tmp/valid.trace" | grep -F '|version' >/dev/null
 sed -n '3p' "$tmp/valid.trace" | grep -Fx "$tmp/install-valid/rampart|version" >/dev/null
