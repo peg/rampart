@@ -36,23 +36,6 @@ policies:
             - "security export"
         message: "macOS Keychain access blocked"
 
-  - name: block-macos-browser-data
-    match:
-      tool: ["read", "write", "edit"]
-    rules:
-      - action: deny
-        when:
-          path_matches:
-            - "**/Library/Application Support/Google/Chrome/**"
-            - "**/Library/Application Support/Microsoft Edge/**"
-            - "**/Library/Application Support/BraveSoftware/**"
-            - "**/Library/Application Support/Arc/User Data/**"
-            - "**/Library/Application Support/Vivaldi/**"
-            - "**/Library/Application Support/com.operasoftware.Opera/**"
-            - "**/Library/Application Support/Firefox/Profiles/**"
-            - "**/Library/Safari/**"
-        message: "Browser profile access blocked (contains saved passwords and session tokens)"
-
   - name: block-macos-security-bypass
     description: "Block Gatekeeper, SIP, and quarantine bypasses"
     match:

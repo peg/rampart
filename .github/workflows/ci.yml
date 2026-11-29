@@ -154,7 +154,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           go build -o "$RUNNER_TEMP/rampart" ./cmd/rampart
-          for policy in standard paranoid yolo; do
+          for policy in standard strict monitor; do
             "$RUNNER_TEMP/rampart" policy check --config "policies/${policy}.yaml"
           done
           for policy in policies/community/*.yaml; do

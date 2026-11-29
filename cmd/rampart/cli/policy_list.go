@@ -30,13 +30,9 @@ import (
 // built-in policy profile, replacing the generic "Built-in profile" label
 // in the policy list output.
 var builtInProfileDescriptions = map[string]string{
-	"standard":               "Balanced default policy for everyday use",
-	"paranoid":               "Maximum restriction — blocks all unrecognized commands",
-	"yolo":                   "Permissive — allows everything, logs only",
-	"block-prompt-injection": "Blocks prompt injection attempts",
-	"research-agent":         "Tuned for research and browsing workflows",
-	"mcp-server":             "Policy for MCP server tool access",
-	"production-guard":       "Opt-in approval for supported infrastructure, migration, and explicit production Kubernetes CLI mutations",
+	"standard": "Balanced default policy for everyday use",
+	"strict":   "Maximum restriction — blocks all unrecognized commands",
+	"monitor":  "Watch only — logs every action, blocks nothing",
 }
 
 // policyListEntry is an internal type for the unified list command output.

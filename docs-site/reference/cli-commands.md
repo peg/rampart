@@ -359,8 +359,8 @@ Write a starter `rampart.yaml` and record the chosen built-in profile in
 
 ```bash
 rampart init                          # Standard profile
-rampart init --profile paranoid       # Paranoid profile
-rampart init --profile yolo           # Yolo profile
+rampart init --profile strict         # Strict profile
+rampart init --profile monitor        # Log everything, block nothing
 rampart init --profile mcp-server     # Static MCP starter policy
 ```
 
@@ -644,12 +644,12 @@ Print the full YAML of a built-in profile.
 
 ```bash
 rampart policy show standard
-rampart policy show paranoid
+rampart policy show strict
 ```
 
 ### `rampart policy remove <name>`
 
-Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `paranoid`, `yolo`, etc.) cannot be removed.
+Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `strict`, `monitor`, etc.) cannot be removed.
 
 ```bash
 rampart policy remove my-policy

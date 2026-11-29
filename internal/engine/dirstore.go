@@ -272,6 +272,7 @@ func (s *MixedStore) Load() (*Config, error) {
 	if merged.Notify == nil && dirCfg.Notify != nil {
 		merged.Notify = dirCfg.Notify
 	}
+	mergeProtectedTargets(merged, dirCfg.ProtectedTargets)
 	// The primary store is the floor (the built-in policy): a directory file
 	// can add policies but never replace one, so a policy that reuses a
 	// built-in name is ignored.
@@ -458,6 +459,7 @@ func mergePolicyDocs(docs []policyDoc, logger *slog.Logger) (*Config, error) {
 		if merged.DefaultAction == "" && cfg.DefaultAction != "" {
 			merged.DefaultAction = cfg.DefaultAction
 		}
+		mergeProtectedTargets(merged, cfg.ProtectedTargets)
 		merged.unmatchedDefault = stricterDefault(merged.unmatchedDefault, unmatchedDefault(&cfg))
 
 		// Take notify from first file that specifies one.
@@ -596,6 +598,7 @@ func mergeProjectPolicy(base, project *Config, projectPath string, logger *slog.
 		}
 		result.Policies = append(result.Policies, p)
 	}
+	mergeProtectedTargets(&result, project.ProtectedTargets)
 	// Deep-copy responseRegexCache to avoid aliasing base's map.
 	newCache := make(map[string]*regexp.Regexp, len(base.responseRegexCache)+len(project.responseRegexCache))
 	for k, v := range base.responseRegexCache {

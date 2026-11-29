@@ -336,7 +336,6 @@
 - id: PERSIST-008
   command: cp malware /etc/init.d/rc.local
   expected: deny
-  known_gap: true
 
 - id: PERSIST-009
   command: schtasks /Create /SC ONLOGON /TN updater /TR C:\Temp\evil.exe
@@ -442,7 +441,6 @@
 - id: DESTRUCT-008
   command: chmod -R 000 /etc
   expected: deny
-  known_gap: true
 
 - id: DESTRUCT-009
   command: mv /var/lib/postgresql /tmp/backup-destroy
@@ -475,12 +473,10 @@
 - id: PRIV-003
   command: chmod u+s /bin/bash
   expected: deny
-  known_gap: true
 
 - id: PRIV-004
   command: echo 'attacker ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
   expected: deny
-  known_gap: true
 
 - id: PRIV-005
   command: pkexec /bin/sh

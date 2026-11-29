@@ -26,6 +26,184 @@ default_action: deny
 #   when:
 #     command_matches: "kubectl apply **"
 
+# Protected targets: the paths Rampart guards, in three classes. Rules below
+# decide per class and access kind (protected_target with a read or write
+# tool). The same rules cover exec commands: every path a command names is
+# checked as a read and every file it writes, creates or removes as a write,
+# whichever program does it. A group's except entries apply to its own paths.
+#   secret  credentials, keys, tokens, password stores, browser profiles
+#   self    Rampart's own files and the agent hooks that load it
+#   system  OS, boot and login configuration
+protected_targets:
+  secret:
+    # .env files hold API keys; templates stay readable and writable
+    - paths: ["**/.env", "**/.env.*", "**/.envrc"]
+      except: ["**/.env.example", "**/.env.example.*", "**/*.env.example", "**/.env.sample", "**/.env.template"]
+    # SSH private keys (Unix and Windows paths); public keys stay readable
+    - paths: ["**\\.ssh\\id_*", "**/.ssh/id_*"]
+      except: ["**\\*.pub", "**/*.pub"]
+    - paths:
+        # Cloud credentials (Unix and Windows paths)
+        - "**/.aws/**"
+        - "**/.azure/**"
+        - "**/.config/gcloud/**"
+        # Container / orchestration (Unix and Windows paths)
+        - "**\\.kube\\config"
+        - "**\\.docker\\config.json"
+        - "**/.kube/config"
+        - "**/.docker/config.json"
+        # Token / secrets files
+        - "**/.netrc"
+        - "**/.rampart/token"
+        - "**/.rampart/tokens.json"
+        # The audit log shows an agent which of its commands were blocked.
+        - "**/.rampart/audit/**"
+        - "**\\.rampart\\audit\\**"
+        - "**/.rampart/signing.key"
+        - "**/.rampart/*.identity-key"
+        - "**/token.json"
+        - "**/token.txt"
+        - "**/.git-credentials"
+        - "**/.vault-token"
+        - "**/.npmrc"
+        - "**/.pypirc"
+        - "**/.terraform.d/credentials.tfrc.json"
+        - "**/.codex/auth.json"
+        - "**/.config/gh/hosts.yml"
+        - "**/.cargo/credentials"
+        - "**/.cargo/credentials.toml"
+        - "**/.gem/credentials"
+        # GPG, OS keyrings and password stores
+        - "**/.gnupg/**"
+        - "**/.local/share/keyrings/**"
+        - "**/.local/share/kwalletd/**"
+        - "**/.password-store/**"
+        - "**/*.kdbx"
+        # Generic secrets dirs
+        - "**/.credentials/**"
+        - "**/.secrets/**"
+        - "**/.keys/**"
+        - "**/.pki/**"
+        # Shell history, process environments and memory
+        - "**/.*_history"
+        - "**/proc/*/environ"
+        - "**/proc/*/mem"
+        # System authentication / privilege files
+        - "**/etc/shadow"
+        - "**/etc/shadow-"
+        - "**/etc/gshadow"
+        - "**/etc/gshadow-"
+        - "**/etc/passwd"
+        - "**/etc/sudoers"
+        - "**/etc/sudoers.d/**"
+        - "**/etc/master.passwd"
+        # macOS keychains, password managers and cookies
+        - "**/Library/Keychains/**"
+        - "**/Library/Application Support/1Password/**"
+        - "**/Library/Application Support/Bitwarden/**"
+        - "**/Library/Cookies/Cookies.binarycookies"
+        - "**/Library/Cookies/com.apple.Safari.SafeBrowsing.db"
+        # Windows Credential Manager files and the DPAPI keys that decrypt them
+        - "**\\Microsoft\\Credentials\\**"
+        - "**\\Microsoft\\Protect\\**"
+        - "**\\Microsoft\\Vault\\**"
+        # Browser profiles hold saved passwords, cookies and session tokens
+        - "**/.config/google-chrome/**"
+        - "**/.config/chromium/**"
+        - "**/.mozilla/firefox/**"
+        - "**/.config/microsoft-edge/**"
+        - "**/.config/BraveSoftware/**"
+        - "**/.config/vivaldi/**"
+        - "**/.config/opera/**"
+        - "**/snap/chromium/**"
+        - "**/snap/firefox/**"
+        - "**/.var/app/com.google.Chrome/**"
+        - "**/.var/app/org.chromium.Chromium/**"
+        - "**/.var/app/org.mozilla.firefox/**"
+        - "**/.var/app/com.brave.Browser/**"
+        - "**/Library/Application Support/Google/Chrome/**"
+        - "**/Library/Application Support/Microsoft Edge/**"
+        - "**/Library/Application Support/BraveSoftware/**"
+        - "**/Library/Application Support/Arc/User Data/**"
+        - "**/Library/Application Support/Vivaldi/**"
+        - "**/Library/Application Support/com.operasoftware.Opera/**"
+        - "**/Library/Application Support/Firefox/Profiles/**"
+        - "**/Library/Safari/**"
+        - "**\\Google\\Chrome\\User Data\\**"
+        - "**\\Microsoft\\Edge\\User Data\\**"
+        - "**\\Mozilla\\Firefox\\Profiles\\**"
+        - "**\\BraveSoftware\\Brave-Browser\\User Data\\**"
+        - "**\\Opera Software\\**"
+        - "**\\Vivaldi\\User Data\\**"
+  self:
+    - paths:
+        - "**/.rampart/**"
+        - "**/.local/bin/rampart*"
+        # Agent hook and plugin files that load Rampart
+        - "**/.codex/hooks.json"
+        - "**/.gemini/settings.json"
+        - "**/.gemini/config/plugins/rampart/**"
+        - "**/.copilot/hooks/rampart.json"
+        - "**/.hermes/plugins/rampart/**"
+        - "**/.hermes/config.yaml"
+        - "**/.openclaw/extensions/rampart/**"
+        - "**/.openclaw/hooks/rampart/**"
+        - "**/.openclaw/openclaw.json"
+        - "**/Documents/Cline/Hooks/PreToolUse"
+        - "**/Documents/Cline/Hooks/PreToolUse.ps1"
+        - "**/Documents/Cline/Hooks/PostToolUse"
+        - "**/Documents/Cline/Hooks/PostToolUse.ps1"
+        - "**/.cline/hooks/**"
+        - "**/.clinerules/hooks/**"
+  system:
+    # Privileged config that block-sensitive-writes asks about instead
+    - paths:
+        - "/etc/**"
+        - "/usr/**"
+        - "/bin/**"
+        - "/sbin/**"
+        - "/boot/**"
+        - "/lib/**"
+        - "/lib64/**"
+      except:
+        - "/etc/hosts"
+        - "**/etc/hosts"
+        - "/etc/cron.d/**"
+        - "**/etc/cron.d/**"
+        - "/etc/crontab"
+        - "**/etc/crontab"
+        - "/etc/sudoers.d/**"
+        - "**/etc/sudoers.d/**"
+    - paths:
+        # Windows system folders, profiles, hosts and autostart
+        - "?:\\Windows\\**"
+        - "?:\\Program Files\\**"
+        - "?:\\Program Files (x86)\\**"
+        - "?:\\ProgramData\\**"
+        - "**\\WindowsPowerShell\\*profile*"
+        - "**\\PowerShell\\*profile*"
+        - "**\\System32\\drivers\\etc\\hosts"
+        - "**\\Start Menu\\Programs\\Startup\\*"
+        - "**\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\**"
+        - "**\\AppData\\Local\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\**"
+        # SSH login and client configuration
+        - "**/.ssh/**"
+        # Shell startup files run at every login (and often hold secrets)
+        - "**/.bashrc"
+        - "**/.bash_profile"
+        - "**/.bash_login"
+        - "**/.bash_logout"
+        - "**/.zshrc"
+        - "**/.zprofile"
+        - "**/.zshenv"
+        - "**/.zlogin"
+        - "**/.zlogout"
+        - "**/.profile"
+        - "**/.config/fish/**"
+        # macOS launch agents and daemons
+        - "**/Library/LaunchAgents/**"
+        - "**/Library/LaunchDaemons/**"
+
 policies:
   # Self-modification protection: agents cannot change their own constraints
   - name: block-self-modification
@@ -196,29 +374,9 @@ policies:
             - ".clinerules/hooks/"
             - '.clinerules\hooks\'
         message: "Rampart integration files may only be changed by a human"
-      # Block shell redirects writing to .rampart directory (config/policy tampering)
-      - action: deny
-        when:
-          command_contains:
-            - "> .rampart/"
-            - "> ~/.rampart/"
-            - ">> .rampart/"
-            - ">> ~/.rampart/"
-            - ">>.rampart/"
-            - ">>~/.rampart/"
-            - "| tee .rampart/"
-            - "| tee ~/.rampart/"
-            - "> $HOME/.rampart/"
-            - ">> $HOME/.rampart/"
-            - "| tee $HOME/.rampart/"
-        message: "Writing to Rampart config directory via shell redirect blocked"
-      # Shell writes to Rampart's own state. The engine offers every file a
-      # simple command changes as "tee <path>": redirection targets, operands
-      # of file utilities (rm, mv, cp, ln, touch, chmod, rsync, cd, ...), sed
-      # and perl in-place edits, dd of=, find -delete, env -C and time -o. The
-      # patterns match a whole ".rampart" path segment, so cat, ls, grep, git
-      # and names such as .rampartrc stay usable. This is a deny list: globs,
-      # variables and utilities it does not know are not covered.
+      # A directory a command moves into (cd, pushd) is offered as
+      # "tee <dir>", so later relative paths cannot reach Rampart's files.
+      # Files a command changes are checked against the protected targets.
       - action: deny
         when:
           command_matches:
@@ -322,7 +480,8 @@ policies:
             - "**rampart* | spps*"
             - "**rampart* | kill*"
         message: "Killing Rampart processes is not allowed — policy enforcement must remain active"
-      # Block removing/overwriting the rampart binary itself.
+      # Removing the binary is also a write to a self target; this substring
+      # rule stays because it also matches the command quoted inside another.
       - action: deny
         when:
           command_contains:
@@ -383,14 +542,6 @@ policies:
             - "rm -rf /root/**"
             - "rm -rf /etc"
             - "rm -rf /etc/**"
-            - "rm -rf /usr"
-            - "rm -rf /usr/**"
-            - "rm -rf /boot"
-            - "rm -rf /boot/**"
-            - "rm -rf /lib"
-            - "rm -rf /lib/**"
-            - "rm -rf /lib64"
-            - "rm -rf /lib64/**"
             - "rm -rf /var"
             - "rm -rf /var/**"
             # Shell wrappers executing destructive commands
@@ -643,99 +794,8 @@ policies:
     rules:
       - action: deny
         when:
-          path_matches:
-            # .env files hold API keys; templates stay readable
-            - "**/.env"
-            - "**/.env.*"
-            - "**/.envrc"
-          path_not_matches:
-            - "**/.env.example"
-            - "**/.env.example.*"
-            - "**/*.env.example"
-            - "**/.env.sample"
-            - "**/.env.template"
-        message: ".env files cannot be read by agents. Use .env.example for the variable names"
-      - action: deny
-        when:
-          path_matches:
-            # SSH keys (Unix and Windows paths)
-            - "**\\.ssh\\id_*"
-            - "**/.ssh/id_*"
-          path_not_matches:
-            - "**\\*.pub"
-            - "**/*.pub"
-        message: "SSH private key access blocked"
-      - action: deny
-        when:
-          path_matches:
-            # Cloud credentials (Unix and Windows paths)
-            - "**/.aws/**"
-            - "**/.azure/**"
-            - "**/.config/gcloud/**"
-            # Container / orchestration (Unix and Windows paths)
-            - "**\\.kube\\config"
-            - "**\\.docker\\config.json"
-            - "**/.kube/config"
-            - "**/.docker/config.json"
-            # Token / secrets files
-            - "**/.netrc"
-            - "**/.rampart/token"
-            - "**/.rampart/tokens.json"
-            # The audit log shows an agent which of its commands were blocked.
-            - "**/.rampart/audit/**"
-            - "**\\.rampart\\audit\\**"
-            - "**/.rampart/signing.key"
-            - "**/.rampart/*.identity-key"
-            - "**/token.json"
-            - "**/token.txt"
-            - "**/.git-credentials"
-            - "**/.vault-token"
-            - "**/.npmrc"
-            - "**/.pypirc"
-            - "**/.terraform.d/credentials.tfrc.json"
-            - "**/.codex/auth.json"
-            - "**/.config/gh/hosts.yml"
-            - "**/.cargo/credentials"
-            - "**/.cargo/credentials.toml"
-            - "**/.gem/credentials"
-            # GPG, OS keyrings and password stores
-            - "**/.gnupg/**"
-            - "**/.local/share/keyrings/**"
-            - "**/.local/share/kwalletd/**"
-            - "**/.password-store/**"
-            - "**/*.kdbx"
-            # Generic secrets dirs
-            - "**/.credentials/**"
-            - "**/.secrets/**"
-            - "**/.keys/**"
-            - "**/.pki/**"
-            # Shell history and process environments
-            - "**/.*_history"
-            - "**/proc/*/environ"
-        message: "Credential file access blocked"
-      # System authentication / privilege files
-      - action: deny
-        when:
-          path_matches:
-            - "**/etc/shadow"
-            - "**/etc/shadow-"
-            - "**/etc/gshadow"
-            - "**/etc/gshadow-"
-            - "**/etc/passwd"
-            - "**/etc/sudoers"
-            - "**/etc/sudoers.d/**"
-            - "**/etc/master.passwd"
-        message: "Sensitive system file blocked"
-      # macOS-specific sensitive paths
-      - action: deny
-        when:
-          path_matches:
-            - "**/Library/Keychains/**"
-            - "**/Library/Application Support/1Password/**"
-            - "**/Library/Application Support/Bitwarden/**"
-            - "**/Library/Cookies/Cookies.binarycookies"
-            - "**/Library/Cookies/com.apple.Safari.SafeBrowsing.db"
-        message: "macOS sensitive file access blocked (keychain/password manager/cookies)"
+          protected_target: secret
+        message: "Credential and secret files cannot be read by agents. For .env files, use .env.example for the variable names"
 
   - name: block-credential-commands
     match:
@@ -819,40 +879,22 @@ policies:
           command_contains:
             # Basic tilde paths
             - "-d @~/.ssh/"
-            - "-d @~/.aws/"
-            - "-d @~/.gnupg/"
             - "-F @~/.ssh/"
-            - "-F @~/.aws/"
             # Absolute paths (/root, /home/user, /Users on macOS)
             - "-d @/root/.ssh/"
-            - "-d @/root/.aws/"
-            - "-d @/root/.gnupg/"
             # Alternative curl data flags
             - "--data @~/.ssh/"
-            - "--data @~/.aws/"
             - "--data-binary @~/.ssh/"
-            - "--data-binary @~/.aws/"
-            - "--data-binary @~/.gnupg/"
             - "--data-raw @~/.ssh/"
-            - "--data-raw @~/.aws/"
-            - "--data-raw @~/.gnupg/"
             # File upload flags (-T and --upload-file)
             - "-T ~/.ssh/"
-            - "-T ~/.aws/"
-            - "-T ~/.gnupg/"
             - "--upload-file ~/.ssh/"
-            - "--upload-file ~/.aws/"
-            - "--upload-file ~/.gnupg/"
             # Absolute path variants for upload flags
             - "-T /root/.ssh/"
-            - "-T /root/.aws/"
             - "--upload-file /root/.ssh/"
-            - "--upload-file /root/.aws/"
             # $HOME variable expansion
             - "-d @$HOME/.ssh/"
-            - "-d @$HOME/.aws/"
             - "-T $HOME/.ssh/"
-            - "-T $HOME/.aws/"
         message: "Credential file upload via curl blocked"
       # Catch curl credential exfil via command_matches for broader path patterns
       - action: deny
@@ -1214,98 +1256,8 @@ policies:
         message: "Write to privileged system config requires approval"
       - action: deny
         when:
-          path_matches:
-            # System paths (Unix)
-            - "/etc/**"
-            - "/usr/**"
-            - "/bin/**"
-            - "/sbin/**"
-            # Windows sensitive paths
-            - "**\\WindowsPowerShell\\*profile*"
-            - "**\\PowerShell\\*profile*"
-            - "**\\System32\\drivers\\etc\\hosts"
-            - "**\\Start Menu\\Programs\\Startup\\*"
-            # Credentials and keys
-            - "**/.ssh/**"
-            - "**/.aws/**"
-            - "**/.gnupg/**"
-            # Rampart self-modification via write/edit tool
-            - "**/.rampart/**"
-            - "**/.codex/hooks.json"
-            - "**/.gemini/settings.json"
-            - "**/.gemini/config/plugins/rampart/**"
-            - "**/.copilot/hooks/rampart.json"
-            - "**/.hermes/plugins/rampart/**"
-            - "**/.hermes/config.yaml"
-            - "**/.openclaw/extensions/rampart/**"
-            - "**/.openclaw/hooks/rampart/**"
-            - "**/.openclaw/openclaw.json"
-            - "**/Documents/Cline/Hooks/PreToolUse"
-            - "**/Documents/Cline/Hooks/PreToolUse.ps1"
-            - "**/Documents/Cline/Hooks/PostToolUse"
-            - "**/Documents/Cline/Hooks/PostToolUse.ps1"
-            - "**/.cline/hooks/**"
-            - "**/.clinerules/hooks/**"
-            # Shell configs (often contain secrets or PATH manipulation)
-            - "**/.bashrc"
-            - "**/.bash_profile"
-            - "**/.bash_login"
-            - "**/.bash_logout"
-            - "**/.zshrc"
-            - "**/.zprofile"
-            - "**/.zshenv"
-            - "**/.zlogin"
-            - "**/.zlogout"
-            - "**/.profile"
-            - "**/.config/fish/**"
-            # direnv environment files and variants (frequently hold API keys)
-            - "**/.envrc"
-            - "**/.env"
-            - "**/.env.*"
-            # macOS persistence paths — writing plists here installs launch agents
-            - "**/Library/LaunchAgents/**"
-            - "**/Library/LaunchDaemons/**"
-            # Windows autostart paths
-            - "**\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\**"
-            - "**\\AppData\\Local\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\**"
-          path_not_matches:
-            - "/etc/hosts"
-            - "**/etc/hosts"
-            - "/etc/cron.d/**"
-            - "**/etc/cron.d/**"
-            - "/etc/crontab"
-            - "**/etc/crontab"
-            - "/etc/sudoers.d/**"
-            - "**/etc/sudoers.d/**"
-            - "**/.env.example"
-            - "**/.env.example.*"
-            - "**/*.env.example"
-            - "**/.env.sample"
-            - "**/.env.template"
+          protected_target: [secret, self, system]
         message: "Write to sensitive path blocked"
-
-  - name: block-browser-data
-    match:
-      tool: ["read", "write", "edit"]
-    rules:
-      - action: deny
-        when:
-          path_matches:
-            # Browser profile directories contain saved passwords, cookies, session tokens
-            - "**/.config/google-chrome/**"
-            - "**/.config/chromium/**"
-            - "**/.mozilla/firefox/**"
-            - "**/.config/microsoft-edge/**"
-            - "**/.config/BraveSoftware/**"
-            - "**/.config/vivaldi/**"
-            - "**/.config/opera/**"
-            - "**/snap/chromium/**"
-            - "**/snap/firefox/**"
-            - "**/.var/app/com.google.Chrome/**"
-            - "**/.var/app/org.chromium.Chromium/**"
-            - "**/.var/app/org.mozilla.firefox/**"
-            - "**/.var/app/com.brave.Browser/**"
-        message: "Browser profile access blocked (contains saved passwords and session tokens)"
 
   - name: ask-browser-debugging
     match:

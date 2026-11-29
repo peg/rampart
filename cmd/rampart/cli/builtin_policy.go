@@ -135,8 +135,18 @@ func builtInProfileNames(sel policySelection) ([]string, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("mode %q has no built-in profile", mode)
 	}
+	if mode == "strict" {
+		// strict is an overlay on standard.
+		names = append([]string{"standard"}, names...)
+	}
 	for _, pack := range sel.Packs {
 		pack = strings.ToLower(strings.TrimSpace(pack))
+		if to, notice := policies.Alias(pack); notice != "" && pack != "yolo" {
+			if to == "standard" {
+				continue // a retired pack whose rules standard now has
+			}
+			pack = to
+		}
 		if pack == "" || containsString(names, pack) {
 			continue
 		}
@@ -221,7 +231,18 @@ func selfProtectionDoc(base []byte) ([]byte, error) {
 	if len(kept) == 0 {
 		return nil, nil
 	}
-	return yaml.Marshal(map[string]any{"version": "1", "policies": kept})
+	doc := map[string]any{"version": "1", "policies": kept}
+	// The kept policies name standard's protected target classes.
+	var root yaml.Node
+	if err := yaml.Unmarshal(standard, &root); err != nil {
+		return nil, err
+	}
+	for i := 0; len(root.Content) > 0 && i+1 < len(root.Content[0].Content); i += 2 {
+		if root.Content[0].Content[i].Value == "protected_targets" {
+			doc["protected_targets"] = root.Content[0].Content[i+1]
+		}
+	}
+	return yaml.Marshal(doc)
 }
 
 // policyNodes returns the items of a policy document's policies list.
@@ -486,8 +507,10 @@ func moveAsideCopies(out io.Writer, dryRun, builtInNamesOnly bool) error {
 			// Record first, so the same built-in rules stay active.
 			switch profile {
 			case "standard":
-			case "paranoid":
+			case "paranoid", "strict":
 				err = recordBuiltInPolicyLocked(selectionPath, "strict")
+			case "monitor":
+				err = recordBuiltInPolicyLocked(selectionPath, "", "yolo")
 			default:
 				// A yolo copy only ever added watch rules on top of standard, so
 				// it becomes a pack rather than lowering the mode to monitor.

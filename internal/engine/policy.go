@@ -41,6 +41,12 @@ type Config struct {
 	// Policies is the ordered list of policy rules.
 	Policies []Policy `yaml:"policies"`
 
+	// ProtectedTargets names classes of paths (for example secret, self and
+	// system) that rules refer to with protected_target. Files that are loaded
+	// together share one list: a class named in several files has every
+	// group from each of them.
+	ProtectedTargets map[string][]TargetGroup `yaml:"protected_targets,omitempty"`
+
 	// Notify configures webhook notifications for policy decisions.
 	Notify *NotifyConfig `yaml:"notify,omitempty"`
 
@@ -265,6 +271,16 @@ type Condition struct {
 	// PathNotMatches excludes file paths from matching.
 	PathNotMatches []string `yaml:"path_not_matches,omitempty"`
 
+	// ProtectedTarget matches a path in one of the named protected_targets
+	// classes. Like path_matches it applies to the path of a read, write or
+	// edit call; an exec command's paths are checked as reads, and the files
+	// it changes as writes, before its command rules.
+	ProtectedTarget StringOrSlice `yaml:"protected_target,omitempty"`
+
+	// targets are the groups ProtectedTarget names, set when the loaded
+	// configuration is resolved.
+	targets []Condition
+
 	// URLMatches is a list of glob patterns for URLs.
 	URLMatches []string `yaml:"url_matches,omitempty"`
 
@@ -302,6 +318,14 @@ type Condition struct {
 	Default bool `yaml:"default,omitempty"`
 }
 
+// TargetGroup is one group of a protected target class: paths matching any
+// of Paths, unless they match one of Except. Except applies only to this
+// group's Paths.
+type TargetGroup struct {
+	Paths  []string `yaml:"paths"`
+	Except []string `yaml:"except,omitempty"`
+}
+
 // IntRangeCondition matches integer values using gte/lte/eq operators.
 type IntRangeCondition struct {
 	Gte *int `yaml:"gte,omitempty"`
@@ -334,6 +358,7 @@ func (c Condition) IsEmpty() bool {
 		len(c.CommandEnvAssignments) == 0 &&
 		len(c.PathMatches) == 0 &&
 		len(c.PathNotMatches) == 0 &&
+		len(c.ProtectedTarget) == 0 &&
 		len(c.URLMatches) == 0 &&
 		len(c.DomainMatches) == 0 &&
 		len(c.ResponseMatches) == 0 &&
@@ -503,6 +528,21 @@ func (cfg *Config) validate() error {
 	seen := make(map[string]bool)
 	cache := make(map[string]*regexp.Regexp)
 
+	for class, groups := range cfg.ProtectedTargets {
+		for index, g := range groups {
+			if len(g.Paths) == 0 {
+				return fmt.Errorf("engine: protected_targets %s group %d has no paths", class, index)
+			}
+			field := fmt.Sprintf("protected_targets %s group %d", class, index)
+			if err := validateGlobPatterns(field+" paths", g.Paths); err != nil {
+				return err
+			}
+			if err := validateGlobPatterns(field+" except", g.Except); err != nil {
+				return err
+			}
+		}
+	}
+
 	for i, p := range cfg.Policies {
 		if p.Name == "" {
 			return fmt.Errorf("engine: policy at index %d has no name", i)
@@ -543,6 +583,50 @@ func validatePolicy(policy Policy, cache map[string]*regexp.Regexp) error {
 		}
 		if err := validateCallCountCondition(rule.When.CallCount); err != nil {
 			return fmt.Errorf("rule %d: %w", index, err)
+		}
+		// A file loaded later may extend a class, so a grant on one could widen.
+		if action, _ := rule.ParseAction(); action == ActionAllow && len(rule.When.ProtectedTarget) > 0 {
+			return fmt.Errorf("rule %d: protected_target cannot be used with action allow", index)
+		}
+	}
+	return nil
+}
+
+// mergeProtectedTargets adds src's protected target groups to dst's.
+func mergeProtectedTargets(dst *Config, src map[string][]TargetGroup) {
+	if len(src) == 0 {
+		return
+	}
+	merged := make(map[string][]TargetGroup, len(dst.ProtectedTargets)+len(src))
+	for class, groups := range dst.ProtectedTargets {
+		merged[class] = append([]TargetGroup(nil), groups...)
+	}
+	for class, groups := range src {
+		merged[class] = append(merged[class], groups...)
+	}
+	dst.ProtectedTargets = merged
+}
+
+// resolveProtectedTargets points every protected_target condition at the
+// groups of the classes it names. It runs on the fully merged configuration,
+// so a rule may name a class another loaded file defines.
+func (cfg *Config) resolveProtectedTargets() error {
+	for i := range cfg.Policies {
+		for j := range cfg.Policies[i].Rules {
+			when := &cfg.Policies[i].Rules[j].When
+			when.targets = nil
+			if len(when.ProtectedTarget) > 0 {
+				when.targets = []Condition{}
+			}
+			for _, class := range when.ProtectedTarget {
+				groups, ok := cfg.ProtectedTargets[class]
+				if !ok {
+					return fmt.Errorf("engine: policy %q rule %d: unknown protected_target class %q", cfg.Policies[i].Name, j, class)
+				}
+				for _, g := range groups {
+					when.targets = append(when.targets, Condition{PathMatches: g.Paths, PathNotMatches: g.Except})
+				}
+			}
 		}
 	}
 	return nil

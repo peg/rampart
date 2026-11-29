@@ -65,7 +65,7 @@ Rampart sees and evaluates `python3 script.py` — but cannot inspect what
 
 **Mitigations:**
 - **Cooperative shell boundary:** `rampart wrap` covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
-- **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/paranoid policies.
+- **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/strict policies.
 
 **Remaining surface:** Child processes an agent starts are not followed. Programs that use native file I/O without shelling out are not covered.
 
@@ -248,7 +248,7 @@ Project-local `.rampart/policy.yaml` files are loaded automatically when present
 
 ### Platform Notes: macOS
 
-v0.4.4 added 17 macOS-specific built-in policies to the standard and paranoid profiles. These cover:
+v0.4.4 added 17 macOS-specific built-in policies to the standard and strict profiles. These cover:
 
 - **Keychain access** — blocks unauthorized reads from the macOS Keychain (`security` tool abuse)
 - **Gatekeeper bypass** — blocks attempts to disable or circumvent Gatekeeper (`spctl`, `xattr -d com.apple.quarantine`)
@@ -256,7 +256,7 @@ v0.4.4 added 17 macOS-specific built-in policies to the standard and paranoid pr
 - **User management** — blocks `dscl` and `sysadminctl` commands that create or elevate user accounts
 - **AppleScript shell execution** — blocks `osascript -e "do shell script …"` patterns used to run commands via AppleScript
 
-These policies are active automatically when using the standard or paranoid profile on macOS.
+These policies are active automatically when using the standard or strict profile on macOS.
 
 ### Platform Notes: Windows
 
@@ -327,7 +327,7 @@ Rampart protects its own configuration from agent tampering through two layers:
 1. **Exec-level:** The standard policy blocks `rampart allow`, `rampart block`, `rampart init`, and simple shell commands that change a `.rampart` path: output redirections, file utilities such as `rm`, `cp`, `mv`, `ln`, `mkdir`, `truncate` and `chmod`, in-place `sed` and `perl` edits, `dd of=`, `find -delete`, `cd`, `pushd`, `env -C` and `time -o`. This is a deny list over the command text the agent reports. A glob or variable that stands in for the `.rampart` name, and utilities it does not know, are not covered, so it raises the cost of tampering rather than preventing every way to reach the same effect.
 2. **Write/Edit-level:** The standard policy blocks write and edit tool calls targeting `**/.rampart/**`. This stops file tools from overwriting policy files, config, or audit logs; shell writes rely on the exec-level rules above.
 
-Both layers are active by default in the `standard` and `paranoid` profiles. The `yolo` profile disables these protections — it's named that way for a reason.
+Both layers are active by default in the `standard` and `strict` profiles. The `monitor` profile disables these protections.
 
 **Remaining surface:** An agent with exec access could modify Rampart's binary on disk (if file permissions allow), write `.rampart` through a form the deny list does not cover, or stop the `rampart serve` process. Hooks evaluate policy locally, so deny rules still apply without `rampart serve`, but decisions that need its approval queue (`headless_only` asks) are denied while it is unreachable. User separation mitigates these: run `rampart serve` as a different user than the agent.
 

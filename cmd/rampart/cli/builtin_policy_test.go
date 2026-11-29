@@ -239,6 +239,10 @@ func TestHookPolicyStoreLoadsBuiltInPacks(t *testing.T) {
 	if got := evaluateExec(t, load(), "frobnicate --x"); got != engine.ActionDeny {
 		t.Fatalf("unmatched exec in strict mode = %s, want deny", got)
 	}
+	// strict allowlists cat, but standard's credential rules still apply.
+	if got := evaluateExec(t, load(), "cat ~/.aws/credentials"); got != engine.ActionDeny {
+		t.Fatalf("standard rules missing in strict mode: cat ~/.aws/credentials = %s", got)
+	}
 	if entries, _ := os.ReadDir(filepath.Join(home, ".rampart", "policies")); len(entries) > 0 {
 		t.Fatalf("policy files written: %v", entries)
 	}
@@ -429,9 +433,21 @@ func TestMonitorModeKeepsSelfProtection(t *testing.T) {
 	if got := evaluateExec(t, store, "rm -rf /tmp/x"); got == engine.ActionDeny {
 		t.Fatalf("monitor mode denied an ordinary command: %s", got)
 	}
-	for _, command := range []string{"rampart serve --port 1", "echo x > ~/.rampart/policies/x.yaml"} {
+	for _, command := range []string{"rampart serve --port 1", "echo x > ~/.rampart/policies/x.yaml", "rm -f ~/.local/bin/rampart"} {
 		if got := evaluateExec(t, store, command); got != engine.ActionDeny {
 			t.Fatalf("monitor mode: %q = %s, want deny", command, got)
 		}
+	}
+}
+
+// Packs recorded under a retired profile name keep loading: production-guard
+// becomes guard, and the ones standard covers are dropped.
+func TestRetiredPackNamesStillLoad(t *testing.T) {
+	names, err := builtInProfileNames(policySelection{Packs: []string{"research-agent", "mcp-server", "block-prompt-injection", "production-guard", "guard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(names, ",") != "standard,guard" {
+		t.Fatalf("names = %v, want [standard guard]", names)
 	}
 }

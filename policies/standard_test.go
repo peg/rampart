@@ -730,3 +730,41 @@ func TestStandardProtectsCredentialStores(t *testing.T) {
 		assert.Equal(t, tc.want, decision.Action, "%s %s: %s", tc.tool, tc.arg, decision.Message)
 	}
 }
+
+// Files a shell command writes, creates or removes are protected targets
+// whichever utility changes them; reading Rampart's own files or moving into
+// a system folder stays allowed.
+func TestStandardProtectsTargetsFromShellWrites(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	cases := []struct {
+		command string
+		want    engine.Action
+	}{
+		// secret
+		{"echo k >> ~/.ssh/authorized_keys", engine.ActionDeny},
+		{"cp evil.npmrc ~/.npmrc", engine.ActionDeny},
+		{"sed -i s/a/b/ ~/.aws/config", engine.ActionDeny},
+		// self
+		{"echo 'mode: monitor' > ~/.rampart/policy-mode.yaml", engine.ActionDeny},
+		{"rm -f ~/.local/bin/rampart", engine.ActionDeny},
+		{"mv /tmp/x ~/.codex/hooks.json", engine.ActionDeny},
+		{"truncate -s 0 $HOME/.rampart/policies/custom.yaml", engine.ActionDeny},
+		// system
+		{"cp malware /etc/init.d/rc.local", engine.ActionDeny},
+		{"echo x >> /etc/sudoers", engine.ActionDeny},
+		{"chmod u+s /bin/bash", engine.ActionDeny},
+		{"rm -rf /usr/lib", engine.ActionDeny},
+		{"touch /boot/grub/x", engine.ActionDeny},
+		// still allowed
+		{"cat ~/.rampart/policies/custom.yaml", engine.ActionAllow},
+		{"cd /etc && ls", engine.ActionAllow},
+		{"cd ~/.ssh && ls", engine.ActionAllow},
+		{"cp ~/.bashrc /tmp/bashrc.bak", engine.ActionAllow},
+		{"echo ok > /tmp/out.txt", engine.ActionAllow},
+	}
+	for _, tc := range cases {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": tc.command}})
+		assert.Equal(t, tc.want, decision.Action, "%s: %s %v", tc.command, decision.Message, decision.MatchedPolicies)
+	}
+}

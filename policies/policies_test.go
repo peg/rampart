@@ -67,6 +67,22 @@ func layered(t *testing.T, goos string, overlays ...string) *engine.Engine {
 	return eng
 }
 
+func TestRetiredProfileNamesLoadTheirReplacement(t *testing.T) {
+	for old, want := range map[string]string{"yolo": "monitor", "research-agent": "standard", "mcp-server": "standard", "block-prompt-injection": "standard", "production-guard": "guard"} {
+		to, notice := Alias(old)
+		assert.Equal(t, want, to)
+		assert.Contains(t, notice, "deprecated")
+		got, err := ProfileFor(old, "linux")
+		require.NoError(t, err)
+		expected, err := ProfileFor(want, "linux")
+		require.NoError(t, err)
+		assert.Equal(t, expected, got, old)
+	}
+	to, notice := Alias("standard")
+	assert.Equal(t, "standard", to)
+	assert.Empty(t, notice)
+}
+
 // A profile written out on its own decides every corpus case as the loader's
 // standard + overlay does, so it never lacks standard's rules.
 func TestStandaloneOverlayMatchesLayered(t *testing.T) {

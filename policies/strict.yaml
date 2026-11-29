@@ -1,5 +1,10 @@
-# Rampart paranoid profile. Rampart builds it from standard.yaml (minus its
-# catch-all allow) followed by the policies below; anything unmatched is denied.
+# Rampart built-in profile: strict
+#
+# An overlay: Rampart loads it on top of the standard profile. Its
+# default_action deny replaces standard's catch-all allow, so only the
+# allowlists below and standard's own allow rules let a call through, and
+# commands whose effect can't be read from the text ask for approval.
+# The deprecated profile name "paranoid" loads this profile.
 
 version: "1"
 default_action: deny
