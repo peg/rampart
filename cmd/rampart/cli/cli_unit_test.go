@@ -192,7 +192,7 @@ func TestResolveApproval(t *testing.T) {
 		testSetHome(t, t.TempDir()) // Avoid picking up real ~/.rampart/token
 		t.Setenv("RAMPART_TOKEN", "")
 		cmd := testCobraCmd(context.Background())
-		err := resolveApproval(cmd, "http://localhost", "", "abc12345678", true)
+		err := resolveApproval(cmd, "http://localhost", "", []string{"abc12345678"}, true)
 		if err == nil || !strings.Contains(err.Error(), "token required") {
 			t.Fatalf("expected token error, got: %v", err)
 		}
@@ -200,6 +200,10 @@ func TestResolveApproval(t *testing.T) {
 
 	t.Run("success approved", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				json.NewEncoder(w).Encode(map[string]any{"approvals": []map[string]any{{"id": "abc12345678"}}})
+				return
+			}
 			if r.Method != http.MethodPost {
 				t.Errorf("expected POST, got %s", r.Method)
 			}
@@ -215,7 +219,7 @@ func TestResolveApproval(t *testing.T) {
 		defer srv.Close()
 
 		cmd := testCobraCmd(context.Background())
-		err := resolveApproval(cmd, srv.URL, "testtoken", "abc12345678", true)
+		err := resolveApproval(cmd, srv.URL, "testtoken", []string{"abc12345678"}, true)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -223,13 +227,17 @@ func TestResolveApproval(t *testing.T) {
 
 	t.Run("server error", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				json.NewEncoder(w).Encode(map[string]any{"approvals": []map[string]any{{"id": "abc12345678"}}})
+				return
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			fmt.Fprint(w, "internal error")
 		}))
 		defer srv.Close()
 
 		cmd := testCobraCmd(context.Background())
-		err := resolveApproval(cmd, srv.URL, "testtoken", "abc12345678", false)
+		err := resolveApproval(cmd, srv.URL, "testtoken", []string{"abc12345678"}, false)
 		if err == nil || !strings.Contains(err.Error(), "500") {
 			t.Fatalf("expected 500 error, got: %v", err)
 		}

@@ -212,7 +212,7 @@ func newBenchCmd(_ *rootOptions) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&policyPath, "policy", "~/.rampart/policies/standard.yaml", "Path to policy file")
+	cmd.Flags().StringVar(&policyPath, "policy", "", "Path to policy file (default: the policy the hook enforces)")
 	cmd.Flags().StringVar(&corpusPath, "corpus", "bench/corpus.yaml", "Path to benchmark corpus YAML")
 	cmd.Flags().StringVar(&category, "category", "", "Filter to a single corpus category")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output results as JSON")
@@ -227,9 +227,23 @@ func newBenchCmd(_ *rootOptions) *cobra.Command {
 }
 
 func runBench(opts benchRunOptions) (benchSummary, error) {
-	policyPath, err := expandBenchPath(opts.PolicyPath)
-	if err != nil {
-		return benchSummary{}, err
+	// No --policy: score the policy the hook enforces.
+	var store engine.PolicyStore
+	var policyPath string
+	if strings.TrimSpace(opts.PolicyPath) == "" {
+		hookStore, cleanup, err := effectivePolicyStore(nil, defaultConfigPath)
+		if err != nil {
+			return benchSummary{}, fmt.Errorf("bench: %w", err)
+		}
+		defer cleanup()
+		store, policyPath = hookStore, "hook policy ("+hookStore.Path()+")"
+	} else {
+		var err error
+		policyPath, err = expandBenchPath(opts.PolicyPath)
+		if err != nil {
+			return benchSummary{}, err
+		}
+		store = engine.NewFileStore(policyPath)
 	}
 
 	osFilter, err := normalizeBenchOS(opts.OSFilter)
@@ -244,7 +258,6 @@ func runBench(opts benchRunOptions) (benchSummary, error) {
 		return benchSummary{}, fmt.Errorf("bench: --min-coverage must be between 0 and 100")
 	}
 
-	store := engine.NewFileStore(policyPath)
 	eng, err := engine.New(store, nil)
 	if err != nil {
 		return benchSummary{}, fmt.Errorf("bench: load policy: %w", err)

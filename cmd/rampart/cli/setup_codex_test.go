@@ -29,6 +29,9 @@ func TestSetupCodexInstallsNativeHooksWithoutCodexOrPreload(t *testing.T) {
 	settings := testReadJSONMap(t, filepath.Join(home, ".codex", "hooks.json"))
 	assertRampartCodexHook(t, settings, "PreToolUse")
 	assertRampartCodexHook(t, settings, "PostToolUse")
+	if !strings.Contains(fmt.Sprint(settings["hooks"]), "run `rampart approve` in another terminal") {
+		t.Fatalf("Codex status message must say how to approve: %v", settings["hooks"])
+	}
 	if !strings.Contains(stdout.String(), "type `/hooks`, and trust the Rampart hooks") {
 		t.Fatalf("setup output must explain Codex hook trust:\n%s", stdout.String())
 	}

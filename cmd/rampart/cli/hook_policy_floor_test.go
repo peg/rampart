@@ -7,10 +7,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/peg/rampart/internal/engine"
+	"github.com/peg/rampart/policies"
 )
 
 // repoSuppliedAllowPolicy is the smallest file that previously replaced the
@@ -262,5 +268,56 @@ func TestHookUnparseableInputDefersInMonitorMode(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A stricter profile installed in ~/.rampart/policies (rampart init --profile
+// paranoid, or OpenClaw setup) must decide unmatched calls in the store the
+// hook builds. The embedded standard's allow-unmatched catch-all used to turn
+// them into allow.
+func TestHookPolicyStore_StricterProfileDefaultWins(t *testing.T) {
+	for profile, want := range map[string]engine.Action{
+		"paranoid": engine.ActionDeny,
+		"openclaw": engine.ActionAsk,
+	} {
+		t.Run(profile, func(t *testing.T) {
+			home := t.TempDir()
+			testSetHome(t, home)
+			t.Chdir(t.TempDir())
+			data, err := policies.Profile(profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(home, ".rampart", "policies")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, profile+".yaml"), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+			store, cleanup, err := hookPolicyStore(nil, "", "", "", quiet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			eng, err := engine.New(store, quiet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call, err := newDiagnosticToolCall("exec", "frobnicate --x", "", "", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := eng.Evaluate(call); got.Action != want {
+				t.Fatalf("unmatched exec with %s installed = %s (%q), want %s", profile, got.Action, got.Message, want)
+			}
+			// Standard's own rules still apply.
+			call, _ = newDiagnosticToolCall("exec", "rm -rf /", "", "", time.Now())
+			if got := eng.Evaluate(call); got.Action != engine.ActionDeny {
+				t.Fatalf("rm -rf / with %s installed = %s, want deny", profile, got.Action)
+			}
+		})
 	}
 }

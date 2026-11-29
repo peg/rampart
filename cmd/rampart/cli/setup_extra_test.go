@@ -551,6 +551,24 @@ func TestInstallPolicy(t *testing.T) {
 	}
 }
 
+func TestInstallPolicyCustomTemplateDescribesEvaluation(t *testing.T) {
+	dir := t.TempDir()
+	if err := installPolicy(&bytes.Buffer{}, dir, "standard"); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, ".rampart", "policies", "custom.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(content)
+	if strings.Contains(text, "first-match-wins") || strings.Contains(text, "take effect first") {
+		t.Fatalf("custom.yaml template misdescribes cross-policy evaluation:\n%s", text)
+	}
+	if !strings.Contains(text, "deny > ask > watch > allow") {
+		t.Fatalf("custom.yaml template should state cross-policy precedence:\n%s", text)
+	}
+}
+
 func TestInstallOpenClawPolicyVersionStamped(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
