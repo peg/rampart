@@ -51,7 +51,7 @@ func printStatusHints(w io.Writer, serverRunning bool, protected []string, allow
 
 	case !serverRunning && isHookBasedOnly(protected):
 		// Hook-based agents don't need serve for basic allow/deny
-		fmt.Fprintln(w, "\n→ Hooks configured. Optional: rampart serve   (for dashboard + approvals)")
+		fmt.Fprintln(w, "\n→ Hooks configured. Optional: rampart serve   (for approvals)")
 
 	case !serverRunning:
 		// LD_PRELOAD/shim agents need serve running

@@ -44,7 +44,7 @@ task, subagent, messaging, and permission tools into its policy classes.
 | Unknown future tool | `deny` until Rampart maps its policy surface |
 
 Local allow/deny evaluation does not require `rampart serve`. The service is
-still useful for the dashboard and broader behavioral verification.
+still useful for the approvals page and broader behavioral verification.
 
 ## Honest boundary
 

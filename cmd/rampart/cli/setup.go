@@ -457,18 +457,6 @@ Use --remove to uninstall the Rampart hooks from Claude Code settings.`,
 			fmt.Fprintln(cmd.OutOrStdout(), "  Run 'claude' normally — no wrapper needed.")
 			fmt.Fprintln(cmd.OutOrStdout(), "")
 
-			// Tell the user whether dashboard auth is wired up.
-			if tok, _ := readPersistedToken(); tok != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "  Dashboard: token auto-detected from ~/.rampart/token ✓")
-				fmt.Fprintln(cmd.OutOrStdout(), "  Events will appear in the dashboard automatically.")
-			} else if os.Getenv("RAMPART_TOKEN") != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "  Dashboard: token detected from RAMPART_TOKEN env ✓")
-				fmt.Fprintln(cmd.OutOrStdout(), "  Events will appear in the dashboard automatically.")
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "  Dashboard: no token found — running in local-only mode.")
-				fmt.Fprintln(cmd.OutOrStdout(), "  Run 'rampart serve install' first to enable the dashboard.")
-			}
-
 			fmt.Fprintln(cmd.OutOrStdout(), "Tip: export RAMPART_SESSION=my-project in your shell profile to tag audit events with a project name.")
 
 			// Check if rampart is in system PATH.

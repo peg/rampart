@@ -40,9 +40,8 @@ Claude does not emit to hooks.
 ## Optional: Policy Server
 
 Run `rampart serve` if you want:
-- **Live dashboard** — `rampart watch` shows real-time decisions
 - **External/headless approval flow** — Claude's native `ask` prompt itself does not require serve
-- **Centralized audit** — stream events to the dashboard
+- **Approvals page** — approve or deny pending requests in a browser
 
 ```powershell
 rampart serve
@@ -199,4 +198,4 @@ irm https://rampart.sh/install.ps1 | iex
 
 - [Customizing Policy](customizing-policy.md) — customize what's allowed
 - [Native Ask Prompt](native-ask.md) — inline approval dialogs for sensitive commands
-- [Live Dashboard](../getting-started/how-it-works.md) — monitor in real-time with `rampart watch`
+- [Live Monitoring](../getting-started/how-it-works.md) — monitor in real-time with `rampart watch`

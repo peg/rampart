@@ -92,11 +92,9 @@ and whether it can resume a held call:
 - Cline refuses asks because it has no connected resolver. Starting `serve`
   alone does not add one.
 
-For Rampart-owned pending requests, open the dashboard at
-`http://localhost:9090/dashboard/`, or run `rampart pending --details`, followed
-by `rampart approve <id>` or `rampart deny <id>`. **Approve Pending** resolves
-only the reviewed calls. **Allow Future** separately grants temporary authority
-for the exact displayed run and credential owner.
+For Rampart-owned pending requests, open the approvals URL that `rampart serve`
+prints, or run `rampart pending --details`, followed by `rampart approve <id>`
+or `rampart deny <id>`. See [Approvals](../features/approvals.md).
 
 See [approval paths and limits](support-matrix.md#approval-paths-and-limits)
 for the complete integration table.

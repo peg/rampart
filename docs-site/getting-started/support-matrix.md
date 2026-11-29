@@ -56,7 +56,7 @@ release. These static checks do not establish host interception.
       <td data-label="Surface"><strong>Claude Code</strong></td>
       <td data-label="Best path">Native hooks<br><code>rampart setup claude-code</code></td>
       <td data-label="Bare protect">Yes</td>
-      <td data-label="rampart serve">Not required for local enforcement;<br>yes for dashboard/headless approval flows</td>
+      <td data-label="rampart serve">Not required for local enforcement;<br>yes for headless approval flows</td>
       <td data-label="Approval UX" data-approval="native">Claude native approval prompt</td>
       <td data-label="Support tier"><strong>Supported</strong><br>installed-hook and adapter verification</td>
     </tr>
@@ -234,7 +234,7 @@ has a working approval UI. Use the owner for the configured path:
 | --- | --- | --- |
 | OpenClaw native plugin | OpenClaw's native approval UI | Allow one call or deny. Complete redacted review must fit the host's limit; otherwise the plugin blocks. These requests are not duplicated in `rampart pending`. |
 | Other native approval integrations | The host's UI, where supported | The host owns delivery and resume. Consult the integration's limits; Hermes remains experimental. |
-| Rampart external queue, including Codex, Gemini and Cursor hooks and standalone `rampart mcp` | Rampart dashboard or `rampart pending --details`, then `rampart approve <id>` / `rampart deny <id>` | The waiting integration handles the result. An unavailable resolver cannot authorize the action. Gemini remains experimental. The MCP client's own request timeout can end the wait first. |
+| Rampart external queue, including Codex, Gemini and Cursor hooks and standalone `rampart mcp` | Rampart approvals page or `rampart pending --details`, then `rampart approve <id>` / `rampart deny <id>` | The waiting integration handles the result. An unavailable resolver cannot authorize the action. Gemini remains experimental. The MCP client's own request timeout can end the wait first. |
 | Cline and OpenCode | No connected approval resolver | `ask` cancels or refuses the call. Starting `rampart serve` alone does not add an approval path to these integrations. |
 | Custom HTTP API clients | Rampart's queue or an explicitly configured host owner | The caller implements waiting and execution; an approved API response does not execute a tool. |
 

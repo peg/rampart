@@ -37,7 +37,7 @@ rampart audit stats
 rampart audit search --tool exec --decision deny
 ```
 
-## Live Dashboard
+## Live View
 
 ```bash
 rampart watch
@@ -113,5 +113,5 @@ For stronger guarantees:
 - Forward the JSONL audit log with any log shipper to a separately controlled
   collector with suitable retention and access controls. The local verifier
   does not retrieve or validate remote evidence.
-- Use [webhook notifications](webhooks.md) for selected alerts to an external
+- Use [webhook notifications](approvals.md#notifications) for selected alerts to an external
   system, rather than as a complete copy of the audit trail.

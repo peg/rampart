@@ -185,7 +185,7 @@ engine and linter. Replace it with `action: ask` before using an old policy with
 a current release. Native and external approval paths have different owners;
 see [approval paths and limits](support-matrix.md#approval-paths-and-limits).
 `ask.audit: true` adds best-effort native review mirroring; it does not make the
-dashboard another native approval owner. `ask.headless_only: true` selects the
+approvals page another native approval owner. `ask.headless_only: true` selects the
 service-backed blocking path for the Claude hook; use `deny` when an unattended
 job must not wait for review.
 

@@ -106,9 +106,9 @@ context. [Learn more →](reference/owasp-mapping.md#response-scanning-asi06)
 
     ---
 
-    Webhook notifications to Discord, Slack, or any webhook when something gets blocked.
+    One webhook URL for Slack, Discord, Mattermost or anything else, with a link to approve from your phone.
 
-    [:octicons-arrow-right-24: Learn more](features/webhooks.md)
+    [:octicons-arrow-right-24: Learn more](features/approvals.md)
 
 -   :material-connection:{ .lg .middle } **Integration Boundaries**
 
@@ -156,7 +156,7 @@ latency varies by machine and policy set.
 Yes — a webpage or MCP tool response can contain instructions that try to override an agent's behavior. Rampart's `watch-prompt-injection` policy checks tool responses for high-confidence patterns and blocks matching responses where the host's post-tool hook can block them. [Learn more →](guides/prompt-injection.md)
 
 **Does Rampart send my commands to any external server?**  
-Core Rampart policy evaluation, audit logging, and the dashboard are local.
+Core Rampart policy evaluation, audit logging, and the approvals page are local.
 Optional notification/webhook features send the
 configured request data to their configured providers. The agent itself may
 also use remote model and tool services independently of Rampart.

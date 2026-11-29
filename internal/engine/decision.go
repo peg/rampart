@@ -39,8 +39,8 @@ const (
 	// ActionDeny blocks the tool call. The agent receives an error.
 	ActionDeny
 
-	// ActionWatch permits the tool call but surfaces it prominently in the
-	// dashboard Active tab. Use for "allow but I want to see this" behavior.
+	// ActionWatch permits the tool call but flags it in the audit
+	// trail and `rampart watch`. Use for "allow but I want to see this" behavior.
 	// Previously named ActionWatch — "log" was misleading since all actions are logged.
 	// The string "log" in policy YAML still works but emits a deprecation lint warning.
 	ActionWatch

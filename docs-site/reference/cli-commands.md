@@ -308,7 +308,7 @@ rampart serve --public-url https://box.tailnet.ts.net  # Reached via tailscale s
 
 `--addr` takes a bare IP address (e.g. `127.0.0.1`, `0.0.0.0`, `::1`). Defaults to `127.0.0.1` (localhost only) — use `--addr 0.0.0.0` to listen on all interfaces. `--audit-dir` sets the directory for audit log output (defaults to `~/.rampart/audit/`).
 
-Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address (`--resolve-base-url` is an old alias). `serve` only answers requests whose Host is loopback or the `--public-url` host. The old `--tls-cert`, `--tls-key` and `--tls-auto` flags now exit with an error.
+Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address (`--resolve-base-url` is an old alias). `serve` only answers requests whose Host is loopback or the `--public-url` host. The old `--tls-cert`, `--tls-key` and `--tls-auto` flags now exit with an error. See [Approvals](../features/approvals.md).
 
 #### Diagnostic log retention
 

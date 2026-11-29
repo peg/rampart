@@ -66,7 +66,7 @@ session. `rampart protect` restarts the OpenClaw gateway automatically; restart
 it manually only if you explicitly use `--no-restart`.
 
 **Serve note:** direct native hooks evaluate allow/deny policy locally, but
-dashboard views and external approvals rely on the local service. OpenClaw
+the approvals page and external approvals rely on the local service. OpenClaw
 plugin evaluation and Cursor approval-required actions also require it.
 
 ---
@@ -110,8 +110,8 @@ Tell the user:
 
 - Rampart is installed and running (version from `rampart --version`)
 - Which environment was auto-detected and configured
-- Dashboard URL, when the local service is installed:
-  `http://localhost:9090/dashboard/`
+- Approvals page, when the local service is installed:
+  `http://localhost:9090/approvals`
 - Token location, when the local service is installed: `~/.rampart/token`
   (keep this private)
 
@@ -222,7 +222,7 @@ Then add an allow rule for your specific use case. See [Securing Claude Code](ht
 | `rampart doctor` | Health check — hooks, service, permissions |
 | `rampart status` | Show configured agents, assurance evidence, mode, and today's counts |
 | `rampart watch` | Live feed of tool decisions observed by Rampart |
-| `rampart token` | Print bearer token for the dashboard |
+| `rampart token` | Print the admin bearer token |
 | `rampart policy explain '<command>'` | Trace how a command is evaluated |
 
 Docs: <https://docs.rampart.sh>  

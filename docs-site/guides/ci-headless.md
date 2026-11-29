@@ -63,8 +63,8 @@ policies:
         message: "Deployment requires operator review"
 ```
 
-Run `rampart serve` and have the operator review the complete request in the
-dashboard or with `rampart pending --details`, then use `rampart approve <id>`
+Run `rampart serve` and have the operator review the complete request on the
+approvals page or with `rampart pending --details`, then use `rampart approve <id>`
 or `rampart deny <id>`. Agent credentials should not have approval authority.
 
 This option does not inspect the TTY or detect CI. The hook requires a

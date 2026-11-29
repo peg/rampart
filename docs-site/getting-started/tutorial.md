@@ -118,7 +118,7 @@ Ask for the same shell command once more. It should require fresh review;
 deny it and confirm the marker stays absent. Do not select a persistent host
 permission while checking an individual approval.
 
-Claude owns its native prompt and resume. A dashboard entry mirrored for
+Claude owns its native prompt and resume. An approvals-page entry mirrored for
 `ask.audit` is not another way to resume that native request. Codex and Cursor
 use Rampart's external queue; OpenClaw uses its own native approval UI. Use the
 [approval paths and limits](support-matrix.md#approval-paths-and-limits) for
