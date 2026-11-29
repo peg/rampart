@@ -7,21 +7,170 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- `rampart serve` no longer terminates TLS: `--tls-cert`, `--tls-key` and
+  `--tls-auto` stop it with an error, and `--metrics` is an unknown flag.
+  Remove them from service units, and reach serve from other machines through
+  `tailscale serve` or a tunnel.
+- `rampart serve` answers `421` to any Host other than localhost and the
+  `--public-url` host. If you open serve by a LAN IP or another name, set
+  `--public-url` to that address. `--resolve-base-url` still works as an alias.
+- The dashboard is replaced by the approvals page: `/dashboard` redirects to
+  `/approvals`, and the token goes in the link fragment
+  (`/approvals#token=...`). `?token=` query authentication is removed from
+  every endpoint, so old bookmarks stop working.
+- `notify` webhooks all get one generic JSON payload. Slack, Mattermost and
+  Discord show its `text`/`content` summary; Microsoft Teams webhooks no
+  longer work. `notify.platform` is ignored with a warning.
+- `rampart inventory` is now `rampart status`, and `inventory --json` prints
+  the `rampart.status.v1` schema instead of `rampart.inventory.v1`.
+- `rampart test --json` exits 1 on deny, as text output already did.
+- `rampart approve` with no ID approves the request when exactly one is
+  pending, and lists them and exits 0 when several are. Before, it required
+  an ID. Scripts should pass the ID.
+- The Docker image (`ghcr.io/peg/rampart`) is no longer published.
+- `rampart preload` is removed. Its stub fails closed, so a Codex wrapper
+  written by an older `rampart setup codex` refuses to start Codex: rerun
+  `rampart setup codex`.
+- OpenClaw older than 2026.3.28 lost the gateway bridge and keeps only the
+  exec-only shell shim. Upgrade OpenClaw and run `rampart setup openclaw`.
+  `rampart serve --no-openclaw-bridge` is accepted and does nothing.
+- Project policy files (`rampart.yaml`, `.rampart/policy.yaml`) can only
+  tighten: no decision is looser than the global policy reaches on its own,
+  including through `protected_targets`.
+- A file in `~/.rampart/policies/` with `default_action: deny` or `ask` now
+  decides calls no rule matches. Before, the standard profile's catch-all
+  allow let them through.
+- Profiles are renamed: `paranoid` is `strict`, `yolo` is `monitor`,
+  `production-guard` is `guard`, and `research-agent`, `mcp-server` and
+  `block-prompt-injection` load `standard`. The old names still work with a
+  deprecation notice and will be removed in the next release.
+- Built-in profiles load from the binary. Unedited copies that older releases
+  wrote to `~/.rampart/policies/` move to `~/.rampart/policies/.old/`, and a
+  policy in your own files that reuses a built-in policy name is ignored with
+  a warning; rename it to keep its rules.
+- Downgrading to an older release loses packs and strict mode: older
+  releases do not read `~/.rampart/policy-mode.yaml`. Move the copies back
+  from `~/.rampart/policies/.old/` or rerun `rampart init --profile <name>`.
+- Shell commands that write credential, Rampart or system files are denied,
+  in monitor mode too: `echo >> ~/.bashrc`, `cp x /etc/hosts`,
+  `sed -i ... ~/.aws/config`.
+- `rampart launch claude` on Linux needs `bubblewrap` and `socat` for Claude
+  Code's sandbox; install them or pass `--no-sandbox`.
+
 ### Added
 
 - `rampart launch --base-url <url>` starts Claude Code or Codex against any
   local model server, such as llama.cpp's `llama-server` or LM Studio, after
   the same fail-closed verification. Before, launch needed Ollama, or
   `codex --oss` for Codex.
+- `rampart launch` turns on the agent's own sandbox as a second wall: Claude
+  Code's Bash sandbox (macOS, Linux, WSL2) with credential and browser folders
+  unreadable, and Codex's `workspace-write` sandbox. Your own sandbox flags
+  after `--` win; `--no-sandbox` skips it.
+- Packs: `rampart policy add <pack>` and `rampart policy remove <pack>` layer
+  the built-in `aws-cli`, `docker`, `kubernetes`, `node-python` or
+  `terraform` rules on any mode. `rampart policy list` and `policy show`
+  include them. They replace the files in `policies/community/`.
+- A `protected_targets` policy key with `secret`, `self` and `system`
+  classes, and a `protected_target:` rule condition. Every path a shell
+  command reads or writes is checked against them, whichever program it uses.
+  User and project files can add paths to a class.
+- An approvals page at `/` and `/approvals` with approve, deny, always-allow
+  and recent decisions. Signed notification links open a single-use view of
+  one request. `/v1/approvals` entries include `cwd`.
+- `rampart serve install` on Windows installs serve as a per-user logon task.
+- `rampart approve --list` and `--details`. `approve` and `deny` accept the
+  short ID prefix the list prints.
+- `install.ps1` takes `-Version` or `RAMPART_VERSION`.
 
-### Performance
+### Changed
 
-- The hook reads the repository root and branch from `.git` instead of
-  starting `git` on every tool call. A hook call on Linux dropped from about
-  29 ms to 21 ms; process starts cost more on Windows.
+- `rampart launch` checks the model server's `/v1/models` before setting up
+  hooks and fails in one line when nothing answers there, and warns when
+  `--model` is not in the list. A missing Codex hook trust record prints the
+  steps to trust it in Codex; `rampart protect codex` prints them too.
+- The `strict` profile (formerly `paranoid`) is every standard rule for the
+  host OS plus dev-tool allowlists, denies anything else, and asks before
+  code whose effect can't be read from the command (`python -c`, `node -e`,
+  `eval`, `base64 -d`, `-EncodedCommand`, `Add-Type`). Before, paranoid was a
+  separate, shorter rule set. The `monitor` profile (formerly `yolo`) keeps
+  Rampart's self-protection.
+- Built-in profiles load from the binary and are never copied to
+  `~/.rampart/policies/`, so they can't go stale; that folder holds only your
+  files. A typo in `policy-mode.yaml` fails closed and names the file.
+- Across policy files the strictest `default_action` decides unmatched calls.
+- Commands merged; the old names stay as hidden aliases: `audit` is `log`
+  (`log --follow`, `log <term>`, `log verify`), `policy lint <file>` is
+  `policy check <file>`, `pending` is `approve --list`, `upgrade` is
+  `version`, and `rampart token` is hidden. `--api` is `--serve-url` and
+  `--force` on `rules remove`, `rules reset` and `token rotate` is `--yes`.
+- `rampart protect` prints one line per agent, the policy path, serve status
+  and the next step. `rampart doctor` stops with "run rampart protect" on a
+  machine that isn't set up. Root help and the installers lead with
+  `rampart protect` and `rampart launch`.
+- Hook failure messages point to `rampart log` instead of `rampart watch`.
+- `rampart setup openclaw --no-preload` now means `--patch-tools`.
+- The Read, Grep and Glob tools are denied on `.env` files in the standard
+  profile (they were only logged). `.env.example`, `.env.sample` and
+  `.env.template` stay readable.
+- Windows-only rules moved from `standard.yaml` to `policies/windows.yaml`
+  and macOS-only rules to `policies/macos.yaml`. The standard profile adds
+  them on their OS (Windows rules also under WSL), so macOS and Linux no
+  longer load Windows patterns.
+- A recursive `grep` without `--include` is denied in the standard, OpenClaw
+  and Guard profiles, because it reads `.env` files under its root. Use `rg`,
+  which skips hidden files, or `grep -r --include=<glob>`.
+
+### Removed
+
+- `rampart watch` (its stub points to `rampart log --follow` and
+  `rampart approve`), `audit stats`, `audit replay`, and the `audit search`
+  filters.
+- `rampart report` and `report export`, `rampart bench`, `rampart convert`,
+  `rampart policy generate`, `rampart init --from-audit` and `--detect`, and
+  the interactive `rampart setup` wizard (bare `rampart setup` points to
+  `rampart protect`).
+- `rampart serve --metrics` and the Prometheus `/metrics` endpoint.
+- Rampart-managed TLS in `rampart serve` (`--tls-cert`, `--tls-key`,
+  `--tls-auto`).
+- Server APIs only the old dashboard used: `/v1/events/stream`,
+  `/v1/audit/dates`, `/v1/audit/export`, `/v1/audit/stats`,
+  `/v1/rules/auto-allowed` and `POST /v1/test`.
+- The Slack, Discord, Teams and OpenClaw notifiers.
+- `rampart preload` and the LD_PRELOAD library, the legacy OpenClaw gateway
+  bridge, the Docker image and `docker-compose.example.yml`.
+- The `pkg/sdk` Go package and the hidden `openclaw sync`, `quickstart` and
+  `mcp scan` stubs.
 
 ### Fixed
 
+- Shell commands that name browser profiles, OS credential stores, keyrings
+  or password-manager files are denied whatever program reads them (`type`,
+  `copy`, `sqlite3`, `Get-Content`, `security find-generic-password`, `git
+  credential fill`, `docker-credential`, `secret-tool`). `gh auth token`,
+  cloud token prints, `op`, `bw`, `pass` and starting a browser with a
+  debugging port ask first.
+- Every path in a shell command is checked against the read rules, so a
+  reader missing from a command list no longer gets through. Read rules now
+  cover all of `~/.aws`, `~/.azure` and gcloud, shell history and
+  `/proc/*/environ`.
+- A file name split across a shell variable (`A=.; cat ${A}env`) or built with
+  `$(printf ...)` is judged after expansion, and PowerShell values such as
+  `-ErrorAction Stop` are no longer taken as delete targets.
+- `rampart policy explain` and `policy check` judge with the policy the hook
+  enforces, and `policy explain` no longer fails with "no config found" on a
+  fresh install.
+- `rampart init --dry-run` writes nothing.
+- `rampart test` and `rampart log` honour `NO_COLOR` and print no colors to
+  pipes.
+- The `rampart serve install` launchd plist starts with a valid XML
+  declaration, and errors from failed `launchctl` or `schtasks` runs are
+  printed.
+- The canary message no longer reads "Rampart: Rampart canary", the
+  `custom.yaml` template describes rule evaluation correctly, and the
+  missing-token error of `rampart approve` is no longer garbled by redaction.
 - A policy pattern that starts with `*` now matches only names that end
   with its last literal part, as globs do. `* .env` matched any command
   containing ` .env`, so `cat .environment` and `git commit -m 'add
@@ -56,7 +205,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deny rules now also catch a file reached through a shell glob or brace
   (`cat .en?`, `cat .{env,x}`) and recursive search that would read it
   (`grep -r`, `rgrep`, `rg --hidden` or `-uu`).
-
 - Windows recursive deletes in their native spellings are judged like
   `rm -rf` of the same folder: `Remove-Item -Recurse C:\`, `rm -r -fo`,
   `rd /s`, `del /s /q D:\*`, Git Bash `rm -rf /c/`, `format C:`, and a
@@ -90,18 +238,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already exist. After `rampart setup claude-code`, launch refused to start
   because its exfiltration check failed under the standard policy.
 
-### Changed
+### Performance
 
-- The Read, Grep and Glob tools are denied on `.env` files in the standard
-  profile (they were only logged). `.env.example`, `.env.sample` and
-  `.env.template` stay readable.
-- Windows-only rules moved from `standard.yaml` to `policies/windows.yaml`
-  and macOS-only rules to `policies/macos.yaml`. The standard profile adds
-  them on their OS (Windows rules also under WSL), so macOS and Linux no
-  longer load Windows patterns.
-- A recursive `grep` without `--include` is denied in the standard, OpenClaw
-  and Guard profiles, because it reads `.env` files under its root. Use `rg`,
-  which skips hidden files, or `grep -r --include=<glob>`.
+- The hook reads the repository root and branch from `.git` instead of
+  starting `git` on every tool call. A hook call on Linux dropped from about
+  29 ms to 21 ms; process starts cost more on Windows.
 
 ## [1.12.0] - 2026-11-27
 
