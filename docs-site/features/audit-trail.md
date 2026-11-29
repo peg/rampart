@@ -109,7 +109,7 @@ integrity check.
 
 For stronger guarantees:
 
-- For centralized HTTP/SDK deployments, run `rampart serve` as a [separate user](../deployment/user-separation.md) so the agent cannot access service-owned audit files; native hooks need an external sink for an independent trust boundary
+- For centralized HTTP/SDK deployments, run `rampart serve` as a separate user so the agent cannot access service-owned audit files; native hooks need an external sink for an independent trust boundary
 - Forward the JSONL audit log with any log shipper to a separately controlled
   collector with suitable retention and access controls. The local verifier
   does not retrieve or validate remote evidence.

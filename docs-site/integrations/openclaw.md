@@ -243,8 +243,8 @@ Use `rampart doctor` for the broader installation health report. Expected output
 ✓ Approval path: native OpenClaw UI active
 ```
 
-See the [support matrix](../getting-started/support-matrix.md#degraded-behavior-notes)
-for service failure defaults and the limits of each verification level.
+When the Rampart service is unavailable, managed OpenClaw protection blocks
+tool calls (its `failOpenTools` list is empty).
 
 Or check plugin status directly:
 
