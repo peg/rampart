@@ -146,6 +146,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Shell commands nested in `if`, `elif`, `while`, `until`, `!`, function
+  bodies or later `case` arms are checked like top-level ones. A loop such as
+  `for f in ~/*; do if ! rm -rf -- "$f"; then :; fi; done` was allowed and
+  could delete the home directory; it is now denied. A file downloaded and
+  run inside a loop or conditional is denied as it is at top level.
+- Writes that grant privilege or start code at login are denied whether they
+  come from the write tool, a shell command or PowerShell: `/etc/sudoers.d`,
+  `/etc/cron.d`, `/etc/crontab`, `crontab <file>`, `/proc/sys`,
+  `/var/spool/cron`, systemd user units, `~/.config/autostart`,
+  `authorized_keys`, PowerShell profiles and the Startup folder. Before,
+  `echo ... > /etc/sudoers.d/x`, `tee -a /etc/cron.d/x` and `Add-Content`
+  to `authorized_keys` got through.
+- A shell command that writes a file the write tool would ask about now asks
+  too, instead of being allowed.
+- Under WSL, deny rules match commands in any letter case, as on Windows.
+- Windows: `rampart doctor` no longer warns that audit files are
+  world-readable, status marks print as `[ok]`/`[warn]` on consoles that
+  are not UTF-8, and a stale `Rampart\Serve` scheduled task is replaced
+  without `--force`.
+- Reading an SSH key or other secret gives a credential message instead of
+  the `.env` one.
 - Shell commands that name browser profiles, OS credential stores, keyrings
   or password-manager files are denied whatever program reads them (`type`,
   `copy`, `sqlite3`, `Get-Content`, `security find-generic-password`, `git
