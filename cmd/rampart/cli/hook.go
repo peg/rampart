@@ -2057,7 +2057,7 @@ func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, 
 }
 
 // effectivePolicyStore is hookPolicyStore for commands that report on policy
-// instead of enforcing it (policy explain, policy check, bench), so they show
+// instead of enforcing it (policy explain, policy check), so they show
 // the decisions the hook makes. A policy file named explicitly must exist; it
 // is not silently replaced by the built-in standard.
 func effectivePolicyStore(cmd *cobra.Command, configPath string) (engine.PolicyStore, func(), error) {

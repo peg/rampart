@@ -22,7 +22,6 @@ Before you open a pull request, also run:
 
 ```bash
 go vet ./...
-make security-assurance
 git diff --check
 ```
 
@@ -90,9 +89,8 @@ Answer these in the pull request:
 
 Describe support conservatively and base it on the agent's current docs or
 source. A working adapter proves Rampart's side, not that the agent loaded it.
-Keep [`assurance/integrations.yaml`](assurance/integrations.yaml), the docs
-page and `rampart verify` in sync. Compatibility checks must not need
-credentials.
+Keep the integration driver, the docs page and `rampart verify` in sync.
+Compatibility checks must not need credentials.
 
 ## Docs
 
@@ -121,7 +119,6 @@ internal/plugin/   Embedded agent plugins
 pkg/sdk/           Public Go SDK
 policies/          Built-in policy profiles
 docs-site/         User documentation
-assurance/         Integration claims and their evidence
 ```
 
 ## Privacy

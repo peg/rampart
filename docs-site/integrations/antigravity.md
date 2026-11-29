@@ -65,6 +65,3 @@ Linux, macOS, and Windows. Physical Windows host proof is still pending.
 then invokes the real adapter with a non-executing destructive-command payload
 and requires both Antigravity's structured `deny` response and a
 conversation-correlated Rampart audit record.
-
-The public [security assurance manifest](../getting-started/security-assurance.md)
-records the tested adapter boundary and remaining gaps.

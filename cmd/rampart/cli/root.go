@@ -131,7 +131,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	inventoryCmd := newInventoryCmd(opts)
 	tokenCmd := newTokenShowCmd()
 	testCmd := newTestCmd(opts)
-	benchCmd := newBenchCmd(opts)
 	quickstartCmd := newQuickstartCmd()
 	protectCmd := newProtectCmd(opts)
 	verifyCmd := newVerifyCmd()
@@ -153,7 +152,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	policyCmd.GroupID = groupPolicy
 	testCmd.GroupID = groupPolicy
-	benchCmd.GroupID = groupPolicy
 	watchCmd.GroupID = groupPolicy
 	allowCmd.GroupID = groupPolicy
 	blockRuleCmd.GroupID = groupPolicy
@@ -203,7 +201,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(inventoryCmd)
 	cmd.AddCommand(tokenCmd)
 	cmd.AddCommand(testCmd)
-	cmd.AddCommand(benchCmd)
 	cmd.AddCommand(quickstartCmd)
 	cmd.AddCommand(protectCmd)
 	cmd.AddCommand(verifyCmd)

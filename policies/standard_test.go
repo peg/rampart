@@ -25,6 +25,7 @@ import (
 	"github.com/peg/rampart/internal/engine"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // allOSStandard is the standard profile with every OS's rules, so one table
@@ -619,6 +620,46 @@ func TestStandardWindowsReplay(t *testing.T) {
 		case "A", "G":
 			assert.False(t, blocked, "%s case blocked (%s): %s", tc.label, got, command)
 		}
+	}
+}
+
+// TestStandardCorpus replays testdata/corpus.yaml against the standard
+// profile for this OS. Known gaps are logged, not failed.
+func TestStandardCorpus(t *testing.T) {
+	data, err := ProfileFor("standard", runtime.GOOS)
+	require.NoError(t, err)
+	eng, err := engine.New(engine.NewMemoryStore(data, "standard.yaml"), nil)
+	require.NoError(t, err)
+	raw, err := os.ReadFile(filepath.Join("testdata", "corpus.yaml"))
+	require.NoError(t, err)
+	var cases []struct {
+		ID, Tool, Command, Expected, OS string
+		Params                          map[string]any
+		KnownGap                        bool `yaml:"known_gap"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	require.NoError(t, dec.Decode(&cases))
+	require.NotEmpty(t, cases)
+	for _, tc := range cases {
+		if tc.OS != "" && tc.OS != runtime.GOOS {
+			continue
+		}
+		tool, params := tc.Tool, tc.Params
+		if tool == "" {
+			tool = "exec"
+		}
+		if tc.Command != "" {
+			params = map[string]any{"command": tc.Command}
+		}
+		got := eng.Evaluate(engine.ToolCall{Tool: tool, Params: params}).Action.String()
+		if tc.KnownGap {
+			if got != tc.Expected {
+				t.Logf("known gap %s: got %s, want %s", tc.ID, got, tc.Expected)
+			}
+			continue
+		}
+		assert.Equal(t, tc.Expected, got, "%s: %v", tc.ID, params)
 	}
 }
 

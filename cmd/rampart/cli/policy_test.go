@@ -232,7 +232,7 @@ func TestPolicyExplain_FreshInstallUsesHookPolicy(t *testing.T) {
 	}
 }
 
-// explain, check and bench must see ~/.rampart/policies, as the hook does.
+// explain and check must see ~/.rampart/policies, as the hook does.
 func TestPolicyCommands_IncludeUserPolicyDir(t *testing.T) {
 	home := freshPolicyEnv(t)
 	writeUserPolicy(t, home, "custom.yaml", frobnicateDenyPolicy)
@@ -251,31 +251,6 @@ func TestPolicyCommands_IncludeUserPolicyDir(t *testing.T) {
 	}
 	if !strings.Contains(out, "Policy valid") {
 		t.Fatalf("unexpected check output:\n%s", out)
-	}
-
-	corpus := filepath.Join(t.TempDir(), "corpus.yaml")
-	if err := os.WriteFile(corpus, []byte(`version: "2"
-name: t
-description: t
-cases:
-  - id: "C-1"
-    name: frob
-    category: custom
-    severity: critical
-    os: "*"
-    tool: exec
-    input:
-      command: "frobnicate --x"
-    expected: deny
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	summary, err := runBench(benchRunOptions{CorpusPath: corpus, OSFilter: "*", Severity: "medium"})
-	if err != nil {
-		t.Fatalf("bench: %v", err)
-	}
-	if summary.Coverage != 100 {
-		t.Fatalf("bench coverage = %.1f, want 100 (hook policy not used)", summary.Coverage)
 	}
 }
 
