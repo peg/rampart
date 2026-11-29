@@ -763,6 +763,29 @@ policies:
 	}
 }
 
+func TestNotifyPlatformAcceptedButWarnsOnce(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	notifyPlatformWarning = sync.Once{}
+
+	load := func(yaml string) *Config {
+		t.Helper()
+		cfg, err := NewMemoryStore([]byte(yaml), "test").Load()
+		require.NoError(t, err, "notify.platform must stay accepted by the strict decoder")
+		return cfg
+	}
+	load("version: \"1\"\nnotify:\n  url: https://example.invalid/hook\n  on: [deny]\n")
+	require.NotContains(t, logs.String(), "notify.platform", "no warning when platform is unset")
+
+	const withPlatform = "version: \"1\"\nnotify:\n  url: https://example.invalid/hook\n  platform: slack\n  on: [deny]\n"
+	cfg := load(withPlatform)
+	require.Equal(t, "slack", cfg.Notify.Platform)
+	load(withPlatform)
+	require.Equal(t, 1, strings.Count(logs.String(), "notify.platform is deprecated"), logs.String())
+}
+
 func TestValidationResponseWarningRedactsPresentation(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()
