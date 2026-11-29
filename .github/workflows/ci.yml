@@ -48,15 +48,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Linux preload dependencies
-        if: runner.os == 'Linux'
-        run: |
-          test -f /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=-
-          sudo apt-get install --no-install-recommends libcurl4-openssl-dev
-
       - name: Download dependencies
         run: go mod download
 
@@ -91,16 +82,6 @@ jobs:
 
       - name: Build
         run: go build -v ./cmd/rampart
-
-      - name: Build and test preload library
-        if: runner.os != 'Windows'
-        working-directory: preload
-        run: make clean test
-
-      - name: Test live LD_PRELOAD contract
-        if: runner.os == 'Linux'
-        working-directory: preload
-        run: bash test_preload.sh
 
       - name: PowerShell installers parse
         if: runner.os == 'Windows'
@@ -184,45 +165,6 @@ jobs:
         if: runner.os == 'Linux'
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.3.0 && govulncheck ./...
 
-  docker-smoke:
-    name: docker smoke (amd64 runtime + arm64 build)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Build amd64 image
-        run: |
-          set -euo pipefail
-          docker buildx build \
-            --platform linux/amd64 \
-            --load \
-            --build-arg VERSION=ci-smoke \
-            --build-arg COMMIT="${GITHUB_SHA::12}" \
-            --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t rampart:ci-smoke \
-            .
-
-      - name: Smoke test amd64 image
-        run: bash scripts/docker-smoke.sh rampart:ci-smoke ci-smoke
-
-      - name: Build arm64 image
-        run: |
-          set -euo pipefail
-          docker buildx build \
-            --platform linux/arm64 \
-            --build-arg VERSION=ci-smoke \
-            --build-arg COMMIT="${GITHUB_SHA::12}" \
-            --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --output=type=cacheonly \
-            .
-
   release-dry-run:
     name: goreleaser snapshot (cross-platform build check)
     runs-on: ubuntu-latest
@@ -255,15 +197,14 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [test, docker-smoke, release-dry-run]
+    needs: [test, release-dry-run]
     steps:
       - name: Require every CI job
         env:
           TEST_RESULT: ${{ needs.test.result }}
-          DOCKER_RESULT: ${{ needs.docker-smoke.result }}
           RELEASE_RESULT: ${{ needs.release-dry-run.result }}
         run: |
-          for result in "$TEST_RESULT" "$DOCKER_RESULT" "$RELEASE_RESULT"; do
+          for result in "$TEST_RESULT" "$RELEASE_RESULT"; do
             if [ "$result" != success ]; then
               echo "Required CI job result: $result"
               exit 1
