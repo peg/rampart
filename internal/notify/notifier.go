@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -38,15 +39,41 @@ type NotifyEvent struct {
 	ApprovalID string `json:"approval_id,omitempty"` // pending approval ID
 	ExpiresAt  string `json:"expires_at,omitempty"`  // approval expiry timestamp (ISO 8601)
 	ResolveURL string `json:"resolve_url,omitempty"` // direct URL to resolve the approval
+
+	// Text and Content carry the same one-line summary so Slack/Mattermost
+	// ("text") and Discord ("content") incoming webhooks render the event
+	// without per-service payloads. Send fills them in.
+	Text    string `json:"text"`
+	Content string `json:"content"`
 }
 
-func isApprovalAction(action string) bool {
-	return action == "ask" || action == "require_approval"
-}
+// maxSummaryCommand bounds the command in the summary so it stays one line
+// and well under Discord's 2000-character content limit.
+const maxSummaryCommand = 300
 
-// Notifier sends notifications.
-type Notifier interface {
-	Send(event NotifyEvent) error
+// summary returns the one-line text for chat webhooks.
+func summary(event NotifyEvent) string {
+	command := strings.Join(strings.Fields(event.Command), " ")
+	if r := []rune(command); len(r) > maxSummaryCommand {
+		command = string(r[:maxSummaryCommand]) + "..."
+	}
+	var b strings.Builder
+	if event.Action == "ask" {
+		b.WriteString("Rampart: approval needed")
+	} else {
+		fmt.Fprintf(&b, "Rampart %s", event.Action)
+	}
+	fmt.Fprintf(&b, ": %s", event.Tool)
+	if command != "" {
+		fmt.Fprintf(&b, " `%s`", command)
+	}
+	if event.Policy != "" {
+		fmt.Fprintf(&b, " (policy %s)", event.Policy)
+	}
+	if event.ResolveURL != "" {
+		fmt.Fprintf(&b, " - resolve: %s", event.ResolveURL)
+	}
+	return b.String()
 }
 
 // GenericNotifier sends notifications to any webhook URL by POSTing the event as JSON.
@@ -67,17 +94,21 @@ func newNotifyHTTPClient() *http.Client {
 	}
 }
 
-// NewGenericNotifier creates a new generic webhook notifier.
-func NewGenericNotifier(url string) *GenericNotifier {
-	return &GenericNotifier{
-		url:    url,
-		client: newNotifyHTTPClient(),
+// NewGenericNotifier creates a webhook notifier. A positive timeout
+// overrides the default 5s HTTP timeout.
+func NewGenericNotifier(url string, timeout time.Duration) *GenericNotifier {
+	client := newNotifyHTTPClient()
+	if timeout > 0 {
+		client.Timeout = timeout
 	}
+	return &GenericNotifier{url: url, client: client}
 }
 
 // Send posts the event as JSON to the webhook URL.
 func (n *GenericNotifier) Send(event NotifyEvent) error {
 	event = prepareEvent(event)
+	event.Text = summary(event)
+	event.Content = event.Text
 	data, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
