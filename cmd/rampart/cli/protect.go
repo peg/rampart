@@ -174,13 +174,14 @@ func runProtectionPlan(cmd *cobra.Command, rootOpts *rootOptions, drivers []inte
 
 	// Setup and verification details go to a buffer. They are shown only when
 	// a step fails, so a successful run stays a short summary.
-	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	origOut, origErr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	out, errOut := statusWriter(origOut), statusWriter(origErr)
 	var detail bytes.Buffer
 	cmd.SetOut(&detail)
 	cmd.SetErr(&detail)
 	defer func() {
-		cmd.SetOut(out)
-		cmd.SetErr(errOut)
+		cmd.SetOut(origOut)
+		cmd.SetErr(origErr)
 	}()
 	var protectErrors []error
 	fail := func(err error) {

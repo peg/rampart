@@ -97,7 +97,7 @@ func newDoctorCmd() *cobra.Command {
 			if fix {
 				return runDoctorFix(cmd)
 			}
-			return runDoctor(cmd.OutOrStdout(), jsonOut)
+			return runDoctor(statusWriter(cmd.OutOrStdout()), jsonOut)
 		},
 	}
 
