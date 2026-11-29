@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -33,13 +32,6 @@ const (
 	colorYel   = "\033[33m"
 	colorReset = "\033[0m"
 )
-
-type auditStats struct {
-	Total      int
-	ByDecision map[string]int
-	ByTool     map[string]int
-	ByAgent    map[string]int
-}
 
 func readAllAuditEvents(auditDir string) ([]audit.Event, error) {
 	files, err := listAuditFiles(auditDir)
@@ -121,38 +113,6 @@ func fileSize(file string) (int64, error) {
 	return info.Size(), nil
 }
 
-func renderAuditEventLine(event audit.Event, noColor bool) string {
-	timestamp := event.Timestamp.Format("15:04:05")
-	details := extractPrimaryRequestValue(event.Request)
-	decision := strings.ToLower(event.Decision.Action)
-	policy := "-"
-	if len(event.Decision.MatchedPolicies) > 0 {
-		policy = event.Decision.MatchedPolicies[0]
-	}
-
-	icon := "•"
-	action := decision
-	color := ""
-	switch decision {
-	case "allow":
-		icon = "✅"
-		color = colorGreen
-	case "deny":
-		icon = "🔴"
-		action = "DENY"
-		color = colorRed
-	case "watch", "log":
-		icon = "🟡"
-		color = colorYel
-	}
-
-	line := fmt.Sprintf("%s %s %-6s %q %-7s %s", icon, timestamp, event.Tool, details, action, policy)
-	if noColor || color == "" {
-		return line
-	}
-	return color + line + colorReset
-}
-
 func extractPrimaryRequestValue(request map[string]any) string {
 	if request == nil {
 		return ""
@@ -169,133 +129,6 @@ func extractPrimaryRequestValue(request map[string]any) string {
 		}
 	}
 	return ""
-}
-
-func parseSinceDuration(raw string) (time.Duration, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0, nil
-	}
-
-	dayDuration := time.Duration(0)
-	if strings.Contains(raw, "d") {
-		parts := strings.SplitN(raw, "d", 2)
-		if parts[0] == "" {
-			return 0, fmt.Errorf("audit: invalid --since duration %q", raw)
-		}
-		days, err := strconv.Atoi(parts[0])
-		if err != nil {
-			return 0, fmt.Errorf("audit: invalid day value in --since %q", raw)
-		}
-		dayDuration = time.Duration(days) * 24 * time.Hour
-		raw = strings.TrimSpace(parts[1])
-	}
-	if raw == "" {
-		return dayDuration, nil
-	}
-
-	parsed, err := time.ParseDuration(raw)
-	if err != nil {
-		return 0, fmt.Errorf("audit: parse --since duration: %w", err)
-	}
-	return dayDuration + parsed, nil
-}
-
-func filterEventsBySince(events []audit.Event, since string) ([]audit.Event, string, error) {
-	if strings.TrimSpace(since) == "" {
-		return events, "all time", nil
-	}
-
-	duration, err := parseSinceDuration(since)
-	if err != nil {
-		return nil, "", err
-	}
-	if duration <= 0 {
-		return nil, "", fmt.Errorf("audit: --since must be > 0")
-	}
-
-	cutoff := time.Now().UTC().Add(-duration)
-	filtered := make([]audit.Event, 0, len(events))
-	for _, event := range events {
-		if event.Timestamp.After(cutoff) || event.Timestamp.Equal(cutoff) {
-			filtered = append(filtered, event)
-		}
-	}
-	return filtered, "last " + since, nil
-}
-
-func computeAuditStats(events []audit.Event) auditStats {
-	stats := auditStats{
-		Total:      len(events),
-		ByDecision: map[string]int{"allow": 0, "deny": 0, "watch": 0},
-		ByTool:     map[string]int{},
-		ByAgent:    map[string]int{},
-	}
-
-	for _, event := range events {
-		decision := strings.ToLower(event.Decision.Action)
-		stats.ByDecision[decision]++
-		stats.ByTool[event.Tool]++
-		stats.ByAgent[event.Agent]++
-	}
-	return stats
-}
-
-func formatAuditStats(stats auditStats, windowLabel string, noColor bool) string {
-	var b strings.Builder
-
-	title := fmt.Sprintf("Audit Stats (%s)\n", windowLabel)
-	line := strings.Repeat("-", max(22, len(title)-1)) + "\n"
-	_, _ = b.WriteString(title)
-	_, _ = b.WriteString(line)
-	_, _ = b.WriteString(fmt.Sprintf("Total events:  %d\n\n", stats.Total))
-
-	_, _ = b.WriteString("By decision:\n")
-	for _, decision := range []string{"allow", "deny", "watch"} {
-		count := stats.ByDecision[decision]
-		pct := 0.0
-		if stats.Total > 0 {
-			pct = float64(count) * 100 / float64(stats.Total)
-		}
-
-		label := decision
-		if !noColor {
-			switch decision {
-			case "allow":
-				label = colorGreen + decision + colorReset
-			case "deny":
-				label = colorRed + decision + colorReset
-			case "watch", "log":
-				label = colorYel + decision + colorReset
-			}
-		}
-		_, _ = b.WriteString(fmt.Sprintf("  %-7s %4d (%.1f%%)\n", label, count, pct))
-	}
-
-	_, _ = b.WriteString("\nBy tool:\n")
-	for _, key := range sortedMapKeys(stats.ByTool) {
-		_, _ = b.WriteString(fmt.Sprintf("  %-8s %d\n", key, stats.ByTool[key]))
-	}
-
-	_, _ = b.WriteString("\nBy agent:\n")
-	for _, key := range sortedMapKeys(stats.ByAgent) {
-		_, _ = b.WriteString(fmt.Sprintf("  %-8s %d\n", key, stats.ByAgent[key]))
-	}
-
-	return b.String()
-}
-
-func matchesAuditFilters(event audit.Event, tool, agent, decision string) bool {
-	if tool != "" && !strings.EqualFold(event.Tool, tool) {
-		return false
-	}
-	if agent != "" && !strings.EqualFold(event.Agent, agent) {
-		return false
-	}
-	if decision != "" && !strings.EqualFold(event.Decision.Action, decision) {
-		return false
-	}
-	return true
 }
 
 func eventMatchesQuery(event audit.Event, query string) bool {
@@ -406,13 +239,4 @@ func listAnchorFiles(auditDir string) ([]string, error) {
 	}
 	sort.Strings(files)
 	return files, nil
-}
-
-func sortedMapKeys[V any](data map[string]V) []string {
-	keys := make([]string, 0, len(data))
-	for key := range data {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }

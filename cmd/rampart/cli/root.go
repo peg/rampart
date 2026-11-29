@@ -172,7 +172,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	wrapCmd.GroupID = groupHooks
 
 	// Group the stragglers so they don't clutter "Additional Commands"
-	auditCmd.GroupID = groupRuntime
 	initCmd.GroupID = groupSetup
 	mcpCmd.GroupID = groupHooks
 

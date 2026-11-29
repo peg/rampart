@@ -560,14 +560,18 @@ Exit code 0 if all tests pass, 1 if any fail. Designed for CI pipelines.
 
 ### `rampart log`
 
-Pretty-print recent audit events.
+Print recent audit events, search them, follow them, or verify the hash chain.
 
 ```bash
 rampart log                   # Last 20 events
 rampart log -n 50             # Last 50
 rampart log --deny            # Only denies
 rampart log --today           # Today only
+rampart log kubectl           # Search every audit file for a term
+rampart log --follow          # Stream new events
 rampart log --json            # Raw JSON output
+rampart log verify            # Check hash chain integrity
+rampart log verify --since 2026-03-20
 ```
 
 ### `rampart watch`
@@ -576,53 +580,6 @@ Live terminal dashboard showing decisions in real time.
 
 ```bash
 rampart watch
-```
-
-## Audit
-
-### `rampart audit tail`
-
-View recent audit events.
-
-```bash
-rampart audit tail                    # Last events
-rampart audit tail --follow           # Stream live
-```
-
-### `rampart audit verify`
-
-Check hash chain integrity.
-
-```bash
-rampart audit verify
-```
-
-### `rampart audit stats`
-
-Show decision breakdown.
-
-```bash
-rampart audit stats
-```
-
-### `rampart audit search`
-
-Query the audit trail.
-
-```bash
-rampart audit search <query>                     # Search events by text
-rampart audit search --tool exec --decision deny # Search with filters
-rampart audit search --agent claude-code "cmd"   # Search by agent
-```
-
-### `rampart audit replay`
-
-Replay audit events with timing.
-
-```bash
-rampart audit replay                  # Replay with original timing
-rampart audit replay --speed 2.0      # Replay at 2x speed  
-rampart audit replay --speed 0        # Replay instantly (no delays)
 ```
 
 ## Policy Customization

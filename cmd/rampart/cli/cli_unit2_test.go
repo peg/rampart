@@ -13,57 +13,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// --- parseSinceDuration (audit_helpers.go) ---
-
-func TestParseSinceDuration(t *testing.T) {
-	tests := []struct {
-		input   string
-		wantErr bool
-		desc    string
-	}{
-		{"", false, "empty"},
-		{"1h", false, "1h"},
-		{"2d", false, "2 days"},
-		{"1d12h", false, "1 day 12 hours"},
-		{"3d", false, "3 days"},
-		{"d", true, "bare d"},
-		{"xd", true, "invalid day value"},
-		{"notaduration", true, "invalid"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.desc, func(t *testing.T) {
-			_, err := parseSinceDuration(tt.input)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("parseSinceDuration(%q) err=%v, wantErr=%v", tt.input, err, tt.wantErr)
-			}
-		})
-	}
-}
-
-// --- matchesAuditFilters (audit_helpers.go) ---
-
-func TestMatchesAuditFilters(t *testing.T) {
-	evt := audit.Event{Tool: "exec", Agent: "claude", Decision: audit.EventDecision{Action: "allow"}}
-	tests := []struct {
-		tool, agent, decision string
-		want                  bool
-	}{
-		{"", "", "", true},
-		{"exec", "", "", true},
-		{"read", "", "", false},
-		{"", "claude", "", true},
-		{"", "other", "", false},
-		{"", "", "allow", true},
-		{"", "", "deny", false},
-		{"exec", "claude", "allow", true},
-	}
-	for _, tt := range tests {
-		if got := matchesAuditFilters(evt, tt.tool, tt.agent, tt.decision); got != tt.want {
-			t.Errorf("matchesAuditFilters(tool=%q,agent=%q,dec=%q) = %v, want %v", tt.tool, tt.agent, tt.decision, got, tt.want)
-		}
-	}
-}
-
 // --- eventMatchesQuery (audit_helpers.go) ---
 
 func TestEventMatchesQuery(t *testing.T) {
@@ -162,31 +111,6 @@ func TestVerifyAnchors_NoAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-}
-
-// --- filterEventsBySince (audit_helpers.go) ---
-
-func TestFilterEventsBySince(t *testing.T) {
-	t.Run("empty since", func(t *testing.T) {
-		events := []audit.Event{{Tool: "exec"}}
-		filtered, label, err := filterEventsBySince(events, "")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if label != "all time" {
-			t.Errorf("expected 'all time', got %q", label)
-		}
-		if len(filtered) != 1 {
-			t.Errorf("expected 1 event, got %d", len(filtered))
-		}
-	})
-
-	t.Run("invalid duration", func(t *testing.T) {
-		_, _, err := filterEventsBySince(nil, "invalid")
-		if err == nil {
-			t.Error("expected error for invalid duration")
-		}
-	})
 }
 
 // --- newPolicyLintCmd (lint.go) via cobra execution ---

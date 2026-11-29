@@ -218,5 +218,5 @@ echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | rampart hook
 ### Check audit log
 
 ```bash
-rampart audit tail
+rampart log
 ```

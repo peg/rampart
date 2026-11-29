@@ -22,19 +22,19 @@ detect that rewrite; hashing alone does not make files immutable.
 
 ```bash
 # Stream events in real time
-rampart audit tail --follow
+rampart log --follow
 
 # Last 50 events
-rampart audit tail
+rampart log -n 50
+
+# Only denies
+rampart log --deny
+
+# Search every audit file for a term
+rampart log kubectl
 
 # Check chain integrity
-rampart audit verify
-
-# Decision breakdown
-rampart audit stats
-
-# Search by tool, agent, decision, or time range
-rampart audit search --tool exec --decision deny
+rampart log verify
 ```
 
 ## Live View
@@ -104,7 +104,7 @@ checkpoint. Verification also cannot establish that every action was logged.
 `rampart serve` verifies the complete chain when it starts. One-shot native
 hooks validate the current checkpoint, file size, and tail record before
 appending; if that checkpoint is missing or stale, they fall back to complete
-recovery. Run `rampart audit verify` whenever you need an explicit full-history
+recovery. Run `rampart log verify` whenever you need an explicit full-history
 integrity check.
 
 For stronger guarantees:
