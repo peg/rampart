@@ -616,13 +616,20 @@ rampart rules reset --yes                      # Skip confirmation
 
 ## Policy Inspection
 
-### `rampart policy check`
+### `rampart policy check [file]`
 
-Validate YAML policy files.
+With no file, load the active policy configuration and report whether it is
+valid. With a file, lint it for errors, warnings, and suggestions: invalid YAML
+syntax, unknown action/condition values (with typo suggestions), rules with no
+conditions, excessive glob depth, common field confusion, shadowed rules, and
+missing `default_action`.
 
 ```bash
 rampart policy check
+rampart policy check ~/.rampart/policies/user-overrides.yaml
 ```
+
+Exit code `1` if errors are found; `0` if only warnings or info.
 
 ### `rampart policy explain`
 
@@ -636,18 +643,7 @@ rampart policy explain --config ~/.rampart/policies/user-overrides.yaml "sudo tr
 
 ## Policy Management
 
-Commands for linting, discovering, and managing policy profiles.
-
-### `rampart policy lint <file>`
-
-Lint a policy YAML file for errors, warnings, and suggestions. Checks for invalid YAML syntax, unknown action/condition values (with typo suggestions), rules with no conditions, excessive glob depth, common field confusion, shadowed rules, and missing `default_action`.
-
-```bash
-rampart policy lint policy.yaml
-rampart policy lint ~/.rampart/policies/user-overrides.yaml
-```
-
-Exit code `1` if errors are found; `0` if only warnings or info.
+Commands for discovering and managing policy profiles.
 
 ### `rampart policy list`
 

@@ -64,15 +64,17 @@ func TestRootHelpLeadsWithLocalModels(t *testing.T) {
 	}
 }
 
-// Merged commands keep their old names working but out of root help.
+// Merged commands keep their old names working but out of help listings.
 func TestMergedCommandsKeepHiddenOldNames(t *testing.T) {
 	for _, tc := range []struct {
-		old  []string
-		want string
+		old    []string
+		want   string
+		parent []string // whose help must not list old[len(parent)]
 	}{
-		{[]string{"audit", "tail"}, "rampart audit tail"},
-		{[]string{"audit", "verify"}, "rampart audit verify"},
-		{[]string{"inventory"}, "rampart status"},
+		{[]string{"audit", "tail"}, "rampart audit tail", nil},
+		{[]string{"audit", "verify"}, "rampart audit verify", nil},
+		{[]string{"inventory"}, "rampart status", nil},
+		{[]string{"policy", "lint"}, "rampart policy check", []string{"policy"}},
 	} {
 		var out bytes.Buffer
 		root := NewRootCmd(context.Background(), &out, &out)
@@ -80,12 +82,12 @@ func TestMergedCommandsKeepHiddenOldNames(t *testing.T) {
 		if err != nil || cmd.CommandPath() != tc.want {
 			t.Errorf("%v resolved to %v (err %v), want %s", tc.old, cmd.CommandPath(), err, tc.want)
 		}
-		root.SetArgs([]string{"--help"})
+		root.SetArgs(append(append([]string{}, tc.parent...), "--help"))
 		if err := root.Execute(); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out.String(), "\n  "+tc.old[0]+" ") {
-			t.Errorf("%s is listed in root help", tc.old[0])
+		if name := tc.old[len(tc.parent)]; strings.Contains(out.String(), "\n  "+name+" ") {
+			t.Errorf("%s is listed in %v help", name, tc.parent)
 		}
 	}
 }

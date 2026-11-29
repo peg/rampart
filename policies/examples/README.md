@@ -21,7 +21,7 @@ $EDITOR ~/.rampart/policies/custom.yaml
 
 # Validate your changes
 rampart test ~/.rampart/policies/custom.yaml
-rampart policy lint ~/.rampart/policies/custom.yaml
+rampart policy check ~/.rampart/policies/custom.yaml
 
 # Apply it
 rampart setup claude-code --config ~/.rampart/policies/custom.yaml

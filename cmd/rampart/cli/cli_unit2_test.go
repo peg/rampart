@@ -113,10 +113,10 @@ func TestVerifyAnchors_NoAnchors(t *testing.T) {
 	}
 }
 
-// --- newPolicyLintCmd (lint.go) via cobra execution ---
+// --- policy check <file> (lint.go) via cobra execution ---
 
-func TestNewPolicyLintCmd_FileNotFound(t *testing.T) {
-	cmd := newPolicyLintCmd()
+func TestPolicyCheckFile_FileNotFound(t *testing.T) {
+	cmd := newPolicyCheckCmd(&rootOptions{})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"/nonexistent/policy.yaml"})
@@ -126,7 +126,7 @@ func TestNewPolicyLintCmd_FileNotFound(t *testing.T) {
 	}
 }
 
-func TestNewPolicyLintCmd_ValidFile(t *testing.T) {
+func TestPolicyCheckFile_ValidFile(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	p := filepath.Join(dir, "policy.yaml")
@@ -145,7 +145,7 @@ policies:
 	}
 
 	var out bytes.Buffer
-	cmd := newPolicyLintCmd()
+	cmd := newPolicyCheckCmd(&rootOptions{})
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{p})
@@ -157,7 +157,7 @@ policies:
 	}
 }
 
-func TestNewPolicyLintCmd_ErrorsReturnExitCode(t *testing.T) {
+func TestPolicyCheckFile_ErrorsReturnExitCode(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "policy.yaml")
 	if err := os.WriteFile(p, []byte(`version: "1"
 default_action: deny
@@ -172,7 +172,7 @@ policies:
 	}
 
 	var out bytes.Buffer
-	cmd := newPolicyLintCmd()
+	cmd := newPolicyCheckCmd(&rootOptions{})
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{p})

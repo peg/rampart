@@ -661,7 +661,7 @@ func doctorPolicies(emit emitFn) int {
 		case lintResult.HasErrors():
 			emit("Policy", "fail",
 				fmt.Sprintf("~/%s (%d policies, %d lint error(s))", rel, count, lintResult.Errors)+
-					hintSep+fmt.Sprintf("rampart policy lint %s", path))
+					hintSep+fmt.Sprintf("rampart policy check %s", path))
 			issues++
 		case isManagedEmptyCustom:
 			emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid placeholder)", rel, count))
