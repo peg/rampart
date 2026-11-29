@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,40 +46,40 @@ func TestProtectionPlanRejectsCustomConfigUntilServiceLifecycleOwnsIt(t *testing
 	if err == nil || !strings.Contains(err.Error(), "custom --config is not supported") {
 		t.Fatalf("error = %v, want fail-closed custom config rejection", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(home, ".rampart", "policies", "guard.yaml")); !os.IsNotExist(statErr) {
-		t.Fatalf("custom config rejection mutated Guard policy: %v", statErr)
+	if _, statErr := os.Stat(filepath.Join(home, ".rampart", "config.yaml")); !os.IsNotExist(statErr) {
+		t.Fatalf("custom config rejection enabled the Guard policy: %v", statErr)
 	}
 }
 
-func TestInstallManagedGuardPolicy(t *testing.T) {
+func TestEnableGuardPackWritesNoBuiltInCopy(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
 
-	path, err := installManagedGuardPolicy()
+	desc, err := enableGuardPack(io.Discard)
 	if err != nil {
-		t.Fatalf("installManagedGuardPolicy: %v", err)
+		t.Fatalf("enableGuardPack: %v", err)
 	}
-	if want := filepath.Join(home, ".rampart", "policies", "guard.yaml"); path != want {
-		t.Fatalf("path = %q, want %q", path, want)
+	if desc != "built-in standard + guard (embedded)" {
+		t.Fatalf("description = %q", desc)
 	}
-	installed, err := os.ReadFile(path)
+	if entries, err := os.ReadDir(filepath.Join(home, ".rampart", "policies")); err == nil && len(entries) > 0 {
+		t.Fatalf("protect wrote policy files: %v", entries)
+	}
+	cfg, err := loadUserConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	embedded, err := policies.Profile("guard")
-	if err != nil {
+	if cfg.Mode != "" || len(cfg.Packs) != 1 || cfg.Packs[0] != "guard" {
+		t.Fatalf("config = %+v, want only the guard pack", cfg)
+	}
+	// Running it again changes nothing.
+	before, _ := os.ReadFile(filepath.Join(home, ".rampart", "config.yaml"))
+	if _, err := enableGuardPack(io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	_, _, installedContent := parseManagedPolicyHeaders(installed)
-	if string(installedContent) != string(embedded) {
-		t.Fatal("installed Guard policy does not match the embedded profile")
-	}
-	if runtime.GOOS != "windows" {
-		if info, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		} else if info.Mode().Perm() != 0o600 {
-			t.Fatalf("mode = %o, want 600", info.Mode().Perm())
-		}
+	after, _ := os.ReadFile(filepath.Join(home, ".rampart", "config.yaml"))
+	if !bytes.Equal(before, after) {
+		t.Fatalf("second run rewrote config.yaml:\n%s\n---\n%s", before, after)
 	}
 }
 
@@ -354,15 +355,18 @@ func TestProtectionPlanConfiguresVerifiesAndRecordsCodex(t *testing.T) {
 	if !codexHooksConfiguredForHome(home) {
 		t.Fatal("canonical protection plan did not install current Codex hooks")
 	}
-	if _, err := os.Stat(filepath.Join(home, ".rampart", "policies", "guard.yaml")); err != nil {
-		t.Fatalf("canonical protection plan did not install the managed Guard policy: %v", err)
+	if got := describeBuiltInPolicy(); got != "built-in standard + guard (embedded)" {
+		t.Fatalf("canonical protection plan did not enable the managed Guard policy: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".rampart", "policies", "guard.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("protect wrote a copy of the built-in Guard profile: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".rampart", "verification", "codex.json")); err != nil {
 		t.Fatalf("canonical protection plan did not record verification: %v", err)
 	}
 	want := strings.Join([]string{
 		"✓ Codex: protected through native hooks (8 checks passed)",
-		"✓ Policy: " + filepath.Join(home, ".rampart", "policies", "guard.yaml"),
+		"✓ Policy: built-in standard + guard (embedded)",
 		"✓ Rampart serve is running at " + server.URL,
 		"",
 		"Next: rampart launch codex --model <model>   (local model; or restart Codex to use the hooks)",

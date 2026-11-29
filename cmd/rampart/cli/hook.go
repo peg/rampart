@@ -2011,8 +2011,8 @@ const defaultConfigPath = "rampart.yaml"
 // baseline.
 var errProjectPolicyUnreadable = errors.New("project policy unreadable")
 
-// hookPolicyStore builds the policy the hook enforces: the built-in standard
-// profile (or an explicit --config) with ~/.rampart/policies, then any
+// hookPolicyStore builds the policy the hook enforces: the built-in policy
+// config.yaml selects (or an explicit --config) with ~/.rampart/policies, then any
 // repository policy layered on top. rampart test uses it too, so a dry run
 // gives the decision the hook would.
 func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, logger *slog.Logger) (engine.PolicyStore, func(), error) {
@@ -2028,9 +2028,16 @@ func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, 
 			}
 		}
 	}
-	var store engine.PolicyStore = engine.NewFileStore(policyPath)
-	if configDir != "" {
+	var store engine.PolicyStore
+	switch {
+	case policyPath == "" && configDir != "":
+		store = engine.NewMixedStore(builtInPolicyStore(logger), configDir, logger)
+	case policyPath == "":
+		store = builtInPolicyStore(logger)
+	case configDir != "":
 		store = engine.NewMultiStore(policyPath, configDir, logger)
+	default:
+		store = engine.NewFileStore(policyPath)
 	}
 	if os.Getenv("RAMPART_NO_PROJECT_POLICY") != "" {
 		return store, cleanup, nil
@@ -2091,12 +2098,8 @@ func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, r
 		return path, "", cleanupPath, nil
 	}
 
-	// Implicit discovery: baseline is always the shipped standard profile.
-	path, cleanupPath, resolveErr := embeddedStandardPolicyFile()
-	if resolveErr != nil {
-		return "", "", nil, fmt.Errorf("hook: %w", resolveErr)
-	}
-
+	// Implicit discovery: the baseline is always the built-in policy, which
+	// an empty policyPath selects.
 	// Only layer a discovered file if it is a regular readable file. A missing
 	// one is the common case and must not fail the hook.
 	if info, statErr := os.Stat(defaultConfigPath); statErr == nil && info.Mode().IsRegular() {
@@ -2107,5 +2110,5 @@ func resolveHookPolicyPath(cmd *cobra.Command, configPath string) (policyPath, r
 		}
 	}
 
-	return path, repoPolicyPath, cleanupPath, nil
+	return "", repoPolicyPath, func() {}, nil
 }

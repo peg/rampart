@@ -413,10 +413,13 @@ func doctorPathHint(goos, exe string) string {
 }
 
 // doctorNotSetUp reports a machine where `rampart protect` has never run: no
-// managed policy files and no agent integration installed.
+// built-in pack enabled, no policy files and no agent integration installed.
 func doctorNotSetUp() bool {
 	home, err := os.UserHomeDir()
 	if err != nil {
+		return false
+	}
+	if cfg, err := loadUserConfig(); err != nil || len(cfg.Packs) > 0 || cfg.Mode != "" {
 		return false
 	}
 	for _, pattern := range []string{"*.yaml", "*.yml"} {
@@ -618,24 +621,27 @@ func doctorPolicies(emit emitFn) int {
 	}
 	policyDir := filepath.Join(home, ".rampart", "policies")
 
-	// The hook and serve always load the built-in standard profile, so policy
-	// files are optional additions.
+	// The hook and serve always load the built-in policy from the binary, so
+	// policy files are optional additions.
+	if desc, err := builtInPolicySummary(); err != nil {
+		emit("Policy", "fail", err.Error())
+		issues++
+	} else {
+		emit("Policy", "ok", desc)
+	}
 	entries, err := os.ReadDir(policyDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		emit("Policy", "ok", "built-in standard profile (no files in "+policyDir+")")
-		return 0
+		return issues
 	}
 	if err != nil {
 		emit("Policy", "fail", fmt.Sprintf("%s (%s)", policyDir, err))
 		return 1
 	}
 
-	found := false
 	for _, e := range entries {
 		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
 			continue
 		}
-		found = true
 		path := filepath.Join(policyDir, e.Name())
 		store := engine.NewFileStore(path)
 		cfg, err := store.Load()
@@ -663,31 +669,20 @@ func doctorPolicies(emit emitFn) int {
 			emit("Policy", "ok",
 				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run lint for details)", rel, count, lintResult.Warnings))
 		default:
-			if builtInProfiles[filepath.Base(path)] {
-				state, stateErr := builtInPolicyState(path)
-				if stateErr != nil {
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid)", rel, count))
-					continue
-				}
-				switch {
-				case state.StaleMessage != "":
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, built-in profile from older Rampart release, %s)", rel, count, state.StaleMessage)+
-						hintSep+"review changes, then run: rampart upgrade --no-binary --dry-run")
-				case state.MatchesCurrent && !state.HasVersionStamp:
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, stock profile without version stamp)", rel, count)+
-						hintSep+"rampart upgrade --no-binary")
-				case state.MatchesCurrent:
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid, stock profile current)", rel, count))
-				default:
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid, customized built-in profile)", rel, count))
+			if data, readErr := os.ReadFile(path); readErr == nil && builtInProfiles[filepath.Base(path)] {
+				if _, unedited := shippedProfileCopy(filepath.Base(path), data); unedited {
+					emit("Policy", "warn", fmt.Sprintf("~/%s (old copy of a built-in profile; built-in profiles now load from the binary)", rel)+
+						hintSep+"rampart upgrade --no-binary  # moves it to ~/.rampart/policies/.old")
+				} else {
+					// An edited copy's policies replace the built-in ones
+					// of the same name.
+					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, edited copy of a built-in profile; it overrides built-in rules of the same name)", rel, count)+
+						hintSep+"keep only your own rules in it, or move it aside")
 				}
 			} else {
 				emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid)", rel, count))
 			}
 		}
-	}
-	if !found {
-		emit("Policy", "ok", "built-in standard profile (no files in "+policyDir+")")
 	}
 	return issues
 }
