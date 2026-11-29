@@ -341,6 +341,21 @@ func TestLaunchChecksModelServer(t *testing.T) {
 			"http://127.0.0.1:8080", "rampart: protecting Claude Code with local via http://127.0.0.1:8080\n",
 			"launch: no model server answered at http://127.0.0.1:8080; start llama-server or LM Studio's local server there, then rerun"},
 	}
+	for _, host := range []string{"localhost", "example.com:8000", ":11500", "https://ollama.lan", "http://[::1]:9000/x", " \"10.0.0.2\" "} {
+		tests = append(tests, struct {
+			name, ollamaHost string
+			onPath, args     []string
+			wantURL, wantOK  string
+			wantDown         string
+		}{"OLLAMA_HOST " + host, host, []string{"ollama"}, []string{"opencode"}, map[string]string{
+			"localhost":           "http://localhost:11434",
+			"example.com:8000":    "http://example.com:8000",
+			":11500":              "http://127.0.0.1:11500",
+			"https://ollama.lan":  "https://ollama.lan:443",
+			"http://[::1]:9000/x": "http://[::1]:9000",
+			" \"10.0.0.2\" ":      "http://10.0.0.2:11434",
+		}[host], "rampart: protecting OpenCode with Ollama\n", "start Ollama"})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("OLLAMA_HOST", tt.ollamaHost)

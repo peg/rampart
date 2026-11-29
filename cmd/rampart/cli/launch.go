@@ -19,12 +19,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	osexec "os/exec"
 	"os/signal"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -319,14 +321,34 @@ func modelServer(baseURL string) (url, name, startHint string) {
 	if baseURL != "" {
 		return baseURL, baseURL, "start llama-server or LM Studio's local server there"
 	}
-	url = strings.TrimRight(strings.TrimSpace(os.Getenv("OLLAMA_HOST")), "/")
-	if url == "" {
-		url = "127.0.0.1:11434"
+	return ollamaHost(os.Getenv("OLLAMA_HOST")), "Ollama", "start Ollama (`ollama serve`)"
+}
+
+// ollamaHost parses OLLAMA_HOST the way Ollama does: no scheme means http on
+// port 11434, an explicit http or https scheme defaults to 80 or 443, and a
+// missing host is 127.0.0.1.
+func ollamaHost(s string) string {
+	port := "11434"
+	scheme, hostport, ok := strings.Cut(strings.Trim(strings.TrimSpace(s), `"'`), "://")
+	switch {
+	case !ok:
+		scheme, hostport = "http", scheme
+	case scheme == "http":
+		port = "80"
+	case scheme == "https":
+		port = "443"
 	}
-	if !strings.Contains(url, "://") {
-		url = "http://" + url
+	hostport, _, _ = strings.Cut(hostport, "/")
+	host, p, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = strings.Trim(hostport, "[]")
+	} else if n, err := strconv.Atoi(p); err == nil && n >= 0 && n <= 65535 {
+		port = p
 	}
-	return url, "Ollama", "start Ollama (`ollama serve`)"
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
 // modelServerReachable reports whether anything answers HTTP at url. Any
