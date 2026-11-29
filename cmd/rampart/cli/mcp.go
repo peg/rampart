@@ -46,7 +46,6 @@ func defaultMCPDeps() mcpDeps {
 
 func newMCPCmd(opts *rootOptions, deps *mcpDeps) *cobra.Command {
 	proxyCmd := newMCPProxyCmd(opts, deps)
-	scanCmd := newMCPScanCmd(opts)
 
 	cmd := &cobra.Command{
 		Use:   "mcp [-- <mcp-server-command>]",
@@ -69,7 +68,6 @@ func newMCPCmd(opts *rootOptions, deps *mcpDeps) *cobra.Command {
 
 	// Add subcommands
 	cmd.AddCommand(proxyCmd)
-	cmd.AddCommand(scanCmd)
 
 	return cmd
 }

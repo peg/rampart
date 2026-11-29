@@ -103,9 +103,6 @@ server you intend to proxy:
 rampart init --profile mcp-server
 ```
 
-`rampart mcp scan` remains as a disabled compatibility command. It does not
-start the supplied server or create a policy.
-
 ## MCP Tool Runtime Classification
 
 During intercepted calls, Rampart maps MCP tool names to policy categories.

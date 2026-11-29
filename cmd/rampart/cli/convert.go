@@ -346,7 +346,7 @@ func renderPolicy(rules []convertedRule, source string) string {
 	b.WriteString("#\n")
 	b.WriteString("# Review these rules before using in production.\n")
 	b.WriteString("# Claude Code and Rampart have different matching semantics —\n")
-	b.WriteString("# test with: rampart policy test <this-file>\n")
+	b.WriteString("# test with: rampart test <this-file>\n")
 	b.WriteString("\n")
 	b.WriteString("version: \"1\"\n")
 	b.WriteString("default_action: allow\n")

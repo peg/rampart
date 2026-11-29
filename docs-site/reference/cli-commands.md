@@ -379,7 +379,6 @@ Proxy MCP servers with policy enforcement.
 ```bash
 rampart mcp -- npx @mcp/server-fs .             # Enforce mode
 rampart mcp --mode monitor -- server            # Audit only
-rampart mcp scan -- <server>                     # Disabled; exits 1 with migration guidance
 ```
 
 ### `rampart init`
@@ -742,17 +741,6 @@ Trace how a command would be evaluated, including matching policy source files, 
 rampart policy explain "rm -rf /"
 rampart policy explain --tool exec --agent openclaw --session discord/direct/main "git status"
 rampart policy explain --config ~/.rampart/policies/user-overrides.yaml "sudo true"
-```
-
-### `rampart policy test`
-
-Alias for `rampart test`. Evaluate one command, or run a YAML test suite against
-your policies.
-
-```bash
-rampart policy test "rm -rf /"
-rampart policy test tests.yaml
-rampart policy test --run "blocks-*" --verbose tests.yaml
 ```
 
 ## Policy Management
