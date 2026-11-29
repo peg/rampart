@@ -15,6 +15,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -69,4 +70,11 @@ func formatDenyMessage(command, reason string, suggestions []string) string {
 		}
 	}
 	return sb.String()
+}
+
+// writerSupportsColor reports whether ANSI colors may be written to w: only
+// when NO_COLOR is unset and w is a terminal, so pipes and files get plain text.
+func writerSupportsColor(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && !noColor() && isTerminal(f)
 }

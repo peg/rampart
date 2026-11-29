@@ -53,6 +53,7 @@ func newAuditTailCmd() *cobra.Command {
 		Use:   "tail",
 		Short: "Show recent audit events",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			noColor = noColor || !writerSupportsColor(cmd.OutOrStdout())
 			if lines <= 0 {
 				return fmt.Errorf("audit: --lines must be > 0")
 			}
@@ -364,6 +365,7 @@ func newAuditStatsCmd() *cobra.Command {
 		Use:   "stats",
 		Short: "Show audit summary statistics",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			noColor = noColor || !writerSupportsColor(cmd.OutOrStdout())
 			events, err := readAllAuditEvents(auditDir)
 			if err != nil {
 				return err
@@ -401,6 +403,7 @@ func newAuditSearchCmd() *cobra.Command {
 		Short: "Search audit events",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			noColor = noColor || !writerSupportsColor(cmd.OutOrStdout())
 			query := strings.ToLower(args[0])
 			events, err := readAllAuditEvents(auditDir)
 			if err != nil {
@@ -445,6 +448,7 @@ func newAuditReplayCmd() *cobra.Command {
 		Use:   "replay",
 		Short: "Replay audit events with timing",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			noColor = noColor || !writerSupportsColor(cmd.OutOrStdout())
 			if speed < 0 {
 				return fmt.Errorf("audit: --speed must be >= 0")
 			}

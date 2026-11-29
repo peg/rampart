@@ -64,6 +64,7 @@ Examples:
   rampart test                    # auto-discovers rampart-tests.yaml or rampart.yaml`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			noColor = noColor || !writerSupportsColor(cmd.OutOrStdout())
 			// Zero-arg: discover test file from CWD.
 			var arg string
 			if len(args) == 0 {
@@ -316,12 +317,12 @@ func runTest(w, errW io.Writer, opts *rootOptions, arg, toolName string, noColor
 			MatchedPolicies: matched,
 			PolicyScope:     "global",
 		}
-		enc := json.NewEncoder(w)
-		_ = enc.Encode(result)
-		return nil // exit 0 — dry-run, not enforcement
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			return fmt.Errorf("test: write json: %w", err)
+		}
+	} else {
+		printTestResult(w, decision, noColor)
 	}
-
-	printTestResult(w, decision, noColor)
 
 	if decision.Action == engine.ActionDeny {
 		return exitCodeError{code: 1}

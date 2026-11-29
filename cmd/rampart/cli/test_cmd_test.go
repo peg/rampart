@@ -16,6 +16,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -393,7 +394,13 @@ policies:
 	}
 	for command, want := range map[string]string{"rm -rf /": "deny", "curl example.com": "deny", "git status": "allow"} {
 		var out bytes.Buffer
-		if err := runTest(&out, &bytes.Buffer{}, &rootOptions{configPath: "rampart.yaml"}, command, "exec", true, true); err != nil {
+		err := runTest(&out, &bytes.Buffer{}, &rootOptions{configPath: "rampart.yaml"}, command, "exec", true, true)
+		if want == "deny" {
+			var exitErr exitCodeError
+			if !errors.As(err, &exitErr) || exitErr.code != 1 {
+				t.Fatalf("%s: want exit code 1 for deny, got %v", command, err)
+			}
+		} else if err != nil {
 			t.Fatalf("%s: %v", command, err)
 		}
 		if !strings.Contains(out.String(), `"action":"`+want+`"`) {
