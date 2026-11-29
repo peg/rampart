@@ -21,7 +21,7 @@ rampart launch <agent> [--model <name>] [--base-url <url>] [-- agent args...]
 ## What launch does
 
 1. **Checks the model server answers.** Without `--base-url` that is Ollama,
-   at `OLLAMA_HOST` or `127.0.0.1:11434`. Any HTTP reply counts. If nothing
+   at `OLLAMA_HOST` or `127.0.0.1:11434`. It must list models at `/v1/models`. If nothing
    answers, launch stops: `no model server answered at <url>`.
 2. **Protects the agent.** If Rampart's hooks are missing it installs them,
    the same as `rampart protect <agent>`, and starts the local policy service.
