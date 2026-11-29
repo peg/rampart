@@ -25,6 +25,7 @@ import (
 	osexec "os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,8 +215,16 @@ Supported agents: ` + launchTargetNames() + `.`,
 				return err
 			}
 			server, serverName, startHint := modelServer(baseURL)
-			if err := modelServerReachable(cmd.Context(), server); err != nil {
+			modelsURL := strings.TrimSuffix(server, "/v1") + "/v1/models"
+			models, err := listModels(cmd.Context(), modelsURL)
+			switch {
+			case errors.Is(err, errNotModelServer):
+				return fmt.Errorf("launch: %s did not return a model list; is %s the model server's address?", modelsURL, server)
+			case err != nil:
 				return fmt.Errorf("launch: no model server answered at %s; %s, then rerun", server, startHint)
+			// llama-server serves its one model whatever the name.
+			case model != "" && !slices.Contains(models, model) && !slices.Contains(models, model+":latest") && (baseURL == "" || len(models) != 1):
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s does not list model %q; the agent will fail if the server has no model by that name.\n", serverName, model)
 			}
 			// Fail closed: nothing below runs unless protection is confirmed.
 			if err := deps.protect(cmd, opts, driver, serveURL, timeout); errors.Is(err, errCodexHooksUntrusted) {
@@ -351,21 +360,35 @@ func ollamaHost(s string) string {
 	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
-// modelServerReachable reports whether anything answers HTTP at url. Any
-// response counts; only a refused or timed-out connection is "down". A
-// variable so tests need no model server.
-var modelServerReachable = func(ctx context.Context, url string) error {
+var errNotModelServer = errors.New("not a model server")
+
+// listModels returns the model IDs at url, the /v1/models list that Ollama,
+// llama.cpp and LM Studio all serve. Any other reply means errNotModelServer,
+// such as Rampart's own serve answering on a mistyped port. A variable so
+// tests need no model server.
+var listModels = func(ctx context.Context, url string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return resp.Body.Close()
+	defer resp.Body.Close()
+	var list struct {
+		Data []struct{ ID string } `json:"data"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&list) != nil || list.Data == nil {
+		return nil, errNotModelServer
+	}
+	ids := make([]string, len(list.Data))
+	for i, m := range list.Data {
+		ids[i] = m.ID
+	}
+	return ids, nil
 }
 
 // protectForLaunch installs the agent's hooks when they are missing, then
