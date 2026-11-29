@@ -3,13 +3,13 @@
 # @author: @rampart-team
 # @tags: aws, cloud, iam
 #
-# Rampart Community Policy: AWS CLI
+# Rampart pack: AWS CLI
 #
 # For AI agents managing AWS infrastructure.
 # Blocks destructive operations (delete, terminate), requires approval
 # for resource creation and IAM changes, allows read operations.
 #
-# Usage: rampart serve --config policies/community/aws-cli.yaml
+# Add it with: rampart policy add aws-cli
 
 version: "1"
 default_action: allow

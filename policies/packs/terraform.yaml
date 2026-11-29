@@ -3,13 +3,13 @@
 # @author: @rampart-team
 # @tags: terraform, iac, opentofu
 #
-# Rampart Community Policy: Terraform
+# Rampart pack: Terraform
 #
 # For AI agents running Terraform / OpenTofu.
 # Requires approval for apply and destroy, blocks force-unlock,
 # allows plan and state inspection.
 #
-# Usage: rampart serve --config policies/community/terraform.yaml
+# Add it with: rampart policy add terraform
 
 version: "1"
 default_action: allow

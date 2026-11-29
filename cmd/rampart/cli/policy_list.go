@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -50,7 +51,7 @@ func newPolicyListCmd(_ *rootOptions) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List built-in policy profiles",
+		Short: "List built-in policy profiles and packs",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Installed means policy-mode.yaml makes it active (mode or pack).
 			var active []string
@@ -71,6 +72,17 @@ func newPolicyListCmd(_ *rootOptions) *cobra.Command {
 					Description: desc,
 					Source:      "built-in",
 					Installed:   installed,
+				})
+			}
+
+			for _, name := range policies.PackNames {
+				data, _ := policies.Profile(name)
+				entries = append(entries, policyListEntry{
+					Name:        name,
+					Description: packHeader(data, "description"),
+					Tags:        packHeader(data, "tags"),
+					Source:      "pack",
+					Installed:   containsString(active, name),
 				})
 			}
 
@@ -125,13 +137,13 @@ func newPolicyListCmd(_ *rootOptions) *cobra.Command {
 func newPolicyShowCmd(_ *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show <name>",
-		Short: "Print full YAML of a built-in policy profile (no side effects)",
+		Short: "Print full YAML of a built-in policy profile or pack (no side effects)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
 
-			if !isSupportedProfile(name) {
-				return fmt.Errorf("policy: %q is not a built-in profile. Run 'rampart policy list' to see available profiles", name)
+			if !isSupportedProfile(name) && !slices.Contains(policies.PackNames, name) {
+				return fmt.Errorf("policy: %q is not a built-in profile or pack. Run 'rampart policy list' to see them", name)
 			}
 			content, err := policies.Standalone(name)
 			if err != nil {
@@ -145,20 +157,79 @@ func newPolicyShowCmd(_ *rootOptions) *cobra.Command {
 	return cmd
 }
 
+// packHeader returns the value of a "# @key:" header line in a pack.
+func packHeader(data []byte, key string) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "# @"+key+":"); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+// builtInPack returns the built-in pack name refers to: one in policies/packs
+// or a built-in overlay profile (openclaw, guard).
+func builtInPack(name string) (string, error) {
+	pack, _ := policies.Alias(strings.ToLower(strings.TrimSpace(name)))
+	if _, isMode := modeForProfile(pack); isMode {
+		return "", fmt.Errorf("policy: %q is a mode, not a pack; set it with 'rampart init --profile %s'", name, pack)
+	}
+	if !slices.Contains(policies.PackNames, pack) && !isSupportedProfile(pack) {
+		return "", fmt.Errorf("policy: %q is not a built-in pack. Run 'rampart policy list' to see them", name)
+	}
+	return pack, nil
+}
+
+func newPolicyAddCmd(_ *rootOptions) *cobra.Command {
+	return &cobra.Command{
+		Use:   "add <pack>",
+		Short: "Add a built-in pack to your policy",
+		Long: `Add a built-in pack on top of your mode. The pack is recorded in
+~/.rampart/policy-mode.yaml and loads from the binary; no file is copied.
+Run 'rampart policy list' to see the packs.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pack, err := builtInPack(args[0])
+			if err != nil {
+				return err
+			}
+			if err := recordBuiltInPolicy("", pack); err != nil {
+				return fmt.Errorf("policy: %w", err)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Added %s. Policy: %s\n", pack, describeBuiltInPolicy())
+			return err
+		},
+	}
+}
+
 func newPolicyRemoveCmd(_ *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remove <name>",
-		Short: "Remove a policy file from ~/.rampart/policies",
+		Short: "Remove a pack, or a policy file from ~/.rampart/policies",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
 			if err := sanitizePolicyName(name); err != nil {
 				return err
 			}
-			if isSupportedProfile(name) {
+			removedPack := false
+			pack, packErr := builtInPack(name)
+			if packErr == nil {
+				var err error
+				if removedPack, err = removeBuiltInPack(pack); err != nil {
+					return fmt.Errorf("policy: %w", err)
+				}
+				if removedPack {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. Policy: %s\n", pack, describeBuiltInPolicy()); err != nil {
+						return err
+					}
+				}
+			} else if isSupportedProfile(name) {
 				return fmt.Errorf("policy: %q is a built-in profile and cannot be removed", name)
 			}
 
+			// A file of that name: the user's own, or a pack copied before packs
+			// were built in.
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return fmt.Errorf("policy: resolve home directory: %w", err)
@@ -167,6 +238,12 @@ func newPolicyRemoveCmd(_ *rootOptions) *cobra.Command {
 
 			if err := os.Remove(path); err != nil {
 				if os.IsNotExist(err) {
+					if removedPack {
+						return nil
+					}
+					if packErr == nil {
+						return fmt.Errorf("policy: pack %q is not added; see %s", pack, policySelectionDisplayPath())
+					}
 					return fmt.Errorf("policy: %q is not installed at %s", name, path)
 				}
 				return fmt.Errorf("policy: remove %s: %w", path, err)

@@ -3,13 +3,13 @@
 # @author: @rampart-team
 # @tags: node, python, npm, pip
 #
-# Rampart Community Policy: Node.js / Python Development
+# Rampart pack: Node.js / Python Development
 #
 # For AI agents writing and testing code in Node.js or Python projects.
 # Blocks global installs and eval patterns, requires approval for
 # publishing, allows local development freely.
 #
-# Usage: rampart serve --config policies/community/node-python.yaml
+# Add it with: rampart policy add node-python
 
 version: "1"
 default_action: allow

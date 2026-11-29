@@ -55,7 +55,7 @@ internal/mcp/        rampart mcp proxy
 internal/plugin/     Embedded agent plugins (openclaw, hermes, opencode)
 policies/            Built-in profiles (standard.yaml, guard.yaml, ...)
 policies/testdata/   Attack corpus and Windows replay for the standard profile
-policies/community/  Optional policy packs, each with inline tests
+policies/packs/      Optional packs (rampart policy add <pack>)
 scripts/             CI helper scripts and agent compatibility checks
 docs/                Architecture, threat model, API reference, rampart.sh page
 docs-site/           User documentation (MkDocs)

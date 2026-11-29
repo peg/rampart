@@ -3,13 +3,13 @@
 # @author: @rampart-team
 # @tags: kubernetes, helm, cluster
 #
-# Rampart Community Policy: Kubernetes
+# Rampart pack: Kubernetes
 #
 # For teams using AI agents to manage Kubernetes clusters.
 # Blocks destructive cluster operations, requires approval for
 # production changes, and logs diagnostic commands.
 #
-# Usage: rampart serve --config policies/community/kubernetes.yaml
+# Add it with: rampart policy add kubernetes
 
 version: "1"
 default_action: allow

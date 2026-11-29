@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package policies embeds the default policy YAML profiles.
+// Package policies embeds the built-in policy profiles and packs.
 package policies
 
 import (
@@ -20,15 +20,28 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed standard.yaml windows.yaml macos.yaml strict.yaml monitor.yaml openclaw.yaml guard.yaml
+//go:embed standard.yaml windows.yaml macos.yaml strict.yaml monitor.yaml openclaw.yaml guard.yaml packs/*.yaml
 var FS embed.FS
 
 // ProfileNames lists the available built-in policy profiles.
 var ProfileNames = []string{"standard", "strict", "monitor", "openclaw", "guard"}
+
+// PackNames lists the optional packs in packs/. A pack only adds rules; it
+// loads on top of any mode.
+var PackNames = func() []string {
+	entries, _ := FS.ReadDir("packs")
+	var names []string
+	for _, entry := range entries {
+		names = append(names, strings.TrimSuffix(entry.Name(), ".yaml"))
+	}
+	return names
+}()
 
 // aliases maps retired profile names, which users may still have in their
 // config, to the profile that replaces them. Remove after one release.
@@ -61,9 +74,13 @@ func Profile(name string) ([]byte, error) {
 	return ProfileFor(name, HostOS())
 }
 
-// ProfileFor returns a profile as Profile would on goos.
+// ProfileFor returns a profile as Profile would on goos. A pack name returns
+// the pack.
 func ProfileFor(name, goos string) ([]byte, error) {
 	name, _ = Alias(name)
+	if slices.Contains(PackNames, name) {
+		return FS.ReadFile("packs/" + name + ".yaml")
+	}
 	for _, p := range ProfileNames {
 		if p != name {
 			continue

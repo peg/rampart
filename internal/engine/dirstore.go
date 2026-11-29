@@ -576,10 +576,20 @@ func (s *LayeredStore) Path() string {
 
 // mergeProjectPolicy merges project policies into the base config.
 // Base wins for DefaultAction and Notify. Duplicate policy names are skipped with a warning.
+// The result keeps the global layers' config, so the engine can hold every
+// decision to at least what they decide alone.
 func mergeProjectPolicy(base, project *Config, projectPath string, logger *slog.Logger) *Config {
 	result := *base
+	result.global = base
+	if base.global != nil {
+		result.global = base.global
+	}
 	result.Policies = make([]Policy, len(base.Policies))
-	copy(result.Policies, base.Policies)
+	for i, p := range base.Policies {
+		// Own rule slices: protected targets resolve separately for each config.
+		p.Rules = append([]Rule(nil), p.Rules...)
+		result.Policies[i] = p
+	}
 
 	seen := make(map[string]bool, len(base.Policies))
 	for _, p := range base.Policies {

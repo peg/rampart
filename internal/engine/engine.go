@@ -211,6 +211,19 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		}
 	}
 
+	decision := e.decide(cfg, defaultAction, call, opts, start)
+	// A project policy can only tighten: the decision is never looser than
+	// the one the global layers reach on their own.
+	if cfg.global != nil {
+		if global := e.decide(cfg.global, defaultAction, call, opts, start); defaultRank(global.Action.String()) > defaultRank(decision.Action.String()) {
+			return global
+		}
+	}
+	return decision
+}
+
+// decide evaluates call against the rules of cfg.
+func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts EvalOptions, start time.Time) Decision {
 	if decision, denied := e.commandPathDeny(cfg, call, opts); denied {
 		decision.EvalDuration = time.Since(start)
 		return decision
@@ -256,17 +269,16 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 	// Deny wins. Then log. Then allow.
 	// If policies match scope but no rules fire, fall through to default action.
 	var (
-		finalAction        = ActionAllow
-		finalMessage       string
-		finalAudit         bool
-		finalHeadlessOnly  bool
-		finalFromProject   bool
-		matched            []string
-		anyRuleFired       bool
-		anyGlobalRuleFired bool
-		consumedOnce       bool
-		consumedPolicy     string
-		consumedRuleIdx    int
+		finalAction       = ActionAllow
+		finalMessage      string
+		finalAudit        bool
+		finalHeadlessOnly bool
+		finalFromProject  bool
+		matched           []string
+		anyRuleFired      bool
+		consumedOnce      bool
+		consumedPolicy    string
+		consumedRuleIdx   int
 	)
 
 	for _, p := range matching {
@@ -277,9 +289,6 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 
 		action, message, rule := res.action, res.message, res.rule
 		anyRuleFired = true
-		if p.Source != "project" {
-			anyGlobalRuleFired = true
-		}
 		matched = append(matched, p.Name)
 
 		switch action {
@@ -344,47 +353,18 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 		return durableAllow
 	}
 
-	// Repository-local policies are additive. If no global rule fired, they
-	// must not turn a restrictive global default into a less restrictive
-	// outcome. This matters most for default_action: deny: a checked-in allow
-	// rule must never create authority the user's global policy did not grant.
-	if !anyGlobalRuleFired {
-		switch defaultAction {
-		case ActionDeny:
-			return Decision{
-				Action:          ActionDeny,
-				MatchedPolicies: matched,
-				Message:         "project policy cannot weaken global default deny",
-				EvalDuration:    time.Since(start),
-				Suggestions:     GenerateSuggestions(call),
-			}
-		case ActionAsk:
-			return Decision{
-				Action:          ActionAsk,
-				MatchedPolicies: matched,
-				Message:         "project policy cannot weaken global default ask",
-				EvalDuration:    time.Since(start),
-			}
-		case ActionWatch:
-			if finalAction == ActionAllow {
-				return Decision{
-					Action:          ActionWatch,
-					MatchedPolicies: matched,
-					Message:         "project policy cannot weaken global default watch",
-					EvalDuration:    time.Since(start),
-				}
-			}
-		}
-	}
-
 	// If policies matched scope but no rules actually fired,
 	// fall through to the configured default action.
 	if !anyRuleFired {
-		return Decision{
+		decision := Decision{
 			Action:       defaultAction,
 			Message:      "no matching rule; using default action",
 			EvalDuration: time.Since(start),
 		}
+		if defaultAction == ActionDeny {
+			decision.Suggestions = GenerateSuggestions(call)
+		}
+		return decision
 	}
 
 	return Decision{

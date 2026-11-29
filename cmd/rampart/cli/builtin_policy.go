@@ -354,7 +354,42 @@ func recordBuiltInPolicyLocked(path, mode string, packs ...string) error {
 	if !changed {
 		return nil
 	}
+	return writePolicySelection(path, data, current)
+}
 
+// removeBuiltInPack takes pack out of ~/.rampart/policy-mode.yaml, keeping the
+// file's comments. It reports whether the pack was listed.
+func removeBuiltInPack(pack string) (bool, error) {
+	removed := false
+	err := withPolicySelectionLock(func(path string) error {
+		data, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		var current policySelection
+		if err := decodePolicySelection(data, &current); err != nil {
+			return &policySelectionError{path: path, err: err}
+		}
+		kept := current.Packs[:0]
+		for _, listed := range current.Packs {
+			name := strings.ToLower(strings.TrimSpace(listed))
+			if to, _ := policies.Alias(name); name == pack || to == pack {
+				removed = true
+				continue
+			}
+			kept = append(kept, listed)
+		}
+		if !removed {
+			return nil
+		}
+		current.Packs = kept
+		return writePolicySelection(path, data, current)
+	})
+	return removed, err
+}
+
+// writePolicySelection writes current over data, the file's old content.
+func writePolicySelection(path string, data []byte, current policySelection) error {
 	var doc yaml.Node
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -373,10 +408,11 @@ func recordBuiltInPolicyLocked(path, mode string, packs ...string) error {
 			return err
 		}
 	}
-	if len(current.Packs) > 0 {
-		if err := setYAMLMapValue(root, "packs", current.Packs); err != nil {
-			return err
-		}
+	if err := setYAMLMapValue(root, "packs", current.Packs); err != nil {
+		return err
+	}
+	if len(root.Content) == 0 {
+		return atomicWritePrivateFile(path, nil) // the default: standard, no packs
 	}
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
@@ -390,18 +426,27 @@ func recordBuiltInPolicyLocked(path, mode string, packs ...string) error {
 	return atomicWritePrivateFile(path, out.Bytes())
 }
 
+// setYAMLMapValue sets key to value in mapping. An empty list removes key.
 func setYAMLMapValue(mapping *yaml.Node, key string, value any) error {
+	list, isList := value.([]string)
+	empty := isList && len(list) == 0
 	var node yaml.Node
 	if err := node.Encode(value); err != nil {
 		return err
 	}
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value == key {
-			mapping.Content[i+1] = &node
+			if empty {
+				mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+			} else {
+				mapping.Content[i+1] = &node
+			}
 			return nil
 		}
 	}
-	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &node)
+	if !empty {
+		mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &node)
+	}
 	return nil
 }
 

@@ -3,13 +3,13 @@
 # @author: @rampart-team
 # @tags: docker, containers, compose
 #
-# Rampart Community Policy: Docker / Container Operations
+# Rampart pack: Docker / Container Operations
 #
 # For AI agents building and deploying containers.
 # Blocks privileged containers and host mounts, requires approval
 # for pushes and production deploys, allows builds and local runs.
 #
-# Usage: rampart serve --config policies/community/docker.yaml
+# Add it with: rampart policy add docker
 
 version: "1"
 default_action: allow

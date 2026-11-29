@@ -123,3 +123,21 @@ func TestStandaloneOverlayMatchesLayered(t *testing.T) {
 		}
 	}
 }
+
+// A pack only adds rules: it never allows, so on top of any mode it can deny
+// or ask for more and never let through what the mode blocks.
+func TestPacksOnlyAddRules(t *testing.T) {
+	require.NotEmpty(t, PackNames)
+	for _, name := range PackNames {
+		data, err := ProfileFor(name, "linux")
+		require.NoError(t, err)
+		cfg, err := engine.NewMemoryStore(data, name+".yaml").Load()
+		require.NoError(t, err, name)
+		assert.Contains(t, []string{"", "allow"}, cfg.DefaultAction, name)
+		for _, p := range cfg.Policies {
+			for _, r := range p.Rules {
+				assert.NotEqual(t, "allow", r.Action, "%s: policy %s allows", name, p.Name)
+			}
+		}
+	}
+}

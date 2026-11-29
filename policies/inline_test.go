@@ -31,7 +31,7 @@ import (
 // standard with that OS's rules, plus the file when it is an overlay or pack.
 func TestInlineTests(t *testing.T) {
 	var files []string
-	for _, pattern := range []string{"*.yaml", "community/*.yaml", "examples/*.yaml"} {
+	for _, pattern := range []string{"*.yaml", "packs/*.yaml", "examples/*.yaml"} {
 		matches, err := filepath.Glob(pattern)
 		require.NoError(t, err)
 		files = append(files, matches...)
