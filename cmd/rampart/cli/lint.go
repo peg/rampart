@@ -61,7 +61,7 @@ Exit code: 1 if errors found, 0 if only warnings/info.`,
 			}
 
 			if result.HasErrors() {
-				return exitCodeError{code: 1}
+				os.Exit(1)
 			}
 			return nil
 		},
