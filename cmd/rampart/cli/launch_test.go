@@ -17,6 +17,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -71,9 +73,12 @@ func runLaunch(t *testing.T, deps launchDeps, args ...string) (string, error) {
 func runLaunchWithServer(t *testing.T, serverErr error, deps launchDeps, args ...string) (string, string, error) {
 	t.Helper()
 	var probed string
-	orig := modelServerReachable
-	modelServerReachable = func(_ context.Context, url string) error { probed = url; return serverErr }
-	t.Cleanup(func() { modelServerReachable = orig })
+	orig := listModels
+	listModels = func(_ context.Context, url string) ([]string, error) {
+		probed = url
+		return []string{"qwen3-coder:latest", "gpt-oss:20b", "local", "m"}, serverErr
+	}
+	t.Cleanup(func() { listModels = orig })
 	var out, errOut bytes.Buffer
 	cmd := newLaunchCmdWith(&rootOptions{}, deps)
 	cmd.SetOut(&out)
@@ -362,13 +367,97 @@ func TestLaunchChecksModelServer(t *testing.T) {
 			args := append([]string{"--no-sandbox"}, tt.args...)
 			rec := &launchRecorder{}
 			out, probed, err := runLaunchWithServer(t, nil, rec.deps(tt.onPath...), args...)
-			if err != nil || !rec.ran || probed != tt.wantURL || !strings.HasSuffix(out, tt.wantOK) {
+			if err != nil || !rec.ran || probed != tt.wantURL+"/v1/models" || !strings.HasSuffix(out, tt.wantOK) {
 				t.Fatalf("up: err = %v ran = %v probed = %q output:\n%s", err, rec.ran, probed, out)
 			}
 			rec = &launchRecorder{}
 			_, _, err = runLaunchWithServer(t, errors.New("connection refused"), rec.deps(tt.onPath...), args...)
 			if err == nil || !strings.Contains(err.Error(), tt.wantDown) || rec.protected != "" || rec.ran {
 				t.Fatalf("down: err = %v protected = %q ran = %v, want %q before protecting", err, rec.protected, rec.ran, tt.wantDown)
+			}
+		})
+	}
+}
+
+// Launch asks the server for its model list, which Ollama, llama.cpp and LM
+// Studio all serve at /v1/models, so a port where some other service answers
+// fails before the agent starts. A model the server does not list is only a
+// warning, because servers resolve aliases.
+func TestLaunchProbesModelList(t *testing.T) {
+	notFound := func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }
+	// Rampart serve: its approvals page at / and a JSON 404 elsewhere.
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			_, _ = w.Write([]byte("<html>Rampart approvals</html>"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not found"}`))
+	}
+	models := func(ids ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/models" {
+				http.NotFound(w, r)
+				return
+			}
+			body := `{"object":"list","data":[`
+			for i, id := range ids {
+				if i > 0 {
+					body += ","
+				}
+				body += `{"id":"` + id + `","object":"model"}`
+			}
+			_, _ = w.Write([]byte(body + "]}"))
+		}
+	}
+	tests := []struct {
+		name     string
+		handler  http.HandlerFunc
+		ollama   bool
+		model    string
+		wantErr  string
+		wantWarn bool
+	}{
+		{"404 everywhere", notFound, false, "local", "/v1/models did not return a model list", false},
+		{"rampart serve", serve, false, "local", "/v1/models did not return a model list", false},
+		{"rampart serve as OLLAMA_HOST", serve, true, "qwen3-coder", "/v1/models did not return a model list", false},
+		{"ollama", models("qwen3-coder:latest", "gpt-oss:20b"), true, "qwen3-coder", "", false},
+		{"openai-compatible", models("qwen/qwen3-coder-30b", "local"), false, "local", "", false},
+		{"llama.cpp ignores the name", models("gpt-oss-20b.gguf"), false, "local", "", false},
+		{"missing model", models("gpt-oss:20b"), true, "qwen3-coder", "", true},
+		{"missing model at base URL", models("a", "b"), false, "local", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(tt.handler)
+			defer srv.Close()
+			args := []string{"--no-sandbox", "claude", "--model", tt.model}
+			t.Setenv("OLLAMA_HOST", "")
+			if tt.ollama {
+				t.Setenv("OLLAMA_HOST", srv.URL)
+			} else {
+				args = append(args, "--base-url", srv.URL+"/v1")
+			}
+			rec := &launchRecorder{}
+			var out bytes.Buffer
+			cmd := newLaunchCmdWith(&rootOptions{}, rec.deps("ollama", "claude"))
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(args)
+			err := cmd.Execute()
+			if tt.wantErr != "" {
+				want := srv.URL + tt.wantErr
+				if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") || rec.protected != "" || rec.ran {
+					t.Fatalf("err = %v protected = %q ran = %v, want one line containing %q before protecting", err, rec.protected, rec.ran, want)
+				}
+				return
+			}
+			if err != nil || !rec.ran {
+				t.Fatalf("err = %v ran = %v output:\n%s", err, rec.ran, out.String())
+			}
+			if warned := strings.Contains(out.String(), `does not list model "`+tt.model+`"`); warned != tt.wantWarn {
+				t.Fatalf("warned = %v, want %v; output:\n%s", warned, tt.wantWarn, out.String())
 			}
 		})
 	}

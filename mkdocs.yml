@@ -122,6 +122,7 @@ nav:
     - Ollama: local-models/ollama.md
     - llama.cpp: local-models/llama-cpp.md
     - LM Studio: local-models/lm-studio.md
+    - Troubleshooting: local-models/troubleshooting.md
   - Agents:
     - Claude Code: integrations/claude-code.md
     - Codex: integrations/codex-cli.md

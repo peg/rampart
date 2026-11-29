@@ -33,6 +33,9 @@ func newTokenShowCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Manage authentication tokens",
+		// Hidden from root help: few users need the token directly, and
+		// 'rampart serve' prints the approvals page link with it.
+		Hidden: true,
 		Long: `Manage authentication tokens for the Rampart proxy.
 
 Without a subcommand, prints the current admin bearer token.

@@ -245,7 +245,7 @@ footer { margin-top: 36px; text-align: center; }
   function needToken() {
     var box = calm('→', 'Open your approvals link', [
       'This page needs the link `rampart serve` prints when it starts. It ends in `#token=…`.',
-      'You can also decide from a terminal with `rampart pending` and `rampart approve <id>`.'
+      'You can also decide from a terminal with `rampart approve --list` and `rampart approve <id>`.'
     ]);
     return box;
   }
@@ -376,7 +376,7 @@ footer { margin-top: 36px; text-align: center; }
 
   function unusable() {
     signedFinished = true;
-    calm('✕', 'This link can’t be used', ['It is invalid, has expired, or is no longer available.', 'Ask your agent to try again, or decide from a terminal with `rampart pending`.']);
+    calm('✕', 'This link can’t be used', ['It is invalid, has expired, or is no longer available.', 'Ask your agent to try again, or decide from a terminal with `rampart approve --list`.']);
   }
 
   function terminal(status, mine) {

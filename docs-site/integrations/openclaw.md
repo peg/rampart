@@ -164,8 +164,8 @@ plugin can redact a completed tool response before the model receives it.
 
 ## The `openclaw.yaml` profile
 
-The profile installed by `rampart protect openclaw` (and by advanced manual
-setup). It is an overlay: Rampart loads the standard profile and adds these
+The pack `rampart protect openclaw` turns on in `~/.rampart/policy-mode.yaml`.
+It is an overlay: Rampart loads the standard profile and adds these
 rules on top. Key behaviors:
 
 - **`default_action: ask`** — any tool call not matched by an explicit rule surfaces for human approval (no silent failures)
@@ -175,7 +175,7 @@ rules on top. Key behaviors:
 - **External curl/wget blocked** — use `web_fetch` tool instead (which is policy-aware)
 - **Subagent depth guard** — subagents cannot spawn further agents
 
-Install manually:
+Turn it on without `protect`:
 
 ```bash
 rampart init --profile openclaw
@@ -240,7 +240,7 @@ Use `rampart doctor` for the broader installation health report. Expected output
 ```
 ✓ rampart serve: running (pid 12345)
 ✓ OpenClaw plugin: installed (before_tool_call hook active)
-✓ Policy: openclaw.yaml loaded (N rules, default: ask)
+✓ Policy: built-in standard + guard + openclaw (embedded)
 ✓ Approval path: native OpenClaw UI active
 ```
 

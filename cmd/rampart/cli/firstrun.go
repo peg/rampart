@@ -73,11 +73,11 @@ func printStatusHints(w io.Writer, serverRunning bool, protected []string, allow
 		fmt.Fprintf(w, "\n→ Review blocked commands: rampart log --deny\n")
 
 	case pending > 0:
-		fmt.Fprintf(w, "\n→ Pending approvals: rampart watch\n")
+		fmt.Fprintf(w, "\n→ Pending approvals: rampart approve\n")
 
 	default:
 		// Everything is working, show live view option
-		fmt.Fprintln(w, "\n→ Live view: rampart watch")
+		fmt.Fprintln(w, "\n→ Live view: rampart log --follow")
 	}
 
 	// Coverage gap: always warn if the claude binary is present but no native

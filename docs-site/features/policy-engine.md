@@ -177,7 +177,7 @@ rules:
 ```
 
 ```bash
-rampart pending          # What's waiting
+rampart approve --list   # What's waiting
 rampart approve abc123   # Let it through
 rampart deny abc123      # Block it
 ```
@@ -467,7 +467,7 @@ The wildcard variant is only suggested when it's safe (not for `rm`, `shred`, `d
 
 ### Self-modification protection
 
-Commands that change Rampart's policy, approvals, credentials or installation are blocked when an AI agent tries to run them: `allow`, `block`, `rules`, `init`, `setup`, `serve`, `upgrade`, `token`, `approve`, `deny`, `uninstall`, `protect`, and the mutating `policy` subcommands. Read-only commands such as `status`, `doctor`, `pending` and `policy explain` stay available. The `block-self-modification` rule in `standard.yaml` matches direct, absolute-path, `./` and global-flag invocations. An excerpt:
+Commands that change Rampart's policy, approvals, credentials or installation are blocked when an AI agent tries to run them: `allow`, `block`, `rules`, `init`, `setup`, `serve`, `upgrade`, `token`, `approve`, `deny`, `uninstall`, `protect`, and the mutating `policy` subcommands. Read-only commands such as `status`, `doctor`, `log` and `policy explain` stay available. The `block-self-modification` rule in `standard.yaml` matches direct, absolute-path, `./` and global-flag invocations. An excerpt:
 
 ```yaml
 - name: block-self-modification
@@ -506,7 +506,7 @@ Force an immediate reload without restarting `rampart serve`:
 
 ```bash
 curl -X POST http://localhost:9090/v1/policy/reload \
-  -H "Authorization: Bearer $(rampart token)" \
+  -H "Authorization: Bearer $(rampart token show)" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```

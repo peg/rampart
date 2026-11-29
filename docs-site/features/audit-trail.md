@@ -22,39 +22,19 @@ detect that rewrite; hashing alone does not make files immutable.
 
 ```bash
 # Stream events in real time
-rampart audit tail --follow
+rampart log --follow
 
 # Last 50 events
-rampart audit tail
+rampart log -n 50
+
+# Only denies
+rampart log --deny
+
+# Search every audit file for a term
+rampart log kubectl
 
 # Check chain integrity
-rampart audit verify
-
-# Decision breakdown
-rampart audit stats
-
-# Search by tool, agent, decision, or time range
-rampart audit search --tool exec --decision deny
-```
-
-## Live View
-
-```bash
-rampart watch
-```
-
-```
-╔══════════════════════════════════════════════════════════════╗
-║  RAMPART — enforce — 3 policies                             ║
-╠══════════════════════════════════════════════════════════════╣
-║  ✅ 21:03:42 exec  "git push origin main"     [allow-git]   ║
-║  ✅ 21:03:41 read  ~/project/src/main.go      [default]     ║
-║  🔴 21:03:38 exec  "rm -rf /tmp/*"            [protect-sys] ║
-║  ✅ 21:03:35 exec  "npm test"                 [allow-dev]   ║
-║  🟡 21:03:33 exec  "curl https://api.io"      [log-http]    ║
-╠══════════════════════════════════════════════════════════════╣
-║  1,247 total │ 1,201 allow │ 12 deny │ 34 log               ║
-╚══════════════════════════════════════════════════════════════╝
+rampart log verify
 ```
 
 ## Log Format
@@ -104,7 +84,7 @@ checkpoint. Verification also cannot establish that every action was logged.
 `rampart serve` verifies the complete chain when it starts. One-shot native
 hooks validate the current checkpoint, file size, and tail record before
 appending; if that checkpoint is missing or stale, they fall back to complete
-recovery. Run `rampart audit verify` whenever you need an explicit full-history
+recovery. Run `rampart log verify` whenever you need an explicit full-history
 integrity check.
 
 For stronger guarantees:

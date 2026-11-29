@@ -33,77 +33,103 @@ func newLogCmd(_ *rootOptions) *cobra.Command {
 		denyOnly bool
 		today    bool
 		jsonOut  bool
+		follow   bool
 		auditDir string
 		noColorF bool
 	)
 
 	cmd := &cobra.Command{
-		Use:   "log",
-		Short: "Pretty-print recent audit events",
+		Use:   "log [search]",
+		Short: "Show, search, follow or verify the audit log",
 		Long: `Display recent audit events from the Rampart audit trail.
 
-Unlike "rampart watch", this prints events and exits — no TUI required.
+With a search term, every audit file is searched for events whose tool,
+agent, message or request contains it (case-insensitive).
 
 Examples:
   rampart log              # Last 20 events
   rampart log -n 50        # Last 50 events
   rampart log --deny       # Only deny events
   rampart log --today      # Today's events only
-  rampart log --json       # Raw JSON output (for piping)`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+  rampart log kubectl      # Events mentioning kubectl
+  rampart log --follow     # Keep printing new events
+  rampart log --json       # Raw JSON output (for piping)
+  rampart log verify       # Check the audit hash chain`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			resolvedDir, err := expandHome(auditDir)
 			if err != nil {
 				return err
 			}
 			resolvedDir = filepath.Clean(resolvedDir)
 
-			disableColor := noColorF || noColor()
+			disableColor := noColorF || !writerSupportsColor(cmd.OutOrStdout())
+			query := ""
+			if len(args) == 1 {
+				query = strings.ToLower(args[0])
+			}
+			keep := func(e audit.Event) bool {
+				if denyOnly && (!strings.EqualFold(e.Decision.Action, "deny") || isLogNoise(e)) {
+					return false
+				}
+				return eventMatchesQuery(e, query)
+			}
 
-			events, err := loadLogEvents(resolvedDir, today, denyOnly)
+			events, err := loadLogEvents(resolvedDir, today, denyOnly || query != "")
 			if err != nil {
 				return err
 			}
 
-			// Filter deny-only
-			if denyOnly {
-				filtered := make([]audit.Event, 0, len(events))
-				for _, e := range events {
-					if strings.EqualFold(e.Decision.Action, "deny") {
-						// Skip noise: hook process restarts show as "unknown" tool with EOF/parse failure messages
-						if isLogNoise(e) {
-							continue
-						}
-						filtered = append(filtered, e)
-					}
+			filtered := events[:0]
+			for _, e := range events {
+				if keep(e) {
+					filtered = append(filtered, e)
 				}
-				events = filtered
 			}
+			events = filtered
 
 			// Tail to last N
 			if count > 0 && len(events) > count {
 				events = events[len(events)-count:]
 			}
 
-			if len(events) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No events found.")
+			out := cmd.OutOrStdout()
+			write := func(events []audit.Event) error {
+				if jsonOut {
+					return writeJSONEvents(out, events)
+				}
+				return writePrettyEvents(out, events, disableColor)
+			}
+			if len(events) == 0 && !follow {
+				fmt.Fprintln(out, "No events found.")
 				return nil
 			}
-
-			out := cmd.OutOrStdout()
-			if jsonOut {
-				return writeJSONEvents(out, events)
+			if err := write(events); err != nil {
+				return err
 			}
-			return writePrettyEvents(out, events, disableColor)
+			if !follow {
+				return nil
+			}
+			return followAuditDir(cmd, resolvedDir, func(e audit.Event) error {
+				if !keep(e) {
+					return nil
+				}
+				return write([]audit.Event{e})
+			})
 		},
 	}
 
 	cmd.Flags().IntVarP(&count, "number", "n", 20, "Number of events to display")
+	cmd.Flags().IntVar(&count, "lines", 20, "Number of events to display")
+	_ = cmd.Flags().MarkHidden("lines") // spelling used by the old 'rampart audit tail'
 	cmd.Flags().BoolVar(&denyOnly, "deny", false, "Show only deny events")
 	cmd.Flags().BoolVar(&today, "today", false, "Show only today's events")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output raw JSON lines")
+	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Keep printing new events as they are written")
 	cmd.Flags().StringVar(&auditDir, "audit-dir", "~/.rampart/audit", "Directory containing audit JSONL files")
 	cmd.Flags().BoolVar(&noColorF, "no-color", false, "Disable colored output")
 
+	cmd.AddCommand(newLogVerifyCmd())
 	return cmd
 }
 

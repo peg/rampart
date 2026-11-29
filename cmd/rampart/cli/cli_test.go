@@ -36,6 +36,7 @@ func TestVersionCommand(t *testing.T) {
 	stdout, _, err := runCLI(t, "version")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "rampart "+build.Version)
+	assert.Contains(t, stdout, "To upgrade: ")
 }
 
 func TestVersionFlag(t *testing.T) {

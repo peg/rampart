@@ -48,7 +48,7 @@ git commit -m "Add Rampart project policy"
 
 When Rampart evaluates a tool call:
 
-1. **Global policy** (`~/.rampart/policies/*.yaml`) is loaded first
+1. **Global policy** (the built-in profiles from `~/.rampart/policy-mode.yaml`, plus your files in `~/.rampart/policies/`) is loaded first
 2. **Project policy** (`.rampart/policy.yaml` in cwd or parent) is merged on top
 3. Both are evaluated; deny always wins
 
@@ -190,7 +190,7 @@ rampart test "kubectl apply -f prod.yaml"
 
 1. **Keep project policies focused** — don't duplicate global rules
 2. **Document why** — use the `description` field liberally
-3. **Test before committing** — `rampart policy lint .rampart/policy.yaml`
+3. **Test before committing** — `rampart policy check .rampart/policy.yaml`
 4. **Review policy PRs carefully** — they affect everyone on the team
 
 ## See Also

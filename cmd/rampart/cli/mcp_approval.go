@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/peg/rampart/internal/audit"
@@ -69,14 +68,8 @@ func requestMCPServeApproval(ctx context.Context, call engine.ToolCall, message 
 	if !isServeRunning(serveURL) {
 		return approvalNotQueuedError("approval requires a running Rampart service (`rampart serve`)")
 	}
-	client := &hookApprovalClient{
-		serveURL:       strings.TrimRight(serveURL, "/"),
-		token:          token,
-		logger:         logger,
-		autoDiscovered: true,
-		errWriter:      errWriter,
-		onQueued:       onQueued,
-	}
+	client := newHookApprovalClient(serveURL, token, true, logger, errWriter)
+	client.onQueued = onQueued
 	switch client.requestApprovalCtx(ctx, call, message, timeout) {
 	case hookAllow:
 		return nil

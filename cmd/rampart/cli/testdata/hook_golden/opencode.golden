@@ -1,0 +1,64 @@
+### allow
+--- stdout
+{"decision":"allow","reason":"no matching rule; using default action"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### deny
+--- stdout
+{"decision":"deny","reason":"golden deny"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask
+--- stdout
+{"decision":"deny","reason":"OpenCode approval-required actions are refused; no Rampart approval bridge is installed"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_audit
+--- stdout
+{"decision":"deny","reason":"OpenCode approval-required actions are refused; no Rampart approval bridge is installed"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### ask_headless_only
+--- stdout
+{"decision":"deny","reason":"OpenCode approval-required actions are refused; no Rampart approval bridge is installed"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### monitor_deny
+--- stdout
+{"decision":"allow","reason":"golden deny"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### invalid_input
+--- stdout
+{"decision":"deny","reason":"parse failure: hook: invalid OpenCode input"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+
+### invalid_input_monitor
+--- stdout
+{"decision":"allow","reason":"parse failure: hook: invalid OpenCode input"}
+--- stderr
+--- os.Stderr
+--- error
+<nil>
+

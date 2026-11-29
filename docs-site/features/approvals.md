@@ -15,12 +15,15 @@ the host's own prompt instead; see
 ## From the terminal
 
 ```bash
-rampart pending --details   # list what is waiting
+rampart approve             # list what is waiting
+rampart approve --details   # list with the complete actions
 rampart approve 01HGW1      # a unique ID prefix is enough
 rampart deny 01HGW1
 ```
 
-With exactly one pending request, `rampart approve` and `rampart deny` need no ID.
+With exactly one pending request, `rampart approve` approves it and
+`rampart deny` denies it without an ID. Use `rampart approve --list` to list
+without approving.
 
 ## The approvals page
 
@@ -34,7 +37,7 @@ Open it in a browser on the same machine. The page lists pending requests with
 **Approve** and **Deny** buttons, an **Always allow this** option that writes a
 permanent allow rule, and recent decisions. It refreshes on its own.
 
-Background or logged `serve` output leaves the token out. Run `rampart token`
+Background or logged `serve` output leaves the token out. Run `rampart token show`
 in your own terminal and open `http://localhost:9090/approvals#token=<token>`.
 
 ## From your phone
@@ -77,7 +80,7 @@ notify:
   on: ["deny", "ask"]   # any of: deny, watch, ask
 ```
 
-Rampart POSTs the same JSON to every URL. `text` and `content` carry a one-line
+Rampart POSTs this JSON to the URL. `text` and `content` carry a one-line
 summary, so Slack, Mattermost and Discord incoming webhooks show it as is; any
 other endpoint can read the fields. The old `platform:` field is ignored.
 

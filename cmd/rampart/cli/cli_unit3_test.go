@@ -51,9 +51,9 @@ func TestNewInitCmd_WithProfile(t *testing.T) {
 	}
 }
 
-// --- followAuditFile with data (audit.go) ---
+// --- followAuditDir with data (audit.go) ---
 
-func TestFollowAuditFile_WithEvents(t *testing.T) {
+func TestFollowAuditDir_WithEvents(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "audit.jsonl")
@@ -78,7 +78,11 @@ func TestFollowAuditFile_WithEvents(t *testing.T) {
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		done := make(chan error, 1)
-		go func() { done <- followAuditFile(cmd, dir, path, true) }()
+		go func() {
+			done <- followAuditDir(cmd, dir, func(e audit.Event) error {
+				return writePrettyEvents(cmd.OutOrStdout(), []audit.Event{e}, true)
+			})
+		}()
 		// Wait until the follower has captured the initial offset and is polling.
 		synctest.Wait()
 		event.ID = "appended"

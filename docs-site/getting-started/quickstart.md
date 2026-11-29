@@ -62,7 +62,7 @@ Then, in another terminal:
 
 ```bash
 rampart status      # protection, mode, today's decisions
-rampart watch       # live view of every decision
+rampart log -f      # live view of every decision
 ```
 
 ## Next

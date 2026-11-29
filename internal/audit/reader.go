@@ -15,7 +15,7 @@
 //
 // ReadEventsFromOffset reads JSONL audit events from a file starting at a byte offset.
 // It returns parsed events, the new offset after reading, and any error.
-// This is the shared implementation used by both CLI audit commands and the watch TUI.
+// This is the shared implementation used by the CLI and the serve audit API.
 package audit
 
 import (

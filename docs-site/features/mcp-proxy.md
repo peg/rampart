@@ -25,7 +25,7 @@ rampart mcp --mode monitor -- npx @modelcontextprotocol/server-filesystem .
 
 !!! warning "Approval limits"
     `rampart mcp` evaluates policies locally. In enforce mode, an `ask` creates
-    a request in the running `rampart serve` queue, shown by `rampart pending`
+    a request in the running `rampart serve` queue, shown by `rampart approve --list`
     and the approvals page, and holds the call until the request is resolved or
     expires under the service's approval timeout, waiting at most five
     minutes. Approval forwards the original request unchanged. Denial, expiry,

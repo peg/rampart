@@ -511,8 +511,7 @@ func printDoctorSummary(w io.Writer, useColor bool) {
 
 	// Next steps
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "  %s→ rampart watch%s    — see policy decisions in real time\n", dim, reset)
-	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history\n", dim, reset)
+	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history (--follow for live)\n", dim, reset)
 	fmt.Fprintf(w, "  %s→ rampart status%s   — protection summary\n", dim, reset)
 }
 
@@ -661,13 +660,13 @@ func doctorPolicies(emit emitFn) int {
 		case lintResult.HasErrors():
 			emit("Policy", "fail",
 				fmt.Sprintf("~/%s (%d policies, %d lint error(s))", rel, count, lintResult.Errors)+
-					hintSep+fmt.Sprintf("rampart policy lint %s", path))
+					hintSep+fmt.Sprintf("rampart policy check %s", path))
 			issues++
 		case isManagedEmptyCustom:
 			emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid placeholder)", rel, count))
 		case lintResult.Warnings > 0:
 			emit("Policy", "ok",
-				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run lint for details)", rel, count, lintResult.Warnings))
+				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run rampart policy check on it for details)", rel, count, lintResult.Warnings))
 		default:
 			if data, readErr := os.ReadFile(path); readErr == nil && builtInProfiles[filepath.Base(path)] {
 				if _, unedited := shippedProfileCopy(filepath.Base(path), data); unedited {
@@ -871,7 +870,7 @@ func doctorPending(emit emitFn, serveURL, token string) int {
 		count = len(pending)
 	}
 	if count > 0 {
-		emit("Pending", "warn", fmt.Sprintf("%d approval(s) pending — check 'rampart approve list'", count))
+		emit("Pending", "warn", fmt.Sprintf("%d approval(s) pending — check 'rampart approve --list'", count))
 		return 1 // warning, not a hard failure
 	}
 	emit("Pending", "ok", "no pending approvals")

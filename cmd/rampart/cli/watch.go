@@ -18,136 +18,35 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
-	"github.com/peg/rampart/internal/watch"
 	"github.com/spf13/cobra"
 )
 
+// newWatchCmd is the hidden stub left where the 'rampart watch' TUI was.
+// It accepts any old flags and points at the commands that replaced it.
 func newWatchCmd(_ *rootOptions) *cobra.Command {
-	var auditFile string
-	var policyName string
-	var mode string
-	var agent string
-	var decision string
-	var tool string
-	var serveURL string
-	var quiet bool
-
-	cmd := &cobra.Command{
-		Use:   "watch",
-		Short: "Live TUI dashboard for audit decisions",
+	return &cobra.Command{
+		Use:                "watch",
+		Short:              "Removed: use 'rampart log --follow' and 'rampart approve'",
+		Hidden:             true,
+		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			resolvedServeURL, resolvedServeToken, err := resolveWatchServeConfig(cmd, serveURL)
+			fallback := fmt.Sprintf("http://localhost:%d", defaultServePort)
+			serveURL, err := resolveServeURLStrict("", fallback)
 			if err != nil {
-				return err
+				serveURL = fallback
 			}
-			resolvedDir, err := expandHome(auditFile)
-			if err != nil {
-				return err
-			}
-			resolvedDir = filepath.Clean(resolvedDir)
-
-			if err := os.MkdirAll(resolvedDir, 0o700); err != nil {
-				return fmt.Errorf("watch: create audit dir: %w", err)
-			}
-
-			latestFile, err := latestAuditFile(resolvedDir)
-			if err != nil {
-				return fmt.Errorf("watch: find audit file: %w", err)
-			}
-
-			return watch.Run(cmd.Context(), watch.Config{
-				AuditFile:  latestFile,
-				PolicyName: policyName,
-				Mode:       mode,
-				Agent:      agent,
-				Decision:   decision,
-				Tool:       tool,
-				Out:        cmd.OutOrStdout(),
-				ServeURL:   resolvedServeURL,
-				ServeToken: resolvedServeToken,
-				Quiet:      quiet,
-			})
+			fmt.Fprintf(cmd.OutOrStdout(), "rampart watch was removed: use 'rampart log --follow' for live decisions and 'rampart approve' or %s/approvals for pending approvals.\n", strings.TrimRight(serveURL, "/"))
+			return nil
 		},
 	}
-
-	cmd.Flags().StringVar(&auditFile, "audit-dir", "~/.rampart/audit", "Directory containing audit JSONL files")
-	cmd.Flags().StringVar(&policyName, "policy", "standard.yaml", "Policy file name to display in status")
-	cmd.Flags().StringVar(&mode, "mode", "enforce", "Display mode label")
-	cmd.Flags().StringVar(&agent, "agent", "all", "Filter to a single agent in view")
-	cmd.Flags().StringVar(&decision, "decision", "", "Filter by decision (allow, deny, log)")
-	cmd.Flags().StringVar(&tool, "tool", "", "Filter by tool name (e.g., exec, read, write)")
-	addServeURLFlag(cmd, &serveURL, "Rampart service URL override for interactive approvals (default: auto-discover via url/config/state)")
-	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Suppress noisy system commands (ip neigh, systemd, etc.)")
-
-	return cmd
-}
-
-func resolveWatchServeConfig(cmd *cobra.Command, serveURL string) (string, string, error) {
-	resolvedURL := strings.TrimSpace(serveURL)
-	var resolvedToken string
-	errW := cmd.ErrOrStderr()
-
-	if !cmd.Flags().Changed("serve-url") && resolvedURL == "" {
-		strictURL, err := resolveServeURLStrict("", fmt.Sprintf("http://localhost:%d", defaultServePort))
-		if err != nil {
-			return "", "", fmt.Errorf("watch: resolve serve URL: %w", err)
-		}
-		resolvedURL = strictURL
-		fmt.Fprintf(errW, "Note: using serve URL %s\n", resolvedURL)
-	}
-
-	if tok, source, err := resolveTokenForEndpoint(resolvedURL, ""); err != nil {
-		return "", "", fmt.Errorf("watch: resolve serve credentials: %w", err)
-	} else if tok != "" {
-		resolvedToken = tok
-		if source == "file" {
-			fmt.Fprintln(errW, "Note: using auto-discovered serve token from ~/.rampart/token")
-		}
-	}
-
-	return resolvedURL, resolvedToken, nil
-}
-
-// latestAuditFile returns the most recently modified *.jsonl file in dir.
-// Falls back to a predicted daily filename if no files exist yet.
-func latestAuditFile(dir string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
-	if err != nil {
-		return "", err
-	}
-	if len(matches) == 0 {
-		today := time.Now().UTC().Format("2006-01-02")
-		return filepath.Join(dir, today+".jsonl"), nil
-	}
-	matches = preferManagedAuditFiles(matches)
-	// Pick the most recently modified file.
-	var latest string
-	var latestMod time.Time
-	for _, m := range matches {
-		info, err := os.Stat(m)
-		if err != nil {
-			continue
-		}
-		if info.ModTime().After(latestMod) {
-			latestMod = info.ModTime()
-			latest = m
-		}
-	}
-	if latest == "" {
-		sort.Strings(matches)
-		latest = matches[len(matches)-1]
-	}
-	return latest, nil
 }
 
 func expandHome(path string) (string, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
-		return "", fmt.Errorf("watch: audit file path is empty")
+		return "", fmt.Errorf("audit directory path is empty")
 	}
 	if !strings.HasPrefix(trimmed, "~/") && !strings.HasPrefix(trimmed, `~\`) && trimmed != "~" {
 		return trimmed, nil
@@ -166,10 +65,10 @@ func expandHome(path string) (string, error) {
 func homeDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("watch: resolve home directory: %w", err)
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	if strings.TrimSpace(home) == "" {
-		return "", fmt.Errorf("watch: home directory is empty")
+		return "", fmt.Errorf("home directory is empty")
 	}
 	return home, nil
 }

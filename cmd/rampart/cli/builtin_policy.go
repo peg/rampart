@@ -571,3 +571,8 @@ func isBuiltInCopyPath(path string) bool {
 	abs, err := filepath.Abs(path)
 	return err == nil && samePath(filepath.Dir(abs), filepath.Join(dir, "policies"))
 }
+
+func isPolicyYAMLFile(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".yaml" || ext == ".yml"
+}

@@ -47,7 +47,7 @@ agent on your model through Ollama. It works the same for `codex` and
 `opencode`. To use llama.cpp or LM Studio with Claude Code or Codex, add
 `--base-url http://127.0.0.1:8080`.
 
-Watch decisions live with `rampart watch`.
+Watch decisions live with `rampart log --follow`.
 
 ## Learn more
 

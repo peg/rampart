@@ -19,10 +19,8 @@ agent loaded it.
 
 ## `rampart launch` problems
 
-**`no model server answered at <url>`.** Nothing replied at that address.
-Start the server ([Ollama](../local-models/ollama.md),
-[llama.cpp](../local-models/llama-cpp.md), [LM Studio](../local-models/lm-studio.md))
-and check it with `curl <url>`. For Ollama, launch uses `OLLAMA_HOST` if set.
+**`no model server answered at <url>`**, a wrong port, or a model that does
+not call tools: see [Local model troubleshooting](../local-models/troubleshooting.md).
 
 **`` `ollama` was not found on PATH ``.** Claude Code and OpenCode launch
 through Ollama unless you pass `--base-url`. Install Ollama, or point
@@ -76,7 +74,7 @@ over an allow. See [Customizing policy](../guides/customizing-policy.md).
 To check a policy file you wrote:
 
 ```bash
-rampart policy lint ./policy.yaml
+rampart policy check ./policy.yaml
 rampart --config ./policy.yaml test "git status"
 ```
 
