@@ -79,7 +79,7 @@ self-approve or mutate policies).`,
 			return nil
 		},
 	}
-	rotateCmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompt")
+	addYesFlag(rotateCmd, &force, "Skip confirmation prompt", "force")
 	cmd.AddCommand(rotateCmd)
 
 	// Per-agent token management subcommands.

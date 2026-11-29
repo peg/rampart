@@ -40,7 +40,7 @@ Use --yes to skip confirmation prompts.`,
 		},
 	}
 
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompts")
+	addYesFlag(cmd, &yes, "Skip confirmation prompts")
 	return cmd
 }
 

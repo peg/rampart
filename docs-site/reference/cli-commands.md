@@ -664,6 +664,7 @@ rampart rules --project                        # List only project rules
 rampart rules --json                           # JSON output for scripting
 rampart rules remove 1                         # Remove rule by index
 rampart rules reset                            # Remove all override rules
+rampart rules reset --yes                      # Skip confirmation
 ```
 
 ## Policy Inspection
@@ -773,11 +774,11 @@ rampart token show
 
 ### `rampart token rotate`
 
-Generate and persist a new admin bearer token. Prompts for confirmation unless `--force` is given.
+Generate and persist a new admin bearer token. Prompts for confirmation unless `--yes` (`-y`) is given.
 
 ```bash
 rampart token rotate
-rampart token rotate --force
+rampart token rotate --yes
 ```
 
 ## Token Management
@@ -837,7 +838,7 @@ rampart token info abc123
 
 ## Runtime config
 
-Commands find the local service in this order: flag (`--serve-url`, `--api`),
+Commands find the local service in this order: flag (`--serve-url`),
 environment (`RAMPART_URL`, `RAMPART_SERVE_URL`, `RAMPART_API`),
 `~/.rampart/config.yaml`, then `http://127.0.0.1:9090`.
 
@@ -845,6 +846,11 @@ environment (`RAMPART_URL`, `RAMPART_SERVE_URL`, `RAMPART_API`),
 # ~/.rampart/config.yaml
 url: http://127.0.0.1:9090
 ```
+
+Every command that talks to the service takes `--serve-url`, and every
+command that asks for confirmation takes `--yes` (`-y`). Older spellings
+(`--api`, and `--force` on `rules remove`, `rules reset` and `token rotate`)
+still work as hidden aliases.
 
 `serve_url` is an older alias for `url`. `api` overrides only the
 approval and control API, and is rarely needed.

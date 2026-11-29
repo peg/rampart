@@ -333,8 +333,8 @@ First run 'rampart rules' to see rule numbers, then:
 		SilenceUsage: true,
 	}
 
-	cmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompt")
-	cmd.Flags().StringVar(&apiAddr, "api", "", "Rampart API address override for reload (default: auto-discover via url/config/state)")
+	addYesFlag(cmd, &force, "Skip confirmation prompt", "force")
+	addServeURLFlag(cmd, &apiAddr, "Rampart service URL override for reload (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&token, "token", "", "API auth token (or set RAMPART_TOKEN)")
 
 	// Custom error handler to catch negative numbers being parsed as flags
@@ -478,8 +478,8 @@ func newRulesResetCmd(opts *rootOptions) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompt")
-	cmd.Flags().StringVar(&apiAddr, "api", "", "Rampart API address override for reload (default: auto-discover via url/config/state)")
+	addYesFlag(cmd, &force, "Skip confirmation prompt", "force")
+	addServeURLFlag(cmd, &apiAddr, "Rampart service URL override for reload (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&token, "token", "", "API auth token (or set RAMPART_TOKEN)")
 	return cmd
 }

@@ -236,7 +236,7 @@ Supported agents: ` + launchTargetNames() + `.`,
 	}
 	cmd.Flags().StringVar(&model, "model", "", "Local model name passed to the agent (for example qwen3-coder)")
 	cmd.Flags().StringVar(&baseURL, "base-url", "", "Model server URL (llama.cpp, LM Studio) to use instead of Ollama")
-	cmd.Flags().StringVar(&serveURL, "serve-url", "", "Rampart service URL override used for verification")
+	addServeURLFlag(cmd, &serveURL, "Rampart service URL override used for verification")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "Timeout for each verification check")
 	cmd.Flags().BoolVar(&noSandbox, "no-sandbox", false, "Do not turn on the agent's own sandbox")
 	return cmd
