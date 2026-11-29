@@ -80,7 +80,7 @@ notify:
   on: ["deny", "ask"]   # any of: deny, watch, ask
 ```
 
-Rampart POSTs the same JSON to every URL. `text` and `content` carry a one-line
+Rampart POSTs this JSON to the URL. `text` and `content` carry a one-line
 summary, so Slack, Mattermost and Discord incoming webhooks show it as is; any
 other endpoint can read the fields. The old `platform:` field is ignored.
 

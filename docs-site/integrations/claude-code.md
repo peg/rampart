@@ -174,8 +174,8 @@ rampart log --follow
 
 ## Custom Policy
 
-Claude Code hooks always start from Rampart's built-in `standard` profile. To
-customize it:
+Claude Code hooks start from Rampart's built-in profiles, which load from the
+binary. To customize them:
 
 - Use `rampart allow "<command>"` or `rampart block "<command>"` for a
   durable rule. A command `allow` without `--for` or `--once` overrides `ask`
@@ -183,10 +183,8 @@ customize it:
 - Add your own policy file with new policy names in `~/.rampart/policies/`.
   It applies from the next tool call.
 
-Editing a copied `~/.rampart/policies/standard.yaml`, or changing
-`default_action` there, does not change hook decisions, because the built-in
-policies of the same name win. `rampart test` reads that file, so its answer
-can differ from the hook's while such a copy exists.
+Do not copy `standard.yaml` into `~/.rampart/policies/` to edit it: built-in
+policies win over a policy of the same name.
 
 See the [policy schema](../reference/policy-schema.md) for the full policy format.
 

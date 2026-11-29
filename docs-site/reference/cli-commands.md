@@ -279,8 +279,10 @@ echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | rampart hook
 
 **Policy resolution.** A hook runs in whatever directory the agent is working
 in, so it does not take its baseline policy from that directory. The baseline
-is an explicit `--config` if you pass one, otherwise the embedded standard
-profile. Policies in `~/.rampart/policies/` (or `--config-dir`) are added to the
+is an explicit `--config` if you pass one, otherwise the built-in profiles
+selected in `~/.rampart/policy-mode.yaml` (a mode plus any packs, such as the
+`guard` pack `protect` turns on; `standard` when the file is missing). Built-in
+profiles load from the binary. Policies in `~/.rampart/policies/` (or `--config-dir`) are added to the
 baseline, which wins when both define a policy with the same name. A
 `rampart.yaml` found in the working directory is layered on top as a project
 policy: it can add restrictions, and it cannot relax the baseline or change
@@ -306,7 +308,7 @@ rampart serve --public-url https://box.tailnet.ts.net  # Reached via tailscale s
 
 `--addr` takes a bare IP address (e.g. `127.0.0.1`, `0.0.0.0`, `::1`). Defaults to `127.0.0.1` (localhost only) — use `--addr 0.0.0.0` to listen on all interfaces. `--audit-dir` sets the directory for audit log output (defaults to `~/.rampart/audit/`).
 
-Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address (`--resolve-base-url` is an old alias). `serve` only answers requests whose Host is loopback or the `--public-url` host. The old `--tls-cert`, `--tls-key` and `--tls-auto` flags now exit with an error. See [Approvals](../features/approvals.md).
+Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address. `serve` only answers requests whose Host is loopback or the `--public-url` host. See [Approvals](../features/approvals.md).
 
 #### Diagnostic log retention
 
@@ -367,7 +369,8 @@ rampart mcp --mode monitor -- server            # Audit only
 
 ### `rampart init`
 
-Initialize a policy file.
+Write a starter `rampart.yaml` and record the chosen built-in profile in
+`~/.rampart/policy-mode.yaml`, as the mode or as a pack on top of it.
 
 ```bash
 rampart init                          # Standard profile
@@ -454,7 +457,7 @@ If the plugin is missing or the OpenClaw version is too old:
 
 ### `rampart status`
 
-Quick dashboard showing configured agents, the strongest current verification
+Summary of configured agents, the strongest current verification
 evidence, policy-service mode, and today's event counts.
 
 ```bash
@@ -652,7 +655,7 @@ rampart policy list --json             # JSON output
 
 ### `rampart policy show <name>`
 
-Print the full YAML of a built-in profile without installing it.
+Print the full YAML of a built-in profile.
 
 ```bash
 rampart policy show standard
@@ -687,83 +690,12 @@ Deny a pending command.
 rampart deny <id>
 ```
 
-## Token
+## Tokens
 
-### `rampart token`
-
-Top-level command for managing authentication tokens. Without a subcommand, shows help. Use `rampart token show` to print the current admin token.
-
-### `rampart token show`
-
-Print the current admin bearer token (read from `~/.rampart/token`).
-
-```bash
-rampart token show
-```
-
-### `rampart token rotate`
-
-Generate and persist a new admin bearer token. Prompts for confirmation unless `--yes` (`-y`) is given.
-
-```bash
-rampart token rotate
-rampart token rotate --yes
-```
-
-## Token Management
-
-Per-agent tokens let you issue scoped tokens for individual agents with different policy enforcement levels. Agent tokens are `eval`-only by default — they can submit tool calls but cannot approve requests or modify policies.
-
-### `rampart token create`
-
-Create a new per-agent token. The full token is printed once at creation — save it, as it cannot be retrieved later.
-
-```bash
-rampart token create --agent codex
-rampart token create --agent codex --policy paranoid --note "CI pipeline"
-rampart token create --agent claude-code --expires 30d
-rampart token create --agent admin-bot --scope eval --scope admin
-rampart token create --agent codex --json
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--agent` | _(required)_ | Agent name (e.g., `codex`, `claude-code`, `openclaw`) |
-| `--policy` | _(global)_ | Policy profile to apply (e.g., `paranoid`, `standard`) |
-| `--note` | _(none)_ | Human-readable note |
-| `--scope` | `eval` | Token scopes: `eval`, `admin` (repeatable) |
-| `--expires` | _(never)_ | Token expiry duration (e.g., `24h`, `7d`, `30d`) |
-| `--json` | `false` | Output as JSON |
-
-### `rampart token list`
-
-List all per-agent tokens. Token values are masked — only the ID prefix is shown.
-
-```bash
-rampart token list
-rampart token list --json
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--json` | `false` | Output as JSON |
-
-### `rampart token revoke <token-id-or-prefix>`
-
-Revoke a per-agent token by its ID or ID prefix. Revoked tokens are rejected immediately by the proxy.
-
-```bash
-rampart token revoke abc123
-rampart token revoke abc                  # Revoke by prefix (must be unambiguous)
-```
-
-### `rampart token info <token-id-or-prefix>`
-
-Show full details for a per-agent token.
-
-```bash
-rampart token info abc123
-```
+`rampart token` is hidden from help: `serve` prints the approvals link with the
+admin token in it. `rampart token` prints the admin bearer token, and
+`rampart token --help` lists the subcommands for rotating it and for
+per-agent tokens.
 
 ## Runtime config
 

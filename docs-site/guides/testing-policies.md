@@ -119,7 +119,7 @@ rampart test my-policy.yaml
 By default, `rampart test` uses `rampart.yaml` in the current directory or falls back to the standard profile. Override with `--config`:
 
 ```bash
-rampart test tests.yaml --config ~/.rampart/policies/standard.yaml
+rampart test tests.yaml --config ./my-policy.yaml
 ```
 
 Test suite files can also specify a `policy:` key:

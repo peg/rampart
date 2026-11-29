@@ -870,7 +870,7 @@ func doctorPending(emit emitFn, serveURL, token string) int {
 		count = len(pending)
 	}
 	if count > 0 {
-		emit("Pending", "warn", fmt.Sprintf("%d approval(s) pending — check 'rampart approve list'", count))
+		emit("Pending", "warn", fmt.Sprintf("%d approval(s) pending — check 'rampart approve --list'", count))
 		return 1 // warning, not a hard failure
 	}
 	emit("Pending", "ok", "no pending approvals")
