@@ -170,7 +170,7 @@ func runSetupOpenClawPluginForServeURL(w io.Writer, errW io.Writer, requestedSer
 	fmt.Fprintln(w, "  Audit log:       ~/.rampart/audit/")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "  → Restart the gateway if it was not restarted automatically:  openclaw gateway restart")
-	fmt.Fprintln(w, "  → Run `rampart watch` to see policy decisions in real time")
+	fmt.Fprintln(w, "  → Run `rampart log --follow` to see policy decisions in real time")
 	fmt.Fprintln(w, "  → Run `rampart doctor` to verify your setup")
 
 	return nil

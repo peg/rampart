@@ -40,6 +40,8 @@ func newStatusCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Show Rampart protection status",
 		Long:  "Display a quick summary of Rampart protection status, mode, and today's events.",
+		// inventory is the old name of this command; it was merged into status.
+		Aliases: []string{"inventory"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runStatus(cmd.OutOrStdout(), jsonOut)
 		},

@@ -128,7 +128,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	setupCmd := newSetupCmd(opts)
 	doctorCmd := newDoctorCmd()
 	statusCmd := newStatusCmd()
-	inventoryCmd := newInventoryCmd(opts)
 	tokenCmd := newTokenShowCmd()
 	testCmd := newTestCmd(opts)
 	protectCmd := newProtectCmd(opts)
@@ -147,32 +146,27 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	statusCmd.GroupID = groupStart
 
 	setupCmd.GroupID = groupSetup
-	upgradeCmd.GroupID = groupSetup
+	versionCmd.GroupID = groupSetup
 	uninstallCmd.GroupID = groupSetup
 	doctorCmd.GroupID = groupSetup
 
 	policyCmd.GroupID = groupPolicy
 	testCmd.GroupID = groupPolicy
-	watchCmd.GroupID = groupPolicy
 	allowCmd.GroupID = groupPolicy
 	blockRuleCmd.GroupID = groupPolicy
 	rulesCmd.GroupID = groupPolicy
 
 	serveCmd.GroupID = groupRuntime
-	tokenCmd.GroupID = groupRuntime
-	inventoryCmd.GroupID = groupRuntime
 	logCmd.GroupID = groupRuntime
 
 	approveCmd.GroupID = groupApprovals
 	denyCmd.GroupID = groupApprovals
-	pendingCmd.GroupID = groupApprovals
 
 	hookCmd.GroupID = groupHooks
 	preloadCmd.GroupID = groupHooks
 	wrapCmd.GroupID = groupHooks
 
 	// Group the stragglers so they don't clutter "Additional Commands"
-	auditCmd.GroupID = groupRuntime
 	initCmd.GroupID = groupSetup
 	mcpCmd.GroupID = groupHooks
 
@@ -193,7 +187,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.AddCommand(setupCmd)
 	cmd.AddCommand(doctorCmd)
 	cmd.AddCommand(statusCmd)
-	cmd.AddCommand(inventoryCmd)
 	cmd.AddCommand(tokenCmd)
 	cmd.AddCommand(testCmd)
 	cmd.AddCommand(protectCmd)

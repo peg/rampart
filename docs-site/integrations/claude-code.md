@@ -153,7 +153,7 @@ Just use Claude Code normally:
 claude
 ```
 
-Allowed calls continue normally. Use `rampart watch` or the local audit log to
+Allowed calls continue normally. Use `rampart log` to
 confirm which calls actually crossed the Rampart boundary.
 
 ## Verification
@@ -169,7 +169,7 @@ prove that a Claude process loaded and invoked the hook.
 ## Monitor in Real Time
 
 ```bash
-rampart watch
+rampart log --follow
 ```
 
 ## Custom Policy
@@ -218,5 +218,5 @@ echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | rampart hook
 ### Check audit log
 
 ```bash
-rampart audit tail
+rampart log
 ```

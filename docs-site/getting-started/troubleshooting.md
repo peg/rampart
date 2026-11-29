@@ -76,7 +76,7 @@ over an allow. See [Customizing policy](../guides/customizing-policy.md).
 To check a policy file you wrote:
 
 ```bash
-rampart policy lint ./policy.yaml
+rampart policy check ./policy.yaml
 rampart --config ./policy.yaml test "git status"
 ```
 

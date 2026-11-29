@@ -74,7 +74,7 @@ func TestFormatDenyMessageRedactsPresentationAndOmitsAlteredAllowances(t *testin
 	}
 }
 
-func TestTestAndAuditStatsOmitColorWhenPiped(t *testing.T) {
+func TestTestAndLogOmitColorWhenPiped(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	t.Chdir(dir)
@@ -86,7 +86,7 @@ func TestTestAndAuditStatsOmitColorWhenPiped(t *testing.T) {
 	for _, args := range [][]string{
 		{"test", "rm -rf /"},
 		{"test", "git status"},
-		{"audit", "stats", "--audit-dir", dir},
+		{"log", "--audit-dir", dir},
 	} {
 		stdout, _, _ := runCLI(t, args...)
 		if stdout == "" {

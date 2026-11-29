@@ -236,17 +236,15 @@ hook with `failClosed: true`. The setup command does not write Cursor's project,
 team, enterprise, or Cloud Agent configuration. Use `rampart protect cursor`
 for the managed service, Guard policy, setup, and verification journey.
 
-### `rampart upgrade`
+### `rampart version`
 
-Print the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
+Print the version and the command that upgrades Rampart for how it was installed: `brew upgrade peg/tap/rampart` for Homebrew, the `install.ps1` one-liner on Windows, and the `install.sh` one-liner otherwise. It makes no network requests and changes no files. The installers verify checksums, replace the binary, and restart managed Rampart services.
 
 ```bash
-rampart upgrade                       # Show the upgrade command for this install
-rampart upgrade --no-binary           # Move old built-in profile copies to ~/.rampart/policies/.old
-rampart upgrade --no-binary --dry-run # Show which files would move
+rampart version
 ```
 
-Built-in profiles load from the binary, so they never go stale. `rampart upgrade --no-binary` moves unedited copies that older releases wrote to `~/.rampart/policies/` into `~/.rampart/policies/.old/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
+Run `rampart protect` once after upgrading to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved. Built-in profiles load from the binary, so they never go stale. If `rampart doctor` reports an unedited copy that an older release wrote to `~/.rampart/policies/`, `rampart upgrade --no-binary` moves it to `~/.rampart/policies/.old/` (`--dry-run` shows what would move); edited and custom policy files are never modified.
 
 A custom `serve --background` launch is not a managed service; restart it with its original options and working directory.
 
@@ -482,17 +480,6 @@ The separate `default_action` describes local policy configuration. An
 allow-by-default policy can actively deny matching requests and does not imply
 monitor mode.
 
-### `rampart inventory`
-
-Local observability snapshot for automation and debugging.
-
-Use `--json` for a stable machine-readable contract (`rampart.inventory.v1`) that includes protected agents, policy file load status, audit footprint, and local `rampart serve` reachability.
-
-```bash
-rampart inventory
-rampart inventory --json
-```
-
 ### `rampart test`
 
 Dry-run commands against your policies or run a declarative test suite.
@@ -560,69 +547,18 @@ Exit code 0 if all tests pass, 1 if any fail. Designed for CI pipelines.
 
 ### `rampart log`
 
-Pretty-print recent audit events.
+Print recent audit events, search them, follow them, or verify the hash chain.
 
 ```bash
 rampart log                   # Last 20 events
 rampart log -n 50             # Last 50
 rampart log --deny            # Only denies
 rampart log --today           # Today only
+rampart log kubectl           # Search every audit file for a term
+rampart log --follow          # Stream new events
 rampart log --json            # Raw JSON output
-```
-
-### `rampart watch`
-
-Live terminal dashboard showing decisions in real time.
-
-```bash
-rampart watch
-```
-
-## Audit
-
-### `rampart audit tail`
-
-View recent audit events.
-
-```bash
-rampart audit tail                    # Last events
-rampart audit tail --follow           # Stream live
-```
-
-### `rampart audit verify`
-
-Check hash chain integrity.
-
-```bash
-rampart audit verify
-```
-
-### `rampart audit stats`
-
-Show decision breakdown.
-
-```bash
-rampart audit stats
-```
-
-### `rampart audit search`
-
-Query the audit trail.
-
-```bash
-rampart audit search <query>                     # Search events by text
-rampart audit search --tool exec --decision deny # Search with filters
-rampart audit search --agent claude-code "cmd"   # Search by agent
-```
-
-### `rampart audit replay`
-
-Replay audit events with timing.
-
-```bash
-rampart audit replay                  # Replay with original timing
-rampart audit replay --speed 2.0      # Replay at 2x speed  
-rampart audit replay --speed 0        # Replay instantly (no delays)
+rampart log verify            # Check hash chain integrity
+rampart log verify --since 2026-03-20
 ```
 
 ## Policy Customization
@@ -670,13 +606,20 @@ rampart rules reset --yes                      # Skip confirmation
 
 ## Policy Inspection
 
-### `rampart policy check`
+### `rampart policy check [file]`
 
-Validate YAML policy files.
+With no file, load the active policy configuration and report whether it is
+valid. With a file, lint it for errors, warnings, and suggestions: invalid YAML
+syntax, unknown action/condition values (with typo suggestions), rules with no
+conditions, excessive glob depth, common field confusion, shadowed rules, and
+missing `default_action`.
 
 ```bash
 rampart policy check
+rampart policy check ~/.rampart/policies/user-overrides.yaml
 ```
+
+Exit code `1` if errors are found; `0` if only warnings or info.
 
 ### `rampart policy explain`
 
@@ -690,18 +633,7 @@ rampart policy explain --config ~/.rampart/policies/user-overrides.yaml "sudo tr
 
 ## Policy Management
 
-Commands for linting, discovering, and managing policy profiles.
-
-### `rampart policy lint <file>`
-
-Lint a policy YAML file for errors, warnings, and suggestions. Checks for invalid YAML syntax, unknown action/condition values (with typo suggestions), rules with no conditions, excessive glob depth, common field confusion, shadowed rules, and missing `default_action`.
-
-```bash
-rampart policy lint policy.yaml
-rampart policy lint ~/.rampart/policies/user-overrides.yaml
-```
-
-Exit code `1` if errors are found; `0` if only warnings or info.
+Commands for discovering and managing policy profiles.
 
 ### `rampart policy list`
 
@@ -735,20 +667,16 @@ Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`,
 rampart policy remove my-policy
 ```
 
-### `rampart pending`
-
-List commands waiting for human approval.
-
-```bash
-rampart pending
-```
-
 ### `rampart approve`
 
-Approve a pending command.
+List commands waiting for human approval, or approve one. With no ID it lists
+them, and approves the request if exactly one is pending.
 
 ```bash
-rampart approve <id>
+rampart approve             # list (approves the only pending request)
+rampart approve --list      # list only
+rampart approve --details   # list with the complete redacted actions
+rampart approve <id>        # a unique ID prefix is enough
 ```
 
 ### `rampart deny`

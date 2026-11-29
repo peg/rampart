@@ -72,7 +72,6 @@ rampart test "rm -rf /"
 | `rampart setup` / `rampart protect` | ✅ Claude Code, Codex, Cline, Cursor, Copilot, and Antigravity |
 | `rampart hook` | ✅ Works |
 | `rampart test` | ✅ Works |
-| `rampart watch` | ✅ Works |
 | `rampart mcp` | ✅ Works |
 | Path-based policies | ✅ Works (auto-converts `\` to `/`) |
 

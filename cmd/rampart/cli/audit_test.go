@@ -75,7 +75,7 @@ func makeEvent(tool, command, agent, decision, message string) audit.Event {
 	}
 }
 
-func TestAuditTail_PrintsEvents(t *testing.T) {
+func TestAuditTailAliasPrintsEvents(t *testing.T) {
 	dir := t.TempDir()
 	events := []audit.Event{
 		makeEvent("exec", "git push", "main", "allow", "allowed"),
@@ -94,6 +94,21 @@ func TestAuditTail_PrintsEvents(t *testing.T) {
 	assert.Contains(t, stdout, "/etc/passwd")
 	assert.Contains(t, stdout, "sudo reboot")
 	assert.Contains(t, stdout, "npm test")
+
+	stdout, _, err = runCLI(t, "audit", "tail", "--lines", "2", "--audit-dir", dir, "--no-color")
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "/etc/passwd")
+	assert.Contains(t, stdout, "sudo reboot")
+	assert.Contains(t, stdout, "npm test")
+}
+
+func TestAuditVerifyAliasRunsLogVerify(t *testing.T) {
+	dir := t.TempDir()
+	createTestAuditFile(t, dir, []audit.Event{makeEvent("exec", "ls", "main", "allow", "ok")})
+
+	stdout, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir)
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "Chain verified: 1 events")
 }
 
 func TestAuditVerify_ValidChain(t *testing.T) {
@@ -104,7 +119,7 @@ func TestAuditVerify_ValidChain(t *testing.T) {
 	}
 	createTestAuditFile(t, dir, events)
 
-	stdout, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir)
+	stdout, _, err := runCLI(t, "log", "verify", "--audit-dir", dir)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "no tampering detected")
 	assert.Contains(t, stdout, "10 events")
@@ -124,7 +139,7 @@ func TestAuditVerify_MixedServiceChainAndStandaloneHooks(t *testing.T) {
 	writeStandaloneAuditEvent(t, hookPath,
 		makeEvent("write", "hook-b", "claude-code", "deny", "blocked"))
 
-	stdout, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir)
+	stdout, _, err := runCLI(t, "log", "verify", "--audit-dir", dir)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "2 chained events")
 	assert.Contains(t, stdout, "2 native-hook events")
@@ -141,7 +156,7 @@ func TestAuditVerify_StandaloneHookDetectsModification(t *testing.T) {
 	data = []byte(strings.Replace(string(data), `"action":"allow"`, `"action":"deny"`, 1))
 	require.NoError(t, os.WriteFile(hookPath, data, 0o600))
 
-	_, _, err = runCLI(t, "audit", "verify", "--audit-dir", dir)
+	_, _, err = runCLI(t, "log", "verify", "--audit-dir", dir)
 	require.ErrorContains(t, err, "RECORD MODIFIED")
 }
 
@@ -154,7 +169,7 @@ func TestAuditVerifySince_FiltersHookFilenameDate(t *testing.T) {
 		filepath.Join(dir, "audit-hook-2026-02-09.jsonl"),
 		makeEvent("exec", "new", "codex", "allow", "ok"))
 
-	stdout, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir, "--since", "2026-02-09")
+	stdout, _, err := runCLI(t, "log", "verify", "--audit-dir", dir, "--since", "2026-02-09")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "1 native-hook events across 1 files")
 }
@@ -212,7 +227,7 @@ func TestAuditVerifySince_AllowsPartialChainAndSkippedAnchor(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "audit-anchor.json"), anchorData, 0o644))
 
-	stdout, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir, "--since", "2026-02-09")
+	stdout, _, err := runCLI(t, "log", "verify", "--audit-dir", dir, "--since", "2026-02-09")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "1 events")
 	assert.Contains(t, stdout, "no tampering detected")
@@ -241,7 +256,7 @@ func TestAuditVerifySince_FailsMissingAnchorInsideWindow(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "audit-anchor.json"), anchorData, 0o644))
 
-	_, _, err = runCLI(t, "audit", "verify", "--audit-dir", dir, "--since", "2026-02-09")
+	_, _, err = runCLI(t, "log", "verify", "--audit-dir", dir, "--since", "2026-02-09")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "anchor event not found")
 }
@@ -349,7 +364,7 @@ func TestAuditVerify_AcceptsLegacyReopenAfterRotationLayout(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, rotatedName),
 		[]byte(string(headerLine)+"\n"+string(secondLine)+"\n"), 0o600))
 
-	stdout, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir)
+	stdout, _, err := runCLI(t, "log", "verify", "--audit-dir", dir)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "3 events")
 	assert.Contains(t, stdout, "no tampering detected")
@@ -384,7 +399,7 @@ func TestAuditVerify_RejectsTamperedContinuationHeader(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, rotatedName),
 		[]byte(string(headerLine)+"\n"+string(secondLine)+"\n"), 0o600))
 
-	_, _, err = runCLI(t, "audit", "verify", "--audit-dir", dir)
+	_, _, err = runCLI(t, "log", "verify", "--audit-dir", dir)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CHAIN BROKEN")
 }
@@ -419,70 +434,12 @@ func TestAuditVerify_BrokenChain(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
 
-	_, _, err := runCLI(t, "audit", "verify", "--audit-dir", dir)
+	_, _, err := runCLI(t, "log", "verify", "--audit-dir", dir)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CHAIN BROKEN")
 }
 
-func TestAuditStats_Counts(t *testing.T) {
-	dir := t.TempDir()
-	events := []audit.Event{
-		makeEvent("exec", "git push", "main", "allow", "ok"),
-		makeEvent("exec", "git pull", "main", "allow", "ok"),
-		makeEvent("exec", "rm -rf /", "main", "deny", "blocked"),
-		makeEvent("read", "/etc/passwd", "ops", "log", "flagged"),
-		makeEvent("exec", "npm test", "main", "allow", "ok"),
-	}
-	createTestAuditFile(t, dir, events)
-
-	stdout, _, err := runCLI(t, "audit", "stats", "--audit-dir", dir, "--no-color")
-	require.NoError(t, err)
-
-	assert.Contains(t, stdout, "Total events:  5")
-	assert.Contains(t, stdout, "allow")
-	assert.Contains(t, stdout, "deny")
-	assert.Contains(t, stdout, "watch")
-}
-
-func TestAuditStats_SinceFilter(t *testing.T) {
-	dir := t.TempDir()
-
-	now := time.Now().UTC()
-	events := []audit.Event{
-		makeEvent("exec", "old-cmd", "main", "allow", "ok"),
-		makeEvent("exec", "recent-cmd", "main", "deny", "blocked"),
-	}
-	// First event: 48h ago
-	events[0].Timestamp = now.Add(-48 * time.Hour)
-	// Second event: 1h ago
-	events[1].Timestamp = now.Add(-1 * time.Hour)
-
-	// Build chain manually with explicit timestamps
-	prevHash := ""
-	for i := range events {
-		events[i].ID = audit.NewEventID()
-		events[i].PrevHash = prevHash
-		require.NoError(t, events[i].ComputeHash())
-		prevHash = events[i].Hash
-	}
-
-	filename := "audit-2026-02-09T22-00-00.jsonl"
-	path := filepath.Join(dir, filename)
-	var lines []string
-	for _, e := range events {
-		data, err := json.Marshal(e)
-		require.NoError(t, err)
-		lines = append(lines, string(data))
-	}
-	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
-
-	stdout, _, err := runCLI(t, "audit", "stats", "--audit-dir", dir, "--since", "24h", "--no-color")
-	require.NoError(t, err)
-
-	assert.Contains(t, stdout, "Total events:  1")
-}
-
-func TestAuditSearch_FindsMatch(t *testing.T) {
+func TestLogSearch_FindsMatch(t *testing.T) {
 	dir := t.TempDir()
 	events := []audit.Event{
 		makeEvent("exec", "kubectl get pods", "main", "allow", "ok"),
@@ -491,42 +448,18 @@ func TestAuditSearch_FindsMatch(t *testing.T) {
 	}
 	createTestAuditFile(t, dir, events)
 
-	stdout, _, err := runCLI(t, "audit", "search", "kubectl", "--audit-dir", dir, "--no-color")
-	require.NoError(t, err)
-
-	assert.Contains(t, stdout, "kubectl get pods")
-	assert.Contains(t, stdout, "kubectl delete ns")
-	assert.Contains(t, stdout, "Found 2 matching events")
-}
-
-func TestAuditSearch_NoMatch(t *testing.T) {
-	dir := t.TempDir()
-	events := []audit.Event{
-		makeEvent("exec", "git push", "main", "allow", "ok"),
+	for _, args := range [][]string{
+		{"log", "KUBECTL"},
+		{"audit", "search", "kubectl"}, // hidden alias
+	} {
+		stdout, _, err := runCLI(t, append(args, "--audit-dir", dir, "--no-color")...)
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "kubectl get pods")
+		assert.Contains(t, stdout, "kubectl delete ns")
+		assert.NotContains(t, stdout, "git push")
 	}
-	createTestAuditFile(t, dir, events)
 
-	stdout, _, err := runCLI(t, "audit", "search", "nonexistent", "--audit-dir", dir, "--no-color")
+	stdout, _, err := runCLI(t, "log", "nonexistent", "--audit-dir", dir, "--no-color")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "Found 0 matching events")
-}
-
-func TestAuditReplay_PrintsAll(t *testing.T) {
-	dir := t.TempDir()
-	events := []audit.Event{
-		makeEvent("exec", "cmd-1", "main", "allow", "ok"),
-		makeEvent("exec", "cmd-2", "main", "deny", "blocked"),
-		makeEvent("exec", "cmd-3", "main", "log", "flagged"),
-	}
-	createTestAuditFile(t, dir, events)
-
-	stdout, _, err := runCLI(t, "audit", "replay", "--audit-dir", dir, "--speed", "0", "--no-color")
-	require.NoError(t, err)
-
-	assert.Contains(t, stdout, "[1/3]")
-	assert.Contains(t, stdout, "[2/3]")
-	assert.Contains(t, stdout, "[3/3]")
-	assert.Contains(t, stdout, "cmd-1")
-	assert.Contains(t, stdout, "cmd-2")
-	assert.Contains(t, stdout, "cmd-3")
+	assert.Contains(t, stdout, "No events found.")
 }

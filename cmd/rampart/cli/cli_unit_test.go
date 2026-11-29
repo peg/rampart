@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peg/rampart/internal/audit"
 	"github.com/spf13/cobra"
 )
 
@@ -353,9 +354,9 @@ func TestLoadLogEvents(t *testing.T) {
 
 // --- writeJSONEvents / writePrettyEvents (log.go) ---
 
-// --- followAuditFile (audit.go) ---
+// --- followAuditDir (audit.go) ---
 
-func TestFollowAuditFile_ContextCancel(t *testing.T) {
+func TestFollowAuditDir_ContextCancel(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "audit.jsonl")
 	os.WriteFile(f, []byte{}, 0o644)
@@ -365,7 +366,7 @@ func TestFollowAuditFile_ContextCancel(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- followAuditFile(cmd, dir, f, true)
+		done <- followAuditDir(cmd, dir, func(audit.Event) error { return nil })
 	}()
 
 	// Cancel immediately
@@ -377,7 +378,7 @@ func TestFollowAuditFile_ContextCancel(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("followAuditFile did not return after context cancel")
+		t.Fatal("followAuditDir did not return after context cancel")
 	}
 }
 

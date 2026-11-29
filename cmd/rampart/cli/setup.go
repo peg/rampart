@@ -800,7 +800,7 @@ Use --remove to uninstall (preserves policies and audit logs).`,
 			fmt.Fprintln(out, "")
 			fmt.Fprintf(out, "Policy: %s\n", describeBuiltInPolicy())
 			fmt.Fprintf(out, "Audit:  %s\n", filepath.Join(home, ".rampart", "audit"))
-			fmt.Fprintf(out, "Watch:  rampart watch\n")
+			fmt.Fprintf(out, "Log:    rampart log --follow\n")
 			if !openClawPackEnabled() {
 				fmt.Fprintln(out, "")
 				fmt.Fprintln(out, "💡 For OpenClaw, the openclaw profile is recommended:")

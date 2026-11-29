@@ -55,7 +55,7 @@ hooks still check ordinary allow and deny rules if the service is down.
 
 Every decision is appended to `~/.rampart/audit/` as JSON lines, one file a
 day, each entry hashed together with the one before so edits show up. Read it
-with `rampart watch`, `rampart log` or `rampart audit`. See
+with `rampart log`. See
 [Audit trail](../features/audit-trail.md).
 
 ## What it is not

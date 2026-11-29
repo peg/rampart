@@ -16,6 +16,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 
 	"github.com/peg/rampart/internal/build"
@@ -25,11 +26,21 @@ import (
 func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print build and runtime version information",
+		Short: "Print the version and how to upgrade",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return writeVersion(cmd.OutOrStdout())
+			return writeVersionAndUpgrade(cmd.OutOrStdout())
 		},
 	}
+}
+
+func writeVersionAndUpgrade(w io.Writer) error {
+	if err := writeVersion(w); err != nil {
+		return err
+	}
+	exe, _ := os.Executable()
+	_, err := fmt.Fprintf(w, "To upgrade: %s, then run 'rampart protect'\n", upgradeInstruction(runtime.GOOS, exe))
+	return err
 }
 
 func writeVersion(w io.Writer) error {

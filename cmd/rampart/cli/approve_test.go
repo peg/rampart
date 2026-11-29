@@ -197,7 +197,7 @@ func TestPendingDetailsShowsCompleteSafelyRenderedAction(t *testing.T) {
 	if err := listPendingDetails(cmd, "http://127.0.0.1:9090", "synthetic-token", false); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(output.String(), "forged-row") || !strings.Contains(output.String(), "review") || !strings.Contains(output.String(), "pending --details") {
+	if strings.Contains(output.String(), "forged-row") || !strings.Contains(output.String(), "review") || !strings.Contains(output.String(), "approve --details") {
 		t.Fatalf("unsafe or inaccessible compact view: %q", output.String())
 	}
 }
@@ -280,5 +280,51 @@ func TestApproveResolvesShortIDAndEscapesPath(t *testing.T) {
 	err := resolveApproval(cmd, "http://127.0.0.1:9090", "synthetic-token", []string{""}, false)
 	if err == nil || !strings.Contains(err.Error(), "approval ID is empty") || len(posted) != 0 {
 		t.Fatalf("empty ID: err=%v posted=%q", err, posted)
+	}
+}
+
+// Bare 'rampart approve' lists pending approvals, approving only when exactly
+// one is waiting; --list and the old 'pending' name never approve.
+func TestBareApproveListsUnlessOnePending(t *testing.T) {
+	a := map[string]any{"id": "01M8J95YAAAAAAAAAAAAAAAAAA", "tool": "exec", "command": "npm publish"}
+	b := map[string]any{"id": "01ZZZZZZCCCCCCCCCCCCCCCCCC", "tool": "exec", "command": "git push"}
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		pending []any
+		posted  int
+		want    string
+	}{
+		{"none", []string{"approve"}, nil, 0, "No pending approvals."},
+		{"several", []string{"approve"}, []any{a, b}, 0, "git push"},
+		{"one", []string{"approve"}, []any{a}, 1, "approved"},
+		{"list one", []string{"approve", "--list"}, []any{a}, 0, "npm publish"},
+		{"pending alias", []string{"pending"}, []any{a}, 0, "npm publish"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testSetHome(t, t.TempDir())
+			t.Setenv("RAMPART_TOKEN", "synthetic-token")
+			previousClient := rampartHTTPClient
+			t.Cleanup(func() { rampartHTTPClient = previousClient })
+			rampartHTTPClient = newRampartHTTPClient(0)
+			list, _ := json.Marshal(map[string]any{"approvals": tc.pending})
+			posted := 0
+			rampartHTTPClient.Transport = redirectTestTransport(func(r *http.Request) (*http.Response, error) {
+				body := []byte("{}")
+				if r.Method == http.MethodGet {
+					body = list
+				} else {
+					posted++
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
+			})
+			stdout, _, err := runCLI(t, append(tc.args, "--serve-url", "http://127.0.0.1:9090")...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if posted != tc.posted || !strings.Contains(stdout, tc.want) {
+				t.Fatalf("posted %d resolutions, want %d; output:\n%s", posted, tc.posted, stdout)
+			}
+		})
 	}
 }

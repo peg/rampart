@@ -53,7 +53,6 @@ func newPolicyCmd(opts *rootOptions) *cobra.Command {
 
 	cmd.AddCommand(newPolicyCheckCmd(opts))
 	cmd.AddCommand(newPolicyExplainCmd(opts))
-	cmd.AddCommand(newPolicyLintCmd())
 	cmd.AddCommand(newPolicyListCmd(opts))
 	cmd.AddCommand(newPolicyRulesCmd(opts))
 	cmd.AddCommand(newPolicyShowCmd(opts))
@@ -64,9 +63,28 @@ func newPolicyCmd(opts *rootOptions) *cobra.Command {
 
 func newPolicyCheckCmd(opts *rootOptions) *cobra.Command {
 	return &cobra.Command{
-		Use:   "check",
-		Short: "Validate policy configuration",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use: "check [file]",
+		// lint is the old name of 'check <file>'.
+		Aliases: []string{"lint"},
+		Short:   "Validate the active policy, or lint one policy file",
+		Long: `With no file, load the active policy configuration and report whether it is valid.
+
+With a file, lint it for errors, warnings, and suggestions:
+  - Invalid YAML syntax
+  - Unknown action values (with typo suggestions)
+  - Unknown condition fields (with typo suggestions)
+  - Rules with no conditions (matches everything)
+  - Excessive glob depth (quadratic complexity)
+  - Common field confusion (match/when, reason/message)
+  - Shadowed rules that can never fire
+  - Missing default_action
+
+Exit code: 1 if errors found, 0 if only warnings/info.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return lintPolicyFile(cmd, args[0])
+			}
 			store, cleanup, err := effectivePolicyStore(cmd, opts.configPath)
 			if err != nil {
 				return fmt.Errorf("policy: check failed: %w", err)
