@@ -146,7 +146,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				configWritten = true
 			}
 
-			// Built-in profiles load from the binary; config.yaml records
+			// Built-in profiles load from the binary; policy-mode.yaml records
 			// which one is the mode, or which pack is added.
 			mode, isMode := modeForProfile(selectedProfile)
 			var packs []string
@@ -154,7 +154,7 @@ func newInitCmd(opts *rootOptions) *cobra.Command {
 				packs = []string{selectedProfile}
 			}
 			if dryRun {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Dry run: would enable built-in profile %s in %s\n", selectedProfile, userConfigDisplayPath()); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Dry run: would enable built-in profile %s in %s\n", selectedProfile, policySelectionDisplayPath()); err != nil {
 					return fmt.Errorf("cli: write init output: %w", err)
 				}
 			} else {

@@ -405,7 +405,7 @@ func openClawPluginCurrent(state openClawPluginState) bool {
 	return ocplugin.Current(state.Dir)
 }
 
-// enableGuardPack turns on the built-in guard pack in config.yaml, after
+// enableGuardPack turns on the built-in guard pack in policy-mode.yaml, after
 // moving aside copies of built-in profiles that older releases wrote. It
 // returns the active built-in policy for display.
 func enableGuardPack(w io.Writer) (string, error) {

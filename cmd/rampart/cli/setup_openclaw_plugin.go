@@ -1438,7 +1438,7 @@ func restoreOpenClawExecAskFromReceipt(stateDir, configPath string) (bool, error
 	return true, nil
 }
 
-// installOpenClawPolicy turns on the built-in openclaw pack in config.yaml.
+// installOpenClawPolicy turns on the built-in openclaw pack in policy-mode.yaml.
 func installOpenClawPolicy(w io.Writer, errW io.Writer) error {
 	if err := moveAsideBuiltInCopies(w, false); err != nil {
 		return err

@@ -575,7 +575,7 @@ policies:
 		assert.Len(t, cfg.Policies, 1)
 	})
 
-	t.Run("on-disk overrides embedded for same policy name", func(t *testing.T) {
+	t.Run("on-disk policy cannot replace a primary policy of the same name", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTestFile(t, filepath.Join(dir, "override.yaml"), `
 version: "1"
@@ -593,12 +593,9 @@ policies:
 		store := NewMixedStore(primary, dir, nil)
 		cfg, err := store.Load()
 		require.NoError(t, err)
-		// On-disk version should replace embedded — still 1 policy.
 		assert.Len(t, cfg.Policies, 1)
-		assert.Equal(t, "primary-policy", cfg.Policies[0].Name)
-		// The on-disk version has "allow all" not "no rm".
-		assert.Equal(t, "allow", cfg.Policies[0].Rules[0].Action)
-		assert.Equal(t, "allow all (disk override)", cfg.Policies[0].Rules[0].Message)
+		assert.Equal(t, "deny", cfg.Policies[0].Rules[0].Action)
+		assert.Equal(t, "no rm", cfg.Policies[0].Rules[0].Message)
 	})
 
 	t.Run("empty dir path returns primary only", func(t *testing.T) {

@@ -391,15 +391,15 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 				}
 			}
 
-			// The built-in policy follows config.yaml (mode and packs), which
+			// The built-in policy follows policy-mode.yaml (mode and packs), which
 			// is replaced atomically, so watch its directory.
-			var userConfigAbs string
+			var selectionAbs string
 			if usingEmbedded {
-				if path, pathErr := userConfigPath(); pathErr == nil {
+				if path, pathErr := policySelectionPath(); pathErr == nil {
 					if err := watcher.Add(filepath.Dir(path)); err != nil {
-						logger.Warn("serve: watch config.yaml", "error", err)
+						logger.Warn("serve: watch policy-mode.yaml", "error", err)
 					} else {
-						userConfigAbs = path
+						selectionAbs = path
 					}
 				}
 			}
@@ -619,9 +619,9 @@ func newServeCmd(opts *rootOptions, deps *serveDeps) *cobra.Command {
 					}
 					configChanged := !usingEmbedded && isWriteEvent(event) && samePath(configAbs, event.Name)
 					policyDirChanged := isPolicyDirEvent(event, policyDirAbs)
-					userConfigChanged := userConfigAbs != "" && samePath(userConfigAbs, event.Name) &&
+					selectionChanged := selectionAbs != "" && samePath(selectionAbs, event.Name) &&
 						(event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove))
-					if !configChanged && !policyDirChanged && !userConfigChanged {
+					if !configChanged && !policyDirChanged && !selectionChanged {
 						continue
 					}
 					now := time.Now()

@@ -46,7 +46,7 @@ func TestProtectionPlanRejectsCustomConfigUntilServiceLifecycleOwnsIt(t *testing
 	if err == nil || !strings.Contains(err.Error(), "custom --config is not supported") {
 		t.Fatalf("error = %v, want fail-closed custom config rejection", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(home, ".rampart", "config.yaml")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(home, ".rampart", "policy-mode.yaml")); !os.IsNotExist(statErr) {
 		t.Fatalf("custom config rejection enabled the Guard policy: %v", statErr)
 	}
 }
@@ -65,7 +65,7 @@ func TestEnableGuardPackWritesNoBuiltInCopy(t *testing.T) {
 	if entries, err := os.ReadDir(filepath.Join(home, ".rampart", "policies")); err == nil && len(entries) > 0 {
 		t.Fatalf("protect wrote policy files: %v", entries)
 	}
-	cfg, err := loadUserConfig()
+	cfg, err := loadPolicySelection()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,13 +73,13 @@ func TestEnableGuardPackWritesNoBuiltInCopy(t *testing.T) {
 		t.Fatalf("config = %+v, want only the guard pack", cfg)
 	}
 	// Running it again changes nothing.
-	before, _ := os.ReadFile(filepath.Join(home, ".rampart", "config.yaml"))
+	before, _ := os.ReadFile(filepath.Join(home, ".rampart", "policy-mode.yaml"))
 	if _, err := enableGuardPack(io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := os.ReadFile(filepath.Join(home, ".rampart", "config.yaml"))
+	after, _ := os.ReadFile(filepath.Join(home, ".rampart", "policy-mode.yaml"))
 	if !bytes.Equal(before, after) {
-		t.Fatalf("second run rewrote config.yaml:\n%s\n---\n%s", before, after)
+		t.Fatalf("second run rewrote policy-mode.yaml:\n%s\n---\n%s", before, after)
 	}
 }
 

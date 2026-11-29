@@ -194,8 +194,9 @@ func (s *MultiStore) Path() string {
 	return s.dir + "/"
 }
 
-// MixedStore combines a primary PolicyStore (e.g. MemoryStore) with additional
-// YAML files from a directory. Useful when the primary config is not file-based.
+// MixedStore combines a primary PolicyStore (e.g. the built-in policy) with
+// additional YAML files from a directory. The primary wins on name
+// collisions. Useful when the primary config is not file-based.
 type MixedStore struct {
 	primary PolicyStore
 	dir     string
@@ -271,35 +272,13 @@ func (s *MixedStore) Load() (*Config, error) {
 	if merged.Notify == nil && dirCfg.Notify != nil {
 		merged.Notify = dirCfg.Notify
 	}
-	// On-disk policies override embedded ones with the same name.
-	// Rationale: if a user (or `rampart upgrade`) placed a policy file on disk,
-	// it should take effect. An attacker with write access to the policies dir
-	// can already add new catch-all allow rules, so protecting embedded names
-	// provides no real security benefit while breaking upgrade workflows.
-	dirNames := make(map[string]bool)
-	for _, p := range dirCfg.Policies {
-		dirNames[p.Name] = true
-	}
-	// Remove embedded policies that are superseded by on-disk versions.
-	if len(dirNames) > 0 {
-		filtered := merged.Policies[:0]
-		for _, p := range merged.Policies {
-			if dirNames[p.Name] {
-				s.logger.Debug("engine: on-disk policy overrides embedded", "name", p.Name)
-				continue
-			}
-			filtered = append(filtered, p)
-		}
-		merged.Policies = filtered
-		// Rebuild seen set after filtering.
-		seen = make(map[string]bool)
-		for _, p := range merged.Policies {
-			seen[p.Name] = true
-		}
-	}
+	// The primary store is the floor (the built-in policy): a directory file
+	// can add policies but never replace one, so a policy that reuses a
+	// built-in name is ignored.
 	for _, p := range dirCfg.Policies {
 		if seen[p.Name] {
-			continue // shouldn't happen, but guard against dir-internal dupes
+			s.logger.Warn("engine: ignored policy that reuses a built-in policy name", "name", p.Name, "file", p.FilePath)
+			continue
 		}
 		seen[p.Name] = true
 		merged.Policies = append(merged.Policies, p)

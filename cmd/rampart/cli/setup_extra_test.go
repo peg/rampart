@@ -506,7 +506,7 @@ func TestInstallOpenClawPolicyEnablesBuiltInPack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".rampart", "policies", "openclaw.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("OpenClaw setup wrote a copy of the built-in profile: %v", err)
 	}
-	cfg, err := loadUserConfig()
+	cfg, err := loadPolicySelection()
 	if err != nil {
 		t.Fatal(err)
 	}

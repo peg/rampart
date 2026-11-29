@@ -419,7 +419,7 @@ func doctorNotSetUp() bool {
 	if err != nil {
 		return false
 	}
-	if cfg, err := loadUserConfig(); err != nil || len(cfg.Packs) > 0 || cfg.Mode != "" {
+	if sel, err := loadPolicySelection(); err != nil || len(sel.Packs) > 0 || sel.Mode != "" {
 		return false
 	}
 	for _, pattern := range []string{"*.yaml", "*.yml"} {
@@ -673,10 +673,13 @@ func doctorPolicies(emit emitFn) int {
 				if _, unedited := shippedProfileCopy(filepath.Base(path), data); unedited {
 					emit("Policy", "warn", fmt.Sprintf("~/%s (old copy of a built-in profile; built-in profiles now load from the binary)", rel)+
 						hintSep+"rampart upgrade --no-binary  # moves it to ~/.rampart/policies/.old")
+				} else if version, legacy := legacyStampedCopy(filepath.Base(path), data); legacy {
+					emit("Policy", "warn", fmt.Sprintf("~/%s (copy of a built-in profile from Rampart %s that may be edited; its other rules still apply)", rel, version)+
+						hintSep+"review it, then keep only your own rules or move it to ~/.rampart/policies/.old")
 				} else {
-					// An edited copy's policies replace the built-in ones
-					// of the same name.
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, edited copy of a built-in profile; it overrides built-in rules of the same name)", rel, count)+
+					// Built-in policies win on a name collision, so only an
+					// edited copy's other policies apply.
+					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, edited copy of a built-in profile; rules that reuse a built-in name are ignored)", rel, count)+
 						hintSep+"keep only your own rules in it, or move it aside")
 				}
 			} else {

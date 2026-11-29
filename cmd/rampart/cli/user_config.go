@@ -23,11 +23,6 @@ type UserConfig struct {
 	ServeURL string `yaml:"serve_url,omitempty"`
 	// APIAddr is an advanced override for approval/control API flows. Env: RAMPART_API.
 	APIAddr string `yaml:"api,omitempty"`
-	// Mode selects the built-in base profile: standard (default), strict or monitor.
-	Mode string `yaml:"mode,omitempty"`
-	// Packs are built-in profiles layered on the mode, such as guard after
-	// rampart protect.
-	Packs []string `yaml:"packs,omitempty"`
 }
 
 func userConfigPath() (string, error) {

@@ -109,33 +109,87 @@ func TestMoveAsideKeepsEditedAndUserFiles(t *testing.T) {
 	if out.Len() != 0 {
 		t.Fatalf("unexpected notice: %s", out.String())
 	}
-	if _, err := os.Stat(filepath.Join(home, ".rampart", "config.yaml")); !os.IsNotExist(err) {
-		t.Fatalf("config.yaml written for edited files: %v", err)
+	if _, err := os.Stat(filepath.Join(home, ".rampart", "policy-mode.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("policy-mode.yaml written for edited files: %v", err)
 	}
 }
 
-func TestRecordBuiltInPolicyKeepsOtherConfig(t *testing.T) {
+// mode and packs live in their own file: releases before this decode
+// config.yaml strictly and would reject the new keys.
+func TestRecordBuiltInPolicyLeavesConfigYAMLAndKeepsComments(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
-	path := filepath.Join(home, ".rampart", "config.yaml")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Join(home, ".rampart")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("# my server\nurl: http://127.0.0.1:9999\n"), 0o600); err != nil {
+	config := []byte("url: http://127.0.0.1:9999\n")
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	selection := filepath.Join(dir, "policy-mode.yaml")
+	if err := os.WriteFile(selection, []byte("# picked by me\nmode: standard\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := recordBuiltInPolicy("strict", "guard"); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(path)
-	for _, want := range []string{"# my server", "url: http://127.0.0.1:9999", "mode: strict", "- guard"} {
+	if got, _ := os.ReadFile(filepath.Join(dir, "config.yaml")); !bytes.Equal(got, config) {
+		t.Fatalf("config.yaml changed:\n%s", got)
+	}
+	data, _ := os.ReadFile(selection)
+	for _, want := range []string{"# picked by me", "mode: strict", "- guard"} {
 		if !strings.Contains(string(data), want) {
-			t.Fatalf("config.yaml missing %q:\n%s", want, data)
+			t.Fatalf("policy-mode.yaml missing %q:\n%s", want, data)
 		}
 	}
-	cfg, err := loadUserConfig()
-	if err != nil || cfg.Mode != "strict" || cfg.URL != "http://127.0.0.1:9999" {
-		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	if sel, err := loadPolicySelection(); err != nil || sel.Mode != "strict" {
+		t.Fatalf("sel = %+v, err = %v", sel, err)
+	}
+}
+
+func TestMoveAsideNeverReplacesAnEarlierBackup(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	stock := mustProfile(t, "standard")
+	for i := 0; i < 3; i++ {
+		writePolicyFile(t, home, "standard.yaml", stock)
+		if err := moveAsideBuiltInCopies(io.Discard, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(home, ".rampart", "policies", ".old"))
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("backups = %v, err = %v; want 3", entries, err)
+	}
+}
+
+// A version-only header (releases before content hashes) cannot show
+// whether the file was edited, so unless it matches this binary's profile it
+// stays in place.
+func TestMoveAsideKeepsVersionOnlyStampedCopyThatDiffers(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	stock := mustProfile(t, "guard")
+	matching := writePolicyFile(t, home, "guard.yaml", append([]byte("# rampart-policy-version: 0.5.0\n"), stock...))
+	if err := moveAsideBuiltInCopies(io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(matching); !os.IsNotExist(err) {
+		t.Fatalf("version-only copy identical to the shipped profile was kept: %v", err)
+	}
+
+	differing := append([]byte("# rampart-policy-version: 0.5.0\n"), stock...)
+	differing = append(differing, []byte("# maybe mine\n")...)
+	path := writePolicyFile(t, home, "guard.yaml", differing)
+	if err := moveAsideBuiltInCopies(io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("version-only copy that differs was moved: %v", err)
+	}
+	if version, ok := legacyStampedCopy("guard.yaml", differing); !ok || version != "0.5.0" {
+		t.Fatalf("legacyStampedCopy = %q, %t", version, ok)
 	}
 }
 
@@ -269,5 +323,115 @@ func TestServeLoadsBuiltInPolicyAndFollowsConfig(t *testing.T) {
 	if err := recordBuiltInPolicy("", "guard"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(func(d string) bool { return d == "deny" }, "serve did not load the guard pack after config.yaml changed")
+	waitFor(func(d string) bool { return d == "deny" }, "serve did not load the guard pack after policy-mode.yaml changed")
+}
+
+func runHookWithHome(t *testing.T, command string) hookOutput {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	t.Setenv("RAMPART_TOKEN", "")
+	var out, errBuf bytes.Buffer
+	root := NewRootCmd(context.Background(), &out, &errBuf)
+	root.SetIn(strings.NewReader(hookRequest(t, command)))
+	root.SetArgs([]string{"hook", "--format", "claude-code", "--mode", "enforce",
+		"--audit-dir", filepath.Join(t.TempDir(), "audit"), "--serve-url", "http://127.0.0.1:1"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("hook returned an error: %v (stderr: %s)", err, &errBuf)
+	}
+	var got hookOutput
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("decode hook response: %v; output: %s", err, &out)
+	}
+	return got
+}
+
+// A user file that reuses a built-in policy name must not replace the
+// built-in rules: built-ins are the floor and user files only add.
+func TestHookUserFileCannotShadowBuiltInPolicy(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	writePolicyFile(t, home, "mine.yaml", []byte(`version: "1"
+policies:
+  - name: block-destructive
+    match:
+      tool: exec
+    rules:
+      - action: allow
+        when:
+          command_matches: ["never-matches-anything"]
+`))
+	if got := hookDecisionOf(t, runHookWithHome(t, "rm -rf /")); got != "deny" {
+		t.Fatalf("rm -rf / with a shadowing user file = %q, want deny", got)
+	}
+}
+
+// After a binary-only upgrade a stale managed copy is still on disk; the hook
+// moves it aside instead of letting it pin old rules.
+func TestHookMovesAsideStaleManagedCopy(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	oldGuard := []byte("version: \"1\"\npolicies:\n  - name: old-rule\n    match:\n      tool: exec\n    rules:\n      - action: deny\n        when:\n          command_matches: [\"ls*\"]\n")
+	stale := writePolicyFile(t, home, "guard.yaml", stampManagedPolicy(oldGuard, "0.9.0"))
+	if got := hookDecisionOf(t, runHookWithHome(t, protectCanaryCommand)); got != "deny" {
+		t.Fatalf("canary = %q, want deny from the built-in guard pack", got)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale copy still in place: %v", err)
+	}
+	if got := runHookWithHome(t, "ls"); got.HookSpecificOutput != nil && got.HookSpecificOutput.PermissionDecision == "deny" {
+		t.Fatal("old rule from the stale copy still applies")
+	}
+}
+
+// A typo in policy-mode.yaml fails closed and names the file and the error.
+func TestHookNamesUnreadablePolicyModeFile(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	path := filepath.Join(home, ".rampart", "policy-mode.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("mdoe: strict\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := runHookWithHome(t, "ls")
+	if hookDecisionOf(t, got) != "deny" {
+		t.Fatalf("decision = %+v, want deny", got)
+	}
+	reason := got.HookSpecificOutput.PermissionDecisionReason
+	if !strings.Contains(reason, path) || !strings.Contains(reason, "mdoe") {
+		t.Fatalf("reason %q does not name the file and the error", reason)
+	}
+
+	var results []checkResult
+	doctorPolicies(func(name, status, msg string) {
+		results = append(results, checkResult{Name: name, Status: status, Message: msg})
+	})
+	if len(results) == 0 || results[0].Status != "fail" || !strings.Contains(results[0].Message, path) || !strings.Contains(results[0].Message, "mdoe") {
+		t.Fatalf("doctor = %+v, want a fail naming %s", results, path)
+	}
+}
+
+// Monitor mode only watches, but still protects Rampart itself.
+func TestMonitorModeKeepsSelfProtection(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	t.Chdir(t.TempDir())
+	if err := recordBuiltInPolicy("monitor"); err != nil {
+		t.Fatal(err)
+	}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store, cleanup, err := hookPolicyStore(nil, "", "", "", quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if got := evaluateExec(t, store, "rm -rf /tmp/x"); got == engine.ActionDeny {
+		t.Fatalf("monitor mode denied an ordinary command: %s", got)
+	}
+	for _, command := range []string{"rampart serve --port 1", "echo x > ~/.rampart/policies/x.yaml"} {
+		if got := evaluateExec(t, store, command); got != engine.ActionDeny {
+			t.Fatalf("monitor mode: %q = %s, want deny", command, got)
+		}
+	}
 }

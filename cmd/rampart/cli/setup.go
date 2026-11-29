@@ -23,11 +23,11 @@ var osExecutable = os.Executable
 var detectOpenClawVersionForSetup = detectOpenClawVersion
 var runSetupOpenClawPluginForSetup = runSetupOpenClawPlugin
 
-// openClawPackEnabled reports whether config.yaml layers the built-in
+// openClawPackEnabled reports whether policy-mode.yaml layers the built-in
 // openclaw profile on the mode.
 func openClawPackEnabled() bool {
-	cfg, err := loadUserConfig()
-	return err == nil && containsString(cfg.Packs, "openclaw")
+	sel, err := loadPolicySelection()
+	return err == nil && containsString(sel.Packs, "openclaw")
 }
 
 // resolveRampartHookBinary returns the executable that managed hook files

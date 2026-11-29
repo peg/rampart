@@ -56,10 +56,10 @@ func newPolicyListCmd(_ *rootOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List built-in policy profiles",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Installed means config.yaml makes it active (mode or pack).
+			// Installed means policy-mode.yaml makes it active (mode or pack).
 			var active []string
-			if cfg, err := loadUserConfig(); err == nil {
-				active, _ = builtInProfileNames(cfg)
+			if sel, err := loadPolicySelection(); err == nil {
+				active, _ = builtInProfileNames(sel)
 			}
 
 			// Collect built-in profiles.

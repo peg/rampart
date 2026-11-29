@@ -631,6 +631,9 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 			// Load policies only after parsing the host context, so a project policy
 			// is selected from the tool call's repository rather than Rampart's
 			// process working directory.
+			if configDir == "" && !isExplicitConfig(cmd, opts.configPath) {
+				moveAsideBuiltInCopiesForHook(logger)
+			}
 			store, cleanupPolicy, err := hookPolicyStore(cmd, opts.configPath, configDir, gitCtx.root, logger)
 			if err != nil {
 				if mode == "enforce" {
@@ -651,6 +654,10 @@ Cline setup: Use "rampart setup cline" to install hooks automatically.`,
 				// Bash/PreToolUse hook.
 				if mode == "enforce" {
 					logger.Warn("hook: create engine", "error", err)
+					var selErr *policySelectionError
+					if errors.As(err, &selErr) {
+						return outputEnforceFailure(fmt.Sprintf("Rampart cannot read %s (%v); refusing host data until it is fixed", selErr.path, selErr.err))
+					}
 					return outputEnforceFailure("Rampart policy configuration error; refusing host data until policy is fixed")
 				}
 				return fmt.Errorf("hook: create engine: %w", err)
@@ -2012,7 +2019,7 @@ const defaultConfigPath = "rampart.yaml"
 var errProjectPolicyUnreadable = errors.New("project policy unreadable")
 
 // hookPolicyStore builds the policy the hook enforces: the built-in policy
-// config.yaml selects (or an explicit --config) with ~/.rampart/policies, then any
+// policy-mode.yaml selects (or an explicit --config) with ~/.rampart/policies, then any
 // repository policy layered on top. rampart test uses it too, so a dry run
 // gives the decision the hook would.
 func hookPolicyStore(cmd *cobra.Command, configPath, configDir, gitRoot string, logger *slog.Logger) (engine.PolicyStore, func(), error) {
