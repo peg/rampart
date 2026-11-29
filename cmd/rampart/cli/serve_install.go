@@ -14,6 +14,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"runtime"
 	"strings"
 	texttemplate "text/template"
+	"time"
 	"unicode/utf16"
 
 	"github.com/peg/rampart/internal/filetxn"
@@ -36,8 +38,11 @@ const plistLabel = "sh.rampart.serve"
 
 const maxServiceStateFileBytes = 1 << 20
 
-var plistTmpl = htmltemplate.Must(htmltemplate.New("plist").Parse(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+// html/template escapes a leading "<?xml" to "&lt;?xml", so the XML
+// declarations are written outside the templates.
+const plistDecl = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
+
+var plistTmpl = htmltemplate.Must(htmltemplate.New("plist").Parse(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -399,6 +404,7 @@ func stableServiceBinary(binary string) string {
 // generatePlist returns the plist XML as a string.
 func generatePlist(cfg serviceConfig) (string, error) {
 	var b strings.Builder
+	b.WriteString(plistDecl)
 	if err := plistTmpl.Execute(&b, cfg); err != nil {
 		return "", err
 	}
@@ -420,8 +426,7 @@ const windowsTaskName = `Rampart\Serve`
 // per-user LogonTrigger needs no elevation, unlike `schtasks /SC ONLOGON`,
 // which defaults to an all-users trigger. The XML also lifts the schtasks
 // defaults that would skip the task on battery power or kill it after 72h.
-var windowsTaskTmpl = htmltemplate.Must(htmltemplate.New("task").Parse(`<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+var windowsTaskTmpl = htmltemplate.Must(htmltemplate.New("task").Parse(`<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Rampart approval server</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{{.User}}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{{.User}}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
@@ -431,7 +436,7 @@ var windowsTaskTmpl = htmltemplate.Must(htmltemplate.New("task").Parse(`<?xml ve
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
   </Settings>
-  <Actions Context="Author"><Exec><Command>{{.Binary}}</Command><Arguments>{{.Arguments}}</Arguments><WorkingDirectory>{{.HomeDir}}</WorkingDirectory></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>{{.Binary}}</Command><Arguments>{{.Arguments}}</Arguments><WorkingDirectory>{{.WorkDir}}</WorkingDirectory></Exec></Actions>
 </Task>
 `))
 
@@ -473,11 +478,14 @@ func windowsCommandLine(args []string) string {
 // launcher may flash a console briefly at logon.
 func generateWindowsTask(cfg serviceConfig, user string) ([]byte, error) {
 	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-16"?>` + "\n")
 	err := windowsTaskTmpl.Execute(&b, map[string]string{
 		"User":      user,
 		"Binary":    cfg.Binary,
 		"Arguments": windowsCommandLine(append([]string{"serve", "--background"}, cfg.Args...)),
-		"HomeDir":   cfg.HomeDir,
+		// Not the home folder: serve's default ./rampart.yaml would pick up
+		// a stray ~/rampart.yaml there.
+		"WorkDir": filepath.Join(cfg.HomeDir, ".rampart"),
 	})
 	if err != nil {
 		return nil, err
@@ -532,11 +540,28 @@ func installWindows(cmd *cobra.Command, cfg serviceConfig, force, generated bool
 	if err := stopBackgroundServe(io.Discard, true); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "⚠ Could not stop background Rampart fallback: %v\n", err)
 	}
+	// IgnoreNew drops a /Run while an earlier instance is still starting.
+	_ = runner("schtasks.exe", "/End", "/TN", windowsTaskName).Run()
 	if out, err := runner("schtasks.exe", "/Run", "/TN", windowsTaskName).CombinedOutput(); err != nil {
 		return fmt.Errorf("schtasks /Run: %w\n%s", err, out)
 	}
+	if !windowsServeReady(cmd.Context(), port) {
+		return fmt.Errorf("scheduled task %s started but rampart serve is not answering on port %d; see %s", windowsTaskName, port, filepath.Join(dir, "serve.log"))
+	}
 	printSuccess(cmd, cfg.Token, generated, port, "Task Scheduler "+windowsTaskName)
 	return nil
+}
+
+// windowsServeReady waits up to 15s for serve to answer. A variable so tests
+// can skip the network.
+var windowsServeReady = func(ctx context.Context, port int) bool {
+	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if isRampartHealthReady(ctx, rampartHTTPClient, url) {
+			return true
+		}
+	}
+	return false
 }
 
 // removeWindowsServeTask deletes the logon task if it exists.
