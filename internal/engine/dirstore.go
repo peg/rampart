@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -145,8 +146,10 @@ func (s *MultiStore) Load() (*Config, error) {
 		return nil, err
 	}
 	if primary == nil {
+		applyStrictestDefault(directory, directory.unmatchedDefault)
 		return directory, nil
 	}
+	strictest := stricterDefault(unmatchedDefault(primary), directory.unmatchedDefault)
 
 	// MultiStore is an explicit layering construct: the primary file wins on
 	// name collisions, matching Rampart's historical behavior. Directory files
@@ -167,6 +170,7 @@ func (s *MultiStore) Load() (*Config, error) {
 	if primary.DefaultAction == "" {
 		primary.DefaultAction = directory.DefaultAction
 	}
+	applyStrictestDefault(primary, strictest)
 	if primary.Notify == nil {
 		primary.Notify = directory.Notify
 	}
@@ -260,6 +264,7 @@ func (s *MixedStore) Load() (*Config, error) {
 		return nil, fmt.Errorf("engine: load config dir %q: %w", absDir, err)
 	}
 
+	strictest := stricterDefault(unmatchedDefault(merged), dirCfg.unmatchedDefault)
 	if merged.DefaultAction == "" && dirCfg.DefaultAction != "" {
 		merged.DefaultAction = dirCfg.DefaultAction
 	}
@@ -305,8 +310,67 @@ func (s *MixedStore) Load() (*Config, error) {
 	for k, v := range dirCfg.responseRegexCache {
 		merged.responseRegexCache[k] = v
 	}
+	applyStrictestDefault(merged, strictest)
 
 	return merged, nil
+}
+
+// catchAllPolicy is the standard profile's lowest-priority allow-everything
+// policy. It stands in for default_action: allow, so the file that carries it
+// allows unmatched calls whatever its default_action says.
+const catchAllPolicy = "allow-unmatched"
+
+// unmatchedDefault is what one policy file does with a call none of its rules
+// match: allow if it carries the catch-all, otherwise its default_action
+// ("" when the file leaves the default to others).
+func unmatchedDefault(cfg *Config) string {
+	for _, p := range cfg.Policies {
+		if p.Name == catchAllPolicy {
+			return "allow"
+		}
+	}
+	return cfg.DefaultAction
+}
+
+func defaultRank(action string) int {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "":
+		return -1
+	case "allow":
+		return 0
+	case "watch", "log":
+		return 1
+	case "ask", "require_approval":
+		return 2
+	default: // deny, and anything invalid fails closed
+		return 3
+	}
+}
+
+func stricterDefault(a, b string) string {
+	if defaultRank(b) > defaultRank(a) {
+		return b
+	}
+	return a
+}
+
+// applyStrictestDefault makes the strictest unmatched default among the
+// loaded files win. The catch-all is an allow rule, and a rule always beats
+// the default, so left in place it would turn another file's default_action
+// deny or ask (paranoid, openclaw) into allow. When a stricter default is
+// loaded the catch-all is dropped and that default applies.
+func applyStrictestDefault(merged *Config, strictest string) {
+	if defaultRank(strictest) <= defaultRank("allow") {
+		return
+	}
+	kept := merged.Policies[:0]
+	for _, p := range merged.Policies {
+		if p.Name != catchAllPolicy {
+			kept = append(kept, p)
+		}
+	}
+	merged.Policies = kept
+	merged.DefaultAction = strictest
 }
 
 // Path returns a description of this store's sources.
@@ -347,6 +411,7 @@ func mergeYAMLFiles(files []string, logger *slog.Logger) (*Config, error) {
 		if merged.DefaultAction == "" && cfg.DefaultAction != "" {
 			merged.DefaultAction = cfg.DefaultAction
 		}
+		merged.unmatchedDefault = stricterDefault(merged.unmatchedDefault, unmatchedDefault(&cfg))
 
 		// Take notify from first file that specifies one.
 		if merged.Notify == nil && cfg.Notify != nil {
