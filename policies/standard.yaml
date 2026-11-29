@@ -534,7 +534,7 @@ policies:
             - "stat ~/.local/bin/rampart-shim"
             - "file ~/.local/bin/rampart-shim"
             - "sha256sum ~/.local/bin/rampart-shim"
-        message: "Modifying Rampart integration hooks is not allowed"
+        message: "Rampart integration hook files cannot be read or changed through the shell"
 
   - name: block-destructive
     match:
@@ -819,7 +819,12 @@ policies:
       - action: deny
         when:
           protected_target: secret
-        message: "Credential and secret files cannot be read by agents. For .env files, use .env.example for the variable names"
+          path_matches: ["**/.env", "**/.env.*", "**/.envrc"]
+        message: ".env files cannot be read by agents. Use .env.example for the variable names"
+      - action: deny
+        when:
+          protected_target: secret
+        message: "Credential and secret files cannot be read by agents"
 
   - name: block-credential-commands
     match:

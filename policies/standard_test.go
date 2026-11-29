@@ -810,3 +810,20 @@ func TestStandardDeniesPrivilegeAndPersistenceWrites(t *testing.T) {
 		assert.Equal(t, deny, decision.Action, "%s: %s %v", command, decision.Message, decision.MatchedPolicies)
 	}
 }
+
+// A deny message names what was blocked: an SSH key is not a .env file, and
+// reading a hook file is not modifying it.
+func TestStandardDenyMessagesFitTheCall(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	for _, tc := range []struct{ tool, key, arg, want string }{
+		{"read", "path", "~/.ssh/id_rsa", "Credential and secret files cannot be read by agents"},
+		{"exec", "command", "cat ~/.ssh/id_rsa", "Credential and secret files cannot be read by agents"},
+		{"read", "path", "app/.env", ".env files cannot be read by agents. Use .env.example for the variable names"},
+		{"exec", "command", "xxd ~/.claude/settings.json", "Rampart integration hook files cannot be read or changed through the shell"},
+	} {
+		d := eng.Evaluate(engine.ToolCall{Tool: tc.tool, Params: map[string]any{tc.key: tc.arg}})
+		assert.Equal(t, engine.ActionDeny, d.Action, tc.arg)
+		assert.Equal(t, tc.want, d.Message, tc.arg)
+	}
+}

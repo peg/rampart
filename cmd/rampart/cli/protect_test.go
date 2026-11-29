@@ -504,3 +504,16 @@ func TestOpenClawPluginCurrentDetectsSameVersionDrift(t *testing.T) {
 		t.Fatal("same-version runtime drift should force a managed reinstall")
 	}
 }
+
+// The hint uses the agent name launch's help documents, not the driver ID.
+func TestProtectNextStepUsesDocumentedLaunchName(t *testing.T) {
+	driver, ok := findIntegrationDriver("claude-code")
+	if !ok {
+		t.Fatal("no claude-code driver")
+	}
+	var out bytes.Buffer
+	printProtectNextStep(&out, []integrationDriver{driver})
+	if !strings.Contains(out.String(), "Next: rampart launch claude --model <model>") {
+		t.Fatalf("next step = %q", out.String())
+	}
+}
