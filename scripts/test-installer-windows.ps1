@@ -177,6 +177,19 @@ try {
         )
     }
 
+    # Version pin (-Version / RAMPART_VERSION) selects a release tag; empty means latest.
+    Import-InstallerFunction "Test-StrictReleaseVersion"
+    Import-InstallerFunction "Get-ReleaseApiUrl"
+    $script:RepoOwner = "peg"
+    $script:RepoName = "rampart"
+    $releaseApi = "https://api.github.com/repos/peg/rampart/releases"
+    Assert-True ((Get-ReleaseApiUrl "") -eq "$releaseApi/latest") "unpinned install did not use the latest release"
+    Assert-True ((Get-ReleaseApiUrl "v1.6.0") -eq "$releaseApi/tags/v1.6.0") "pinned install did not use the requested tag"
+    Assert-True ((Get-ReleaseApiUrl "1.6.0-rc.1") -eq "$releaseApi/tags/v1.6.0-rc.1") "pinned install did not normalize the tag prefix"
+    $invalidPinRejected = $false
+    try { Get-ReleaseApiUrl "v1.6.0/../x" | Out-Null } catch { $invalidPinRejected = $true }
+    Assert-True $invalidPinRejected "invalid version pin was accepted"
+
     $installerText = [System.IO.File]::ReadAllText($Installer)
     $restartOffset = $installerText.IndexOf('Write-Status "Restarting the Rampart background server..."')
     $backupCommitOffset = $installerText.IndexOf('Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction Stop')
@@ -196,6 +209,7 @@ try {
     $success = Invoke-InstallerFixture $candidateArchive $successInstall
     Assert-True ($success.ExitCode -eq 0) "successful replacement failed:`n$($success.Output)"
     Assert-True ($success.Output -notmatch 'Detect, protect, and verify') "installer unexpectedly prompted to modify agent configuration"
+    Assert-True ($success.Output -match 'rampart launch <agent> --model <model>') "success message does not name the launch step:`n$($success.Output)"
     Assert-True ((Get-RampartVersion $successInstall) -match 'v9\.9\.9-installer-test') "candidate was not activated"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $successInstall "prior-state.txt"))) "old install content leaked into candidate"
     Assert-NoTransactionArtifacts $successInstall
