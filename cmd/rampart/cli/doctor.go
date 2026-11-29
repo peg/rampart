@@ -413,10 +413,13 @@ func doctorPathHint(goos, exe string) string {
 }
 
 // doctorNotSetUp reports a machine where `rampart protect` has never run: no
-// managed policy files and no agent integration installed.
+// built-in pack enabled, no policy files and no agent integration installed.
 func doctorNotSetUp() bool {
 	home, err := os.UserHomeDir()
 	if err != nil {
+		return false
+	}
+	if sel, err := loadPolicySelection(); err != nil || len(sel.Packs) > 0 || sel.Mode != "" {
 		return false
 	}
 	for _, pattern := range []string{"*.yaml", "*.yml"} {
@@ -510,7 +513,7 @@ func printDoctorSummary(w io.Writer, useColor bool) {
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  %s→ rampart watch%s    — see policy decisions in real time\n", dim, reset)
 	fmt.Fprintf(w, "  %s→ rampart log%s      — view recent allow/deny history\n", dim, reset)
-	fmt.Fprintf(w, "  %s→ rampart status%s   — dashboard summary\n", dim, reset)
+	fmt.Fprintf(w, "  %s→ rampart status%s   — protection summary\n", dim, reset)
 }
 
 type emitFn func(name, status, msg string)
@@ -528,7 +531,7 @@ func doctorToken(emit emitFn) (issues int, token string) {
 	}
 	// On Windows, token is optional since serve is optional for basic protection
 	if runtime.GOOS == "windows" {
-		emit("Token", "warn", "no token found (optional — only needed for dashboard/approvals)")
+		emit("Token", "warn", "no token found (optional — only needed for approvals)")
 		return 0, ""
 	}
 	emit("Token", "fail", "no token found"+hintSep+"rampart serve install")
@@ -618,24 +621,27 @@ func doctorPolicies(emit emitFn) int {
 	}
 	policyDir := filepath.Join(home, ".rampart", "policies")
 
-	// The hook and serve always load the built-in standard profile, so policy
-	// files are optional additions.
+	// The hook and serve always load the built-in policy from the binary, so
+	// policy files are optional additions.
+	if desc, err := builtInPolicySummary(); err != nil {
+		emit("Policy", "fail", err.Error())
+		issues++
+	} else {
+		emit("Policy", "ok", desc)
+	}
 	entries, err := os.ReadDir(policyDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		emit("Policy", "ok", "built-in standard profile (no files in "+policyDir+")")
-		return 0
+		return issues
 	}
 	if err != nil {
 		emit("Policy", "fail", fmt.Sprintf("%s (%s)", policyDir, err))
 		return 1
 	}
 
-	found := false
 	for _, e := range entries {
 		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
 			continue
 		}
-		found = true
 		path := filepath.Join(policyDir, e.Name())
 		store := engine.NewFileStore(path)
 		cfg, err := store.Load()
@@ -663,31 +669,23 @@ func doctorPolicies(emit emitFn) int {
 			emit("Policy", "ok",
 				fmt.Sprintf("~/%s (%d policies, %d lint warning(s) — policy works, run lint for details)", rel, count, lintResult.Warnings))
 		default:
-			if builtInProfiles[filepath.Base(path)] {
-				state, stateErr := builtInPolicyState(path)
-				if stateErr != nil {
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid)", rel, count))
-					continue
-				}
-				switch {
-				case state.StaleMessage != "":
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, built-in profile from older Rampart release, %s)", rel, count, state.StaleMessage)+
-						hintSep+"review changes, then run: rampart upgrade --no-binary --dry-run")
-				case state.MatchesCurrent && !state.HasVersionStamp:
-					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, stock profile without version stamp)", rel, count)+
-						hintSep+"rampart upgrade --no-binary")
-				case state.MatchesCurrent:
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid, stock profile current)", rel, count))
-				default:
-					emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid, customized built-in profile)", rel, count))
+			if data, readErr := os.ReadFile(path); readErr == nil && builtInProfiles[filepath.Base(path)] {
+				if _, unedited := shippedProfileCopy(filepath.Base(path), data); unedited {
+					emit("Policy", "warn", fmt.Sprintf("~/%s (old copy of a built-in profile; built-in profiles now load from the binary)", rel)+
+						hintSep+"rampart upgrade --no-binary  # moves it to ~/.rampart/policies/.old")
+				} else if version, legacy := legacyStampedCopy(filepath.Base(path), data); legacy {
+					emit("Policy", "warn", fmt.Sprintf("~/%s (copy of a built-in profile from Rampart %s that may be edited; its other rules still apply)", rel, version)+
+						hintSep+"review it, then keep only your own rules or move it to ~/.rampart/policies/.old")
+				} else {
+					// Built-in policies win on a name collision, so only an
+					// edited copy's other policies apply.
+					emit("Policy", "warn", fmt.Sprintf("~/%s (%d policies, valid, edited copy of a built-in profile; rules that reuse a built-in name are ignored)", rel, count)+
+						hintSep+"keep only your own rules in it, or move it aside")
 				}
 			} else {
 				emit("Policy", "ok", fmt.Sprintf("~/%s (%d policies, valid)", rel, count))
 			}
 		}
-	}
-	if !found {
-		emit("Policy", "ok", "built-in standard profile (no files in "+policyDir+")")
 	}
 	return issues
 }
@@ -749,12 +747,12 @@ func doctorServer(emit emitFn, protected []string) (int, string) {
 	health, err := fetchRampartHealth(context.Background(), client, url)
 	if err != nil {
 		// Hook-based agents (Claude Code, Cline) evaluate policies locally.
-		// Serve is only required for LD_PRELOAD/shim modes and the dashboard.
+		// Serve is only required for LD_PRELOAD/shim modes and approvals.
 		hookOnly := isHookBasedOnly(protected)
 		if hookOnly || runtime.GOOS == "windows" {
 			emit("Server", "info",
 				fmt.Sprintf("not reachable at %s (optional — hooks evaluate policies locally)", serveURL)+hintSep+
-					"rampart serve install  # for dashboard + approvals")
+					"rampart serve install  # for approvals")
 			return 0, ""
 		}
 

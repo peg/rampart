@@ -117,7 +117,7 @@ func (e *Engine) commandPathDeny(cfg *Config, call ToolCall, opts EvalOptions) (
 			Tool: "read", WorkDir: call.WorkingDirectory(), Params: map[string]any{"path": path}}
 		matching := e.collectMatching(cfg, read)
 		if opts.PolicyFilter != "" {
-			matching = filterByProfile(matching, opts.PolicyFilter)
+			matching = filterByProfile(cfg.Policies, matching, opts.PolicyFilter)
 		}
 		for _, p := range matching {
 			if res := e.evaluateMatchingPolicy(p, read); res.matched && res.action == ActionDeny {

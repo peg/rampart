@@ -52,19 +52,16 @@ func newPolicyListCmd(_ *rootOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List built-in policy profiles",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return fmt.Errorf("policy: resolve home directory: %w", err)
+			// Installed means policy-mode.yaml makes it active (mode or pack).
+			var active []string
+			if sel, err := loadPolicySelection(); err == nil {
+				active, _ = builtInProfileNames(sel)
 			}
-			policyDir := filepath.Join(home, ".rampart", "policies")
 
 			// Collect built-in profiles.
 			var entries []policyListEntry
 			for _, name := range policies.ProfileNames {
-				installed := false
-				if _, err := os.Stat(filepath.Join(policyDir, name+".yaml")); err == nil {
-					installed = true
-				}
+				installed := containsString(active, name)
 				desc := builtInProfileDescriptions[name]
 				if desc == "" {
 					desc = "Built-in profile"

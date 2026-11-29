@@ -225,7 +225,7 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 	// overrides are intentionally checked before this filter so human-approved
 	// carve-outs stay global rather than disappearing under token profile scoping.
 	if opts.PolicyFilter != "" {
-		matching = filterByProfile(matching, opts.PolicyFilter)
+		matching = filterByProfile(cfg.Policies, matching, opts.PolicyFilter)
 	}
 	if call.Path() != "" {
 		if _, resolved := cleanPathsAt(call.Path(), call.WorkingDirectory()); resolved == "" &&
@@ -1024,15 +1024,28 @@ func (e *Engine) policiesNeedPathResolution(policies []Policy, call ToolCall) bo
 
 // filterByProfile keeps only policies whose source file matches the given profile name.
 // A profile name "paranoid" matches policies loaded from files named "paranoid.yaml",
-// or embedded stores with path "embedded:paranoid".
-func filterByProfile(policies []Policy, profile string) []Policy {
+// or embedded stores with path "embedded:paranoid". Built-in profiles such as
+// openclaw are overlays on standard, so when the profile is loaded (has a
+// policy in all) standard's policies are kept too. A profile that is not
+// loaded keeps nothing.
+func filterByProfile(all, policies []Policy, profile string) []Policy {
+	loaded := false
+	for _, p := range all {
+		if p.FilePath != "" && strings.EqualFold(profileNameFromPath(p.FilePath), profile) {
+			loaded = true
+			break
+		}
+	}
+	if !loaded {
+		return nil
+	}
 	var filtered []Policy
 	for _, p := range policies {
 		if p.FilePath == "" {
 			continue // skip unknown-origin policies
 		}
 		name := profileNameFromPath(p.FilePath)
-		if strings.EqualFold(name, profile) {
+		if strings.EqualFold(name, profile) || name == "standard" {
 			filtered = append(filtered, p)
 		}
 	}

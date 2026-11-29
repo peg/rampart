@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,7 +33,7 @@ import (
 
 func TestRunDoctor(t *testing.T) {
 	testSetHome(t, t.TempDir())
-	if _, err := installManagedGuardPolicy(); err != nil {
+	if _, err := enableGuardPack(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
@@ -569,7 +570,7 @@ func TestDoctorPoliciesWithoutFilesUsesBuiltInProfile(t *testing.T) {
 				results = append(results, checkResult{Name: name, Status: status, Message: msg})
 			})
 			if issues != 0 || len(results) != 1 || results[0].Status != "ok" ||
-				!strings.Contains(results[0].Message, "built-in standard profile") {
+				results[0].Message != "built-in standard (embedded)" {
 				t.Fatalf("issues=%d results=%+v, want one ok naming the built-in profile", issues, results)
 			}
 		})
@@ -595,107 +596,48 @@ func TestDoctorPolicies_EmptyCustomPlaceholderIsNotWarn(t *testing.T) {
 	if len(results) == 0 {
 		t.Fatal("expected at least one result")
 	}
-	if results[0].Status != "ok" {
-		t.Fatalf("expected ok status for empty custom placeholder, got %q (%s)", results[0].Status, results[0].Message)
+	last := results[len(results)-1]
+	if last.Status != "ok" || !strings.Contains(last.Message, "custom.yaml") {
+		t.Fatalf("expected ok status for empty custom placeholder, got %q (%s)", last.Status, last.Message)
 	}
-	if strings.Contains(results[0].Message, "lint warning") {
-		t.Fatalf("expected lint warning to be suppressed, got %q", results[0].Message)
-	}
-}
-
-func TestDoctorPolicies_BuiltInWithoutVersionStampWarnsAsStock(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
-	standard, err := policies.Profile("standard")
-	requireNoErr(t, err)
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), standard, 0o644))
-
-	var results []checkResult
-	emit := func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	}
-
-	issues := doctorPolicies(emit)
-	if issues != 0 {
-		t.Fatalf("expected no hard issues, got %d", issues)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Status != "warn" {
-		t.Fatalf("expected warn status, got %q (%s)", results[0].Status, results[0].Message)
-	}
-	if !strings.Contains(results[0].Message, "stock profile without version stamp") {
-		t.Fatalf("expected stock-profile warning, got %q", results[0].Message)
+	if strings.Contains(last.Message, "lint warning") {
+		t.Fatalf("expected lint warning to be suppressed, got %q", last.Message)
 	}
 }
 
-func TestDoctorPolicies_StaleBuiltInDoesNotPretendItsCustomized(t *testing.T) {
-	if build.Version == "dev" {
-		t.Skip("stale-version detection disabled for dev builds")
-	}
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
+// Unedited copies of built-in profiles are reported until serve, protect or
+// upgrade moves them aside; edited ones are reported as overriding the
+// built-in rules. Neither is a hard issue.
+func TestDoctorPolicies_ReportsBuiltInCopies(t *testing.T) {
 	standard, err := policies.Profile("standard")
 	requireNoErr(t, err)
-	stale := append([]byte("# rampart-policy-version: 0.0.1\n"), standard...)
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), stale, 0o644))
+	for name, tc := range map[string]struct {
+		content []byte
+		want    string
+	}{
+		"unstamped stock": {standard, "old copy of a built-in profile"},
+		"stamped stock":   {stampManagedPolicy(standard, "0.0.1"), "old copy of a built-in profile"},
+		"edited":          {append(stampManagedPolicy(standard, "0.0.1"), []byte("\n# local customization\n")...), "edited copy of a built-in profile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			testSetHome(t, home)
+			writePolicyFile(t, home, "standard.yaml", tc.content)
 
-	var results []checkResult
-	emit := func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	}
-
-	issues := doctorPolicies(emit)
-	if issues != 0 {
-		t.Fatalf("expected no hard issues, got %d", issues)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Status != "warn" {
-		t.Fatalf("expected warn status, got %q (%s)", results[0].Status, results[0].Message)
-	}
-	if !strings.Contains(results[0].Message, "older Rampart release") {
-		t.Fatalf("expected older-release note, got %q", results[0].Message)
-	}
-	if strings.Contains(results[0].Message, "customized built-in profile") {
-		t.Fatalf("did not expect stale stock profile to be labeled customized: %q", results[0].Message)
-	}
-}
-
-func TestDoctorPolicies_CustomizedBuiltInIsReportedClearly(t *testing.T) {
-	home := t.TempDir()
-	testSetHome(t, home)
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	requireNoErr(t, os.MkdirAll(policyDir, 0o755))
-	standard, err := policies.Profile("standard")
-	requireNoErr(t, err)
-	customized := append([]byte("# rampart-policy-version: "+build.Version+"\n"), standard...)
-	customized = append(customized, []byte("\n# local customization\n")...)
-	requireNoErr(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), customized, 0o644))
-
-	var results []checkResult
-	emit := func(name, status, msg string) {
-		results = append(results, checkResult{Name: name, Status: status, Message: msg})
-	}
-
-	issues := doctorPolicies(emit)
-	if issues != 0 {
-		t.Fatalf("expected no hard issues, got %d", issues)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Status != "ok" {
-		t.Fatalf("expected ok status, got %q (%s)", results[0].Status, results[0].Message)
-	}
-	if !strings.Contains(results[0].Message, "customized built-in profile") {
-		t.Fatalf("expected customization note, got %q", results[0].Message)
+			var results []checkResult
+			issues := doctorPolicies(func(name, status, msg string) {
+				results = append(results, checkResult{Name: name, Status: status, Message: msg})
+			})
+			if issues != 0 || len(results) != 2 {
+				t.Fatalf("issues=%d results=%+v", issues, results)
+			}
+			if results[0].Message != "built-in standard (embedded)" {
+				t.Fatalf("first line = %q", results[0].Message)
+			}
+			if results[1].Status != "warn" || !strings.Contains(results[1].Message, tc.want) {
+				t.Fatalf("file line = %q (%s), want warn containing %q", results[1].Status, results[1].Message, tc.want)
+			}
+		})
 	}
 }
 
@@ -1328,7 +1270,7 @@ func TestRunDoctorBeforeSetupSaysRunProtect(t *testing.T) {
 func TestRunDoctorAfterProtectRunsFullChecks(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
-	if _, err := installManagedGuardPolicy(); err != nil {
+	if _, err := enableGuardPack(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer

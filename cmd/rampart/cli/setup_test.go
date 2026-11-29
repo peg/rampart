@@ -24,31 +24,24 @@ import (
 	"testing"
 )
 
-func TestHasInstalledPolicy(t *testing.T) {
+func TestOpenClawPackEnabled(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
 
-	if hasInstalledPolicy() {
-		t.Fatal("expected no policy to be detected in empty home")
+	if openClawPackEnabled() {
+		t.Fatal("expected no openclaw pack in empty home")
 	}
-
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	if err := os.MkdirAll(policyDir, 0o755); err != nil {
+	if err := recordBuiltInPolicy("", "guard"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"custom.yaml", "guard.yaml"} {
-		if err := os.WriteFile(filepath.Join(policyDir, name), []byte("version: \"1\"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if openClawPackEnabled() {
+		t.Fatal("the guard pack is not the openclaw pack")
 	}
-	if hasInstalledPolicy() {
-		t.Fatal("supplemental custom and Guard files must not suppress base profile initialization")
-	}
-	if err := os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte("version: \"1\"\n"), 0o644); err != nil {
+	if err := recordBuiltInPolicy("", "openclaw"); err != nil {
 		t.Fatal(err)
 	}
-	if !hasInstalledPolicy() {
-		t.Fatal("expected policy to be detected")
+	if !openClawPackEnabled() {
+		t.Fatal("expected openclaw pack to be detected")
 	}
 }
 

@@ -39,15 +39,15 @@ the appropriate `rampart setup <agent>` command, and explicit verification.
 
 ### `rampart launch`
 
-Protect and verify an agent, then start it on a local model. Fails closed:
-the agent is not started unless every safe canary passes. See
-[Local Models](../integrations/local-models.md).
+Check the model server answers, protect and verify an agent, then start it
+on a local model. Fails closed: the agent is not started unless the server
+replies and every safe canary passes. See [Local models](../integrations/local-models.md).
 
 ```bash
 rampart launch claude --model qwen3-coder   # via `ollama launch claude`
 rampart launch codex --model gpt-oss:20b    # via ollama, or `codex --oss -m` without it
 rampart launch opencode --model qwen3-coder # via `ollama launch opencode`
-rampart launch claude --base-url http://127.0.0.1:8080 --model local  # llama.cpp or LM Studio
+rampart launch claude --base-url http://127.0.0.1:8080 --model local  # llama.cpp (LM Studio: :1234)
 rampart launch claude -- -p "hello"         # args after -- go to the agent
 rampart launch codex --no-sandbox           # skip the agent's own sandbox
 ```
@@ -242,13 +242,13 @@ Print the command that upgrades Rampart for how it was installed: `brew upgrade 
 
 ```bash
 rampart upgrade                       # Show the upgrade command for this install
-rampart upgrade --no-binary           # Refresh unmodified built-in policy profiles
-rampart upgrade --no-binary --dry-run # Show which policy profiles would change
+rampart upgrade --no-binary           # Move old built-in profile copies to ~/.rampart/policies/.old
+rampart upgrade --no-binary --dry-run # Show which files would move
 ```
 
-After upgrading, run `rampart upgrade --no-binary` to refresh unmodified built-in policy profiles in `~/.rampart/policies/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
+Built-in profiles load from the binary, so they never go stale. `rampart upgrade --no-binary` moves unedited copies that older releases wrote to `~/.rampart/policies/` into `~/.rampart/policies/.old/`; edited and custom policy files are never modified. Run `rampart protect` once afterward to refresh Rampart-managed hooks and plugins and verify every detected agent boundary; unrelated host configuration is preserved.
 
-A custom `serve --background` launch is not a managed service; restart it with its original options and working directory using the [manual migration](../getting-started/upgrade.md#custom-background-services-manual-migration).
+A custom `serve --background` launch is not a managed service; restart it with its original options and working directory.
 
 ### `rampart uninstall`
 
@@ -308,7 +308,7 @@ rampart serve --public-url https://box.tailnet.ts.net  # Reached via tailscale s
 
 `--addr` takes a bare IP address (e.g. `127.0.0.1`, `0.0.0.0`, `::1`). Defaults to `127.0.0.1` (localhost only) — use `--addr 0.0.0.0` to listen on all interfaces. `--audit-dir` sets the directory for audit log output (defaults to `~/.rampart/audit/`).
 
-Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address (`--resolve-base-url` is an old alias). `serve` only answers requests whose Host is loopback or the `--public-url` host. The old `--tls-cert`, `--tls-key` and `--tls-auto` flags now exit with an error.
+Rampart does not terminate TLS. To reach `serve` from another device, keep it on localhost, put it behind `tailscale serve` or a tunnel, and set `--public-url` to that address (`--resolve-base-url` is an old alias). `serve` only answers requests whose Host is loopback or the `--public-url` host. The old `--tls-cert`, `--tls-key` and `--tls-auto` flags now exit with an error. See [Approvals](../features/approvals.md).
 
 #### Diagnostic log retention
 
@@ -834,3 +834,17 @@ Show full details for a per-agent token.
 ```bash
 rampart token info abc123
 ```
+
+## Runtime config
+
+Commands find the local service in this order: flag (`--serve-url`, `--api`),
+environment (`RAMPART_URL`, `RAMPART_SERVE_URL`, `RAMPART_API`),
+`~/.rampart/config.yaml`, then `http://127.0.0.1:9090`.
+
+```yaml
+# ~/.rampart/config.yaml
+url: http://127.0.0.1:9090
+```
+
+`serve_url` is an older alias for `url`. `api` overrides only the
+approval and control API, and is rarely needed.

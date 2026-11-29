@@ -103,16 +103,6 @@
 .md-search-result__meta { color: var(--md-default-fg-color--light); }
 .architecture-figure { margin-block: 1.5rem; }
 
-.support-matrix-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 1.5rem 0 2rem; font-size: .78rem; }
-.support-matrix-table th,
-.support-matrix-table td { vertical-align: top; padding: .9rem .8rem; border: 1px solid var(--rampart-line); }
-.support-matrix-table th { background: var(--rampart-surface); text-align: left; font-weight: 700; }
-.support-matrix-table td code { overflow-wrap: anywhere; }
-.support-matrix-table .tier-recommended td:first-child,
-.support-matrix-table .tier-recommended td:last-child { box-shadow: inset 3px 0 0 var(--md-accent-fg-color); }
-.support-matrix-table .tier-legacy td:first-child,
-.support-matrix-table .tier-legacy td:last-child { box-shadow: inset 3px 0 0 #b7812b; }
-
 @media screen and (max-width: 76.234375em) {
   .md-nav--primary .md-nav__title[for="__drawer"] { background: var(--rampart-header); color: var(--rampart-header-text); }
 }
@@ -121,17 +111,6 @@
   .md-content__inner { margin-inline: .8rem; padding-inline: 0; }
   .md-typeset h1 { font-size: 1.8rem; }
   .md-typeset .hero-subtitle { font-size: .95rem; }
-  .support-matrix-table,
-  .support-matrix-table thead,
-  .support-matrix-table tbody,
-  .support-matrix-table tr,
-  .support-matrix-table th,
-  .support-matrix-table td { display: block; }
-  .support-matrix-table thead { display: none; }
-  .support-matrix-table tr { margin-bottom: 1rem; border: 1px solid var(--rampart-line); border-radius: 8px; overflow: hidden; background: var(--rampart-surface); }
-  .support-matrix-table td { border: 0; border-bottom: 1px solid var(--rampart-line); padding: .8rem .9rem .8rem 7rem; position: relative; min-height: 3rem; }
-  .support-matrix-table td:last-child { border-bottom: 0; }
-  .support-matrix-table td::before { content: attr(data-label); position: absolute; left: .9rem; top: .8rem; width: 5.3rem; color: var(--md-default-fg-color--light); font-size: .65rem; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
 }
 
 @media (prefers-reduced-motion: reduce) {

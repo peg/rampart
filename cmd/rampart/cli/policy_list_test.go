@@ -26,9 +26,7 @@ func TestPolicyList_ShowsInstalledState(t *testing.T) {
 	home := t.TempDir()
 	testSetHome(t, home)
 
-	policyDir := filepath.Join(home, ".rampart", "policies")
-	require.NoError(t, os.MkdirAll(policyDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "standard.yaml"), []byte("version: \"1\"\n"), 0o644))
+	// The default mode, standard, is active without any file on disk.
 
 	// Default format: backward-compatible NAME | DESCRIPTION | TAGS
 	stdout, _, err := runCLI(t, "policy", "list")

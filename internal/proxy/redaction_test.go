@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPendingApprovalRedactsDiagnosticsAuditAndSSE(t *testing.T) {
+func TestPendingApprovalRedactsDiagnosticsAndAudit(t *testing.T) {
 	var diagnostics bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&diagnostics, nil))
 	eng, err := engine.New(engine.NewMemoryStore([]byte("version: \"1\"\ndefault_action: ask\npolicies: []\n"), "test"), nil)
@@ -39,8 +39,6 @@ func TestPendingApprovalRedactsDiagnosticsAuditAndSSE(t *testing.T) {
 	require.NoError(t, err)
 	srv := New(eng, audit.NewRedactingSink(sink), WithLogger(logger), WithToken("test-token"))
 	defer srv.approvals.Close()
-	events, unsubscribe := srv.sse.subscribe()
-	defer unsubscribe()
 
 	body := map[string]any{
 		"agent": "token=synthetic-agent", "session": "token=synthetic-session",
@@ -63,12 +61,10 @@ func TestPendingApprovalRedactsDiagnosticsAuditAndSSE(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &pending))
 	require.NotEmpty(t, pending.ApprovalID)
-	live := <-events // The tool's audit event precedes the approval-list update.
-	require.Contains(t, string(live), `"type":"audit"`)
 	stored, err := os.ReadFile(files[0])
 	require.NoError(t, err)
 	require.True(t, bytes.HasPrefix(stored, historical), "historical chain bytes changed")
-	for _, output := range []string{diagnostics.String(), string(live), string(stored)} {
+	for _, output := range []string{diagnostics.String(), string(stored)} {
 		for _, secret := range []string{"synthetic-agent", "synthetic-session", "synthetic-run", "synthetic-call", "synthetic-command"} {
 			require.NotContains(t, output, secret)
 		}

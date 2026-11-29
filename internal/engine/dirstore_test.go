@@ -575,7 +575,7 @@ policies:
 		assert.Len(t, cfg.Policies, 1)
 	})
 
-	t.Run("on-disk overrides embedded for same policy name", func(t *testing.T) {
+	t.Run("on-disk policy cannot replace a primary policy of the same name", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTestFile(t, filepath.Join(dir, "override.yaml"), `
 version: "1"
@@ -593,12 +593,9 @@ policies:
 		store := NewMixedStore(primary, dir, nil)
 		cfg, err := store.Load()
 		require.NoError(t, err)
-		// On-disk version should replace embedded — still 1 policy.
 		assert.Len(t, cfg.Policies, 1)
-		assert.Equal(t, "primary-policy", cfg.Policies[0].Name)
-		// The on-disk version has "allow all" not "no rm".
-		assert.Equal(t, "allow", cfg.Policies[0].Rules[0].Action)
-		assert.Equal(t, "allow all (disk override)", cfg.Policies[0].Rules[0].Message)
+		assert.Equal(t, "deny", cfg.Policies[0].Rules[0].Action)
+		assert.Equal(t, "no rm", cfg.Policies[0].Rules[0].Message)
 	})
 
 	t.Run("empty dir path returns primary only", func(t *testing.T) {
@@ -1110,4 +1107,32 @@ func TestMultiStoreDir_CatchAllYieldsToStricterFileInSameDir(t *testing.T) {
 	eng, err := New(NewMultiStore("", dir, quiet), quiet)
 	require.NoError(t, err)
 	assert.Equal(t, ActionAsk, eng.Evaluate(execCall("claude-code", "frobnicate --x")).Action)
+}
+
+func TestEmbeddedStoreMergesDocsAndRereadsThem(t *testing.T) {
+	base := []byte("version: \"1\"\ndefault_action: deny\npolicies:\n  - name: allow-unmatched\n    priority: 1000\n    rules:\n      - action: allow\n        when:\n          default: true\n")
+	strict := []byte("version: \"1\"\ndefault_action: ask\npolicies:\n  - name: extra\n    rules:\n      - action: deny\n        when:\n          command_matches: [\"curl*\"]\n")
+	docs := []EmbeddedDoc{{Name: "base", Data: base}}
+	store := NewEmbeddedStore(func() ([]EmbeddedDoc, error) { return docs, nil }, nil)
+
+	cfg, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Policies) != 1 || cfg.Policies[0].FilePath != "embedded:base" || store.Path() != "embedded:base" {
+		t.Fatalf("single doc: policies=%+v path=%q", cfg.Policies, store.Path())
+	}
+
+	docs = append(docs, EmbeddedDoc{Name: "pack", Data: strict})
+	cfg, err = store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pack's stricter default wins over the base's catch-all.
+	if cfg.DefaultAction != "ask" || len(cfg.Policies) != 1 || cfg.Policies[0].Name != "extra" {
+		t.Fatalf("merged: default=%q policies=%+v", cfg.DefaultAction, cfg.Policies)
+	}
+	if store.Path() != "embedded:base+pack" {
+		t.Fatalf("path = %q", store.Path())
+	}
 }

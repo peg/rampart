@@ -1,5 +1,5 @@
 ---
-title: Securing Codex
+title: Codex
 description: Protect Codex CLI, IDE, and desktop local tool calls with native lifecycle hooks.
 ---
 
@@ -10,7 +10,23 @@ to evaluate local tool calls before they run. Codex CLI, the IDE extension, and
 the desktop app can share this user-level setup when their local runtimes
 support lifecycle hooks and use the same `CODEX_HOME`.
 
-## Setup
+## Run on a local model
+
+```bash
+rampart launch codex --model gpt-oss:20b                                    # Ollama
+rampart launch codex --base-url http://127.0.0.1:8080 --model local         # llama.cpp
+rampart launch codex --base-url http://127.0.0.1:1234 --model <model>       # LM Studio
+```
+
+Launch installs the hooks if missing, tests them, adds `--sandbox
+workspace-write` unless you pass your own sandbox flag after `--`, and starts
+Codex. With Ollama it runs `ollama launch codex`; without Ollama it falls back
+to `codex --oss`. With `--base-url` it adds a `local` model provider for this
+run only (OpenAI Responses API, `/v1/responses`) and leaves `config.toml`
+alone. The first time, Codex asks you to trust the hooks in `/hooks`; launch
+tells you how. See [Local models](local-models.md).
+
+## Setup without launch
 
 ```bash
 rampart setup codex

@@ -1,119 +1,76 @@
-# How Rampart Works
+---
+title: How it works
+description: "How Rampart checks an agent's tool calls: hooks, policy, the local service, approvals and the audit log."
+---
 
-Rampart has four main pieces. Here's what each one does and how they fit together.
+# How it works
 
-## The daemon (`rampart serve`)
-
-This is the shared local policy service. It loads your policies, evaluates tool calls for service-backed integrations, and writes audit events. It runs as an HTTP server on `localhost:9090` (by default).
-
-```
-rampart serve
-```
-
-You don't usually run this directly. `rampart protect` and the service-backed
-setup flows start or verify it for you. They install a system service through
-systemd on Linux or launchd on macOS; Windows uses a login-scoped background
-process.
-
-**What happens if it's not running?** Behavior depends on the integration:
-
-- **Claude Code / Cline / Codex / Cursor / GitHub Copilot native hooks**, plus the experimental Gemini CLI adapter, can still evaluate policy locally for direct hook decisions.
-- **OpenClaw native plugin** depends on `rampart serve`; sensitive tools such as `exec` and `write` block when the service is unavailable, while explicitly configured lower-risk `failOpenTools` can still proceed.
-- **Wrapper / preload / API integrations** typically need the service path and may fail open or fail closed depending on configuration.
-
-## Agent setup (`rampart setup`)
-
-This wires an agent to use the daemon. What it does depends on the agent:
-
-| Agent | What `setup` does |
-|-------|-------------------|
-| **Claude Code** | Writes native hooks in `~/.claude/settings.json` |
-| **Codex** | Installs native lifecycle hooks in `$CODEX_HOME/hooks.json` for CLI, IDE, and desktop |
-| **Cline** | Installs direct platform-native hook files under `~/Documents/Cline/Hooks/` |
-| **Cursor** | Installs a user-level fail-closed `preToolUse` hook for local Agent and Cmd+K |
-| **OpenClaw** | `rampart protect openclaw` installs the native plugin, managed policies, fail-closed degraded behavior, and behavioral verification on current builds |
-| **MCP servers** | Use `rampart mcp --` prefix instead of setup |
-
-After setup, every tool call exposed by the host goes through the integration's
-enforcement path before execution. Some paths call into `rampart serve`;
-Claude/Cline/Codex/Cursor native hooks can also evaluate allow/deny policy locally.
-
-```
-rampart protect claude-code # managed native hooks + active verification
-rampart protect codex       # native lifecycle hooks; no wrapper replacement
-rampart protect openclaw    # managed fail-closed guard + behavioral verification
+```text
+agent wants to run a tool
+  -> agent's hook calls `rampart hook`
+  -> Rampart checks the call against your policy
+  -> allow | deny | ask
+  -> decision written to the audit log
 ```
 
-`rampart setup openclaw` remains available for advanced/manual integration
-management and legacy compatibility.
+<div class="architecture-figure" markdown>
 
-## Live monitoring (`rampart watch`)
-
-A terminal dashboard that shows tool calls in real time. Useful for demos, debugging policies, and interactive approval workflows.
-
-```
-rampart watch              # all events
-rampart watch -q           # quiet mode (hides system noise)
-rampart watch --tool exec  # only exec events
+```d2 alt="An agent action reaches Rampart's hook and policy engine. Policy allows, denies, or asks for approval. Every decision is written to a local audit log."
+--8<-- "docs/architecture.d2"
 ```
 
-Watch reads from the audit log (`~/.rampart/audit/`) without needing the daemon. Native hooks can continue writing local decision records while the service is stopped. Service-backed evaluations and the service's dashboard/SSE stream require a running daemon.
+</div>
+
+## Hooks
+
+Claude Code, Codex and OpenCode let an outside program approve or refuse each
+tool call before it runs. `rampart protect` and `rampart launch` install
+Rampart there. Rampart sees shell commands, file reads and writes, web
+fetches, MCP tool calls and sub-agent calls, as each agent reports them.
+
+The model does not matter. A local model and a hosted one go through the same
+hook, so the same policy applies.
+
+## Decisions
+
+- **allow**: the call goes ahead. The agent's own permission prompts still apply.
+- **deny**: the call is refused and the agent is told why.
+- **ask**: a person has to approve it. Claude Code shows its own prompt;
+  Codex and OpenCode handle it differently. See [Approvals](../features/approvals.md).
+- **watch**: allowed, and flagged in the log.
+
+The default policy denies destructive commands, reads of credential files
+such as `~/.ssh` and `~/.aws`, and piping a download into a shell. See
+[Policy](../features/policy-engine.md).
+
+## The local service
+
+`rampart serve` is a small HTTP service on `127.0.0.1:9090`. It holds pending
+approvals, serves the approvals page, and reloads policy when files change.
+`rampart protect` installs it as a background service (systemd on Linux,
+launchd on macOS, a login-time process on Windows). Claude Code and Codex
+hooks still check ordinary allow and deny rules if the service is down.
 
 ## Audit log
 
-Every policy decision is written to `~/.rampart/audit/` as JSONL files (one per day). These are append-only, hash-chained for tamper evidence.
+Every decision is appended to `~/.rampart/audit/` as JSON lines, one file a
+day, each entry hashed together with the one before so edits show up. Read it
+with `rampart watch`, `rampart log` or `rampart audit`. See
+[Audit trail](../features/audit-trail.md).
 
-## The flows
+## What it is not
 
-### Claude Code / Cline native hooks
+Rampart is not a sandbox. It checks what the hook shows it and nothing else:
+what an allowed program does once it is running is outside its view, and a
+pattern-based deny rule can be dodged by a determined rewrite of the command.
 
-```
-Agent tool call
-  │
-  ▼
-Rampart hook (`rampart hook`)
-  │
-  ├─ local policy evaluation
-  ├─ optional serve-backed audit / external approval state
-  │
-  └─ allow / deny / ask returned to the agent's native hook UX
-```
+`rampart launch` therefore also turns on the agent's own sandbox where there
+is one: Claude Code's Bash sandbox on macOS, Linux and WSL2 (credential and
+browser folders unreadable) and Codex's `workspace-write` sandbox. Pass
+`--no-sandbox` to skip it.
 
-### Service-backed integrations (OpenClaw plugin, preload/wrapper, API)
+Rampart does not filter prompts or model output, and never sends your
+commands anywhere. Webhook notifications, if you configure them, go where you
+point them.
 
-```
-Agent (Claude Code, Codex, etc.)
-  │
-  ├─ exec "npm install foo"
-  │
-  ▼
-Rampart daemon (localhost:9090)
-  │
-  ├─ Load policies from ~/.rampart/policies/
-  ├─ Evaluate: allow / deny / ask
-  ├─ Write audit event to ~/.rampart/audit/
-  │
-  ▼
-Allow → command runs
-Deny  → agent gets error message
-Ask   → native agent prompt or external approval flow, depending on integration
-```
-
-## Common questions
-
-**Do I need to run `rampart serve` manually?**
-Not usually. `rampart protect` installs a persistent service on Linux and macOS;
-Windows uses a login-scoped background process. Direct Claude Code and Cline
-hook protection can still evaluate ordinary allow/deny policy locally if the
-service later becomes unavailable.
-
-**What if I installed with `nohup rampart serve &`?**
-That works but won't survive reboots. On Linux or macOS, run
-`rampart serve install` or `rampart protect` to create a persistent service.
-On Windows, Rampart currently uses a login-scoped background process.
-
-**Can I run on a different port?**
-Yes: `rampart serve --port 19090`. Set `RAMPART_URL=http://localhost:19090` so other commands find it.
-
-**Does watch need the daemon?**
-No. Watch reads audit files directly, including new local native-hook records. Stopping the daemon stops service-backed evaluation and its live dashboard/SSE stream.
+See the [threat model](../reference/threat-model.md) for the full boundary.
