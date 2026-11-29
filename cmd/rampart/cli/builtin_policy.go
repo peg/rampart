@@ -231,7 +231,18 @@ func selfProtectionDoc(base []byte) ([]byte, error) {
 	if len(kept) == 0 {
 		return nil, nil
 	}
-	return yaml.Marshal(map[string]any{"version": "1", "policies": kept})
+	doc := map[string]any{"version": "1", "policies": kept}
+	// The kept policies name standard's protected target classes.
+	var root yaml.Node
+	if err := yaml.Unmarshal(standard, &root); err != nil {
+		return nil, err
+	}
+	for i := 0; len(root.Content) > 0 && i+1 < len(root.Content[0].Content); i += 2 {
+		if root.Content[0].Content[i].Value == "protected_targets" {
+			doc["protected_targets"] = root.Content[0].Content[i+1]
+		}
+	}
+	return yaml.Marshal(doc)
 }
 
 // policyNodes returns the items of a policy document's policies list.

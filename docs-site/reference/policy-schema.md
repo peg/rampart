@@ -17,6 +17,11 @@ notify:                    # Optional. Webhook notifications.
   url: "https://..."
   on: ["deny"]
 
+protected_targets:         # Optional. Named classes of protected paths.
+  secret:
+    - paths: ["**/.ssh/id_*"]
+      except: ["**/*.pub"]
+
 policies:                  # Required. List of policy objects.
   - name: my-policy
     # ...
@@ -70,6 +75,7 @@ rules:
       command_contains: list
       path_matches: list
       path_not_matches: list
+      protected_target: string or list
       url_matches: list
       domain_matches: list
       session_matches: list
@@ -164,6 +170,45 @@ when:
   path_not_matches:
     - "**/*.pub"        # Exclude public keys
 ```
+
+#### `protected_targets` / `protected_target`
+
+`protected_targets` is the protected-target list: named classes of paths,
+each a list of groups. A path is in a group when it matches one of `paths`
+and none of `except`; `except` applies only to its own group. The standard
+profile defines three classes:
+
+| Class | Holds |
+|-------|-------|
+| `secret` | credentials, keys, tokens, password stores, browser profiles |
+| `self` | Rampart's own files and binary, and the agent hook files that load it |
+| `system` | OS, boot and login configuration (`/etc`, `/usr`, `/boot`, Windows system folders, shell startup files, `~/.ssh`) |
+
+A rule names classes with `protected_target`, and its `match.tool` gives the
+access kind: `read`, or `write`/`edit`. Standard denies reading `secret` and
+writing any of the three classes:
+
+```yaml
+protected_targets:
+  secret:
+    - paths: ["**/.vault/**"]   # adds to standard's secret class
+
+policies:
+  - name: block-credential-access
+    match:
+      tool: ["read"]
+    rules:
+      - action: deny
+        when:
+          protected_target: secret
+```
+
+The same rules cover exec commands. Before command rules run, every path a
+command names is checked as a read, and every file it writes, creates or
+removes (redirects, `cp`, `mv`, `rm`, `tee`, `sed -i`, ...) as a write, so a
+target is protected whichever program touches it. Classes from all loaded
+files are merged, so a user or project file can add paths to a class. A
+`protected_target` rule cannot use `action: allow`.
 
 #### `domain_matches`
 

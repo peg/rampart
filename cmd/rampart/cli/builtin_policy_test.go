@@ -433,7 +433,7 @@ func TestMonitorModeKeepsSelfProtection(t *testing.T) {
 	if got := evaluateExec(t, store, "rm -rf /tmp/x"); got == engine.ActionDeny {
 		t.Fatalf("monitor mode denied an ordinary command: %s", got)
 	}
-	for _, command := range []string{"rampart serve --port 1", "echo x > ~/.rampart/policies/x.yaml"} {
+	for _, command := range []string{"rampart serve --port 1", "echo x > ~/.rampart/policies/x.yaml", "rm -f ~/.local/bin/rampart"} {
 		if got := evaluateExec(t, store, command); got != engine.ActionDeny {
 			t.Fatalf("monitor mode: %q = %s, want deny", command, got)
 		}

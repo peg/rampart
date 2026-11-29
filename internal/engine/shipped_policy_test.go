@@ -258,8 +258,9 @@ func TestStandardPolicyProtectsInstalledIntegrationBoundaries(t *testing.T) {
 				Tool:   "exec",
 				Params: map[string]any{"command": "rm -f " + protectedPath},
 			})
-			if execDecision.Action != ActionDeny || !slices.Contains(execDecision.MatchedPolicies, "block-self-modification") {
-				t.Fatalf("remove %q = %s via %v, want block-self-modification deny", protectedPath, execDecision.Action, execDecision.MatchedPolicies)
+			// The file rm removes is checked as a write first.
+			if execDecision.Action != ActionDeny || !slices.Contains(execDecision.MatchedPolicies, "block-sensitive-writes") {
+				t.Fatalf("remove %q = %s via %v, want block-sensitive-writes deny", protectedPath, execDecision.Action, execDecision.MatchedPolicies)
 			}
 		})
 	}

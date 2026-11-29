@@ -6,9 +6,11 @@ package engine
 import "strings"
 
 // Paths named in a command are checked against the same rules as the read
-// tool, so a protected file is protected whichever program opens it: cat,
-// type, Get-Content, copy, sqlite3 or tar. A policy lists a secret once, as a
-// path, instead of once per reader.
+// tool, and the files it writes, creates or removes against the same rules as
+// the write tool, so a protected file is protected whichever program opens or
+// changes it: cat, type, Get-Content, copy, sqlite3, tar, rm, sed -i or a
+// redirect. A policy lists a target once, as a path, instead of once per
+// program.
 
 // maxCommandPaths bounds how many words of one command are checked as paths.
 const maxCommandPaths = 64
@@ -26,7 +28,7 @@ func commandPaths(call ToolCall) []string {
 	seen := map[string]bool{}
 	var paths []string
 	add := func(word string) {
-		word = strings.TrimLeft(word, "<&|0123456789")
+		word = strings.TrimLeft(word, "<&|0123456789@") // @file is curl's upload form
 		if i := strings.IndexByte(word, '='); i >= 0 && strings.HasPrefix(word, "-") {
 			word = word[i+1:]
 		}
@@ -103,24 +105,61 @@ func looksLikePath(word string) bool {
 		(len(word) >= 2 && word[1] == ':' && isASCIILetter(word[0]))
 }
 
-// commandPathDeny checks each path an exec command names as a read of that
-// path and reports the first rule that denies it. Default actions do not
-// apply: a path no rule covers stays up to the command's own rules.
-func (e *Engine) commandPathDeny(cfg *Config, call ToolCall, opts EvalOptions) (Decision, bool) {
-	var reads []string
-	for _, path := range commandPaths(call) {
-		// Naming a folder reaches what is inside it (tar, cp -r, zip, grep -r).
-		reads = append(reads, path, strings.TrimRight(path, `/\`)+"/_")
+// commandWrites returns the files an exec command writes, creates or removes:
+// redirect targets and the operands of file utilities, as the restrictive
+// command rules see them.
+func commandWrites(call ToolCall) []string {
+	if call.Tool != "exec" || call.Command() == "" {
+		return nil
 	}
-	for _, path := range reads {
-		read := ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
-			Tool: "read", WorkDir: call.WorkingDirectory(), Params: map[string]any{"path": path}}
-		matching := e.collectMatching(cfg, read)
+	candidates, written, _ := commandCandidates(call.Command())
+	// Recursive deletes in other spellings (Remove-Item -Recurse, rd /s,
+	// busybox rm) are rewritten to "rm -rf <path>" for the destructive rules.
+	for _, candidate := range candidates {
+		visitCanonicalCommandAliases(candidate, func(alias string) bool {
+			if target, ok := strings.CutPrefix(alias, "rm -rf "); ok {
+				written = append(written, target)
+			}
+			return true
+		})
+	}
+	seen := map[string]bool{}
+	var paths []string
+	for _, path := range written {
+		path = expandHomeVariable(path)
+		if path == "" || seen[path] || len(paths) >= maxCommandPaths {
+			continue
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+// commandPathDeny checks each path an exec command names as a read of that
+// path, and each file it changes as a write, and reports the first rule that
+// denies one. Default actions do not apply: a path no rule covers stays up to
+// the command's own rules.
+func (e *Engine) commandPathDeny(cfg *Config, call ToolCall, opts EvalOptions) (Decision, bool) {
+	var checks []ToolCall
+	add := func(tool string, paths []string) {
+		for _, path := range paths {
+			// Naming a folder reaches what is inside it (tar, cp -r, zip, rm -r).
+			for _, p := range []string{path, strings.TrimRight(path, `/\`) + "/_"} {
+				checks = append(checks, ToolCall{Agent: call.Agent, AgentDepth: call.AgentDepth, Session: call.Session, RunID: call.RunID,
+					Tool: tool, WorkDir: call.WorkingDirectory(), Params: map[string]any{"path": p}})
+			}
+		}
+	}
+	add("read", commandPaths(call))
+	add("write", commandWrites(call))
+	for _, check := range checks {
+		matching := e.collectMatching(cfg, check)
 		if opts.PolicyFilter != "" {
 			matching = filterByProfile(cfg.Policies, matching, opts.PolicyFilter)
 		}
 		for _, p := range matching {
-			if res := e.evaluateMatchingPolicy(p, read); res.matched && res.action == ActionDeny {
+			if res := e.evaluateMatchingPolicy(p, check); res.matched && res.action == ActionDeny {
 				return Decision{
 					Action:            ActionDeny,
 					FromProjectPolicy: p.Source == "project",

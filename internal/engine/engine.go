@@ -65,6 +65,9 @@ func New(store PolicyStore, logger *slog.Logger) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := cfg.resolveProtectedTargets(); err != nil {
+		return nil, err
+	}
 
 	e := &Engine{
 		config:         cfg,
@@ -773,6 +776,9 @@ func (e *Engine) reloadLocked(allowPolicyWipe bool) error {
 	if err != nil {
 		return fmt.Errorf("engine: reload failed: %w", err)
 	}
+	if err := cfg.resolveProtectedTargets(); err != nil {
+		return fmt.Errorf("engine: reload failed: %w", err)
+	}
 
 	// Reject empty or clearly broken configs from hot-reload.
 	// File watchers can fire on truncated files before new content is written.
@@ -1005,10 +1011,12 @@ func (e *Engine) policiesNeedPathResolution(policies []Policy, call ToolCall) bo
 			if err != nil {
 				break // Ordinary evaluation reports the invalid rule.
 			}
-			if len(rule.When.PathMatches) > 0 {
+			if len(rule.When.PathMatches) > 0 || len(rule.When.ProtectedTarget) > 0 {
 				remaining := rule.When
 				remaining.PathMatches = nil
 				remaining.PathNotMatches = nil
+				remaining.ProtectedTarget = nil
+				remaining.targets = nil
 				if matchConditionForAction(remaining, call, e.callCounter, action) {
 					return true
 				}
