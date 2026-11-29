@@ -36,9 +36,8 @@ make test-plugins   # OpenClaw (node) and Hermes (python3) plugin tests
 ```
 
 CI runs the same checks, plus `go test -race ./...` on Linux, tests on macOS
-and Windows, `go mod tidy`,
-installer checks, policy checks, govulncheck, a Docker build and a
-GoReleaser snapshot. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+and Windows, `go mod tidy`, installer checks, policy checks, govulncheck and
+a GoReleaser snapshot. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 Run `make test-plugins` when you change anything under `internal/plugin/` or
 `scripts/compat-*`. It needs `node` (CI uses 24) and `python3` (CI uses 3.12).
