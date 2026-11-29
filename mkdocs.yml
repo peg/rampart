@@ -147,7 +147,6 @@ nav:
     - OpenClaw Approvals: guides/openclaw-approval.md
     - Securing Claude Code: guides/securing-claude-code.md
     - Prompt Injection: guides/prompt-injection.md
-    - Production Guard: guides/production-guard.md
     - CI/Headless Agents: guides/ci-headless.md
   - Operate:
     - Configuration: getting-started/configuration.md

@@ -1,17 +1,5 @@
-# @name: production-guard
-# @description: Opt-in approval for supported infrastructure, migration, and explicit production Kubernetes CLI mutations
-# @author: @rampart-team
-# @tags: production, iac, database, kubernetes
-# @min-rampart: 1.9.0
-#
-# Rampart built-in profile: production-guard
-# Opt-in CLI overlay; requires Rampart 1.9 or later for operand-aware aliases.
-# Intentionally no default_action: the base profile keeps unmatched behavior.
-# IaC/database destinations are opaque, so listed mutations ask in any environment.
-# Kubernetes targets are explicit literal context/namespace names. Customize the
-# exact names below for your deployment; no current-context/config lookup occurs.
-# This is not a general production detector, SQL parser or typed MCP policy.
-# See docs.rampart.sh/guides/production-guard/ for supported forms and limits.
+# Fixture for the production CLI alias tests: the former production-guard
+# profile. No default_action, so a base profile keeps unmatched behavior.
 
 version: "1"
 

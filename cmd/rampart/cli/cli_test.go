@@ -110,12 +110,12 @@ func TestInitExistingFilesHelpfulGuidance(t *testing.T) {
 	assert.Contains(t, stdout, "rampart init --force")
 }
 
-func TestInitProfileYolo(t *testing.T) {
+func TestInitProfileMonitor(t *testing.T) {
 	dir := t.TempDir()
 	testSetHome(t, dir)
 	configPath := filepath.Join(dir, "rampart.yaml")
 
-	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "yolo")
+	_, _, err := runCLI(t, "--config", configPath, "init", "--profile", "monitor")
 	require.NoError(t, err)
 
 	data, readErr := os.ReadFile(configPath)

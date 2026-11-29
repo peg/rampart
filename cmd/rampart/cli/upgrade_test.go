@@ -346,20 +346,20 @@ func TestUpgradeStandardPoliciesUpdatesBuiltIns(t *testing.T) {
 	}
 
 	standardPath := filepath.Join(policyDir, "standard.yaml")
-	blockPath := filepath.Join(policyDir, "block-prompt-injection.yaml")
+	blockPath := filepath.Join(policyDir, "guard.yaml")
 	stockStandard, err := policies.Profile("standard")
 	if err != nil {
 		t.Fatalf("load standard profile: %v", err)
 	}
-	stockBlock, err := policies.Profile("block-prompt-injection")
+	stockBlock, err := policies.Profile("guard")
 	if err != nil {
-		t.Fatalf("load block-prompt-injection profile: %v", err)
+		t.Fatalf("load guard profile: %v", err)
 	}
 	if err := os.WriteFile(standardPath, stockStandard, 0o644); err != nil {
 		t.Fatalf("write standard: %v", err)
 	}
 	if err := os.WriteFile(blockPath, stockBlock, 0o644); err != nil {
-		t.Fatalf("write block-prompt-injection: %v", err)
+		t.Fatalf("write guard: %v", err)
 	}
 
 	var out bytes.Buffer
@@ -373,16 +373,16 @@ func TestUpgradeStandardPoliciesUpdatesBuiltIns(t *testing.T) {
 	}
 	blockPayload, err := os.ReadFile(blockPath)
 	if err != nil {
-		t.Fatalf("read block-prompt-injection: %v", err)
+		t.Fatalf("read guard: %v", err)
 	}
 
 	wantStandard, err := policies.Profile("standard")
 	if err != nil {
 		t.Fatalf("load standard profile: %v", err)
 	}
-	wantBlock, err := policies.Profile("block-prompt-injection")
+	wantBlock, err := policies.Profile("guard")
 	if err != nil {
-		t.Fatalf("load block-prompt-injection profile: %v", err)
+		t.Fatalf("load guard profile: %v", err)
 	}
 
 	// Written files now have a version stamp prepended — check content after the stamp line.
@@ -390,10 +390,10 @@ func TestUpgradeStandardPoliciesUpdatesBuiltIns(t *testing.T) {
 		t.Fatal("standard.yaml was not updated to the embedded profile")
 	}
 	if !bytes.Contains(blockPayload, wantBlock) {
-		t.Fatal("block-prompt-injection.yaml was not updated to the embedded profile")
+		t.Fatal("guard.yaml was not updated to the embedded profile")
 	}
 
-	if !strings.Contains(out.String(), "Updated: block-prompt-injection.yaml, standard.yaml") {
+	if !strings.Contains(out.String(), "Updated: guard.yaml, standard.yaml") {
 		t.Fatalf("missing updated summary line: %q", out.String())
 	}
 }

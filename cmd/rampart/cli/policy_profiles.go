@@ -16,15 +16,12 @@ import (
 )
 
 var builtInProfiles = map[string]bool{
-	"standard.yaml":               true,
-	"paranoid.yaml":               true,
-	"yolo.yaml":                   true,
-	"block-prompt-injection.yaml": true,
-	"research-agent.yaml":         true,
-	"mcp-server.yaml":             true,
-	"openclaw.yaml":               true,
-	"guard.yaml":                  true,
-	"production-guard.yaml":       true,
+	"standard.yaml": true,
+	"paranoid.yaml": true,
+	"monitor.yaml":  true,
+	"yolo.yaml":     true,
+	"openclaw.yaml": true,
+	"guard.yaml":    true,
 }
 
 type managedPolicyState struct {

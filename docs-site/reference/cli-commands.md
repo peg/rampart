@@ -374,8 +374,7 @@ Initialize a policy file.
 ```bash
 rampart init                          # Standard profile
 rampart init --profile paranoid       # Paranoid profile
-rampart init --profile yolo           # Yolo profile
-rampart init --profile mcp-server     # Static MCP starter policy
+rampart init --profile monitor        # Log everything, block nothing
 ```
 
 ## Service Management

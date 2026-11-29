@@ -22,11 +22,30 @@ import (
 	"runtime"
 )
 
-//go:embed standard.yaml windows.yaml macos.yaml paranoid.yaml yolo.yaml block-prompt-injection.yaml research-agent.yaml mcp-server.yaml openclaw.yaml guard.yaml production-guard.yaml
+//go:embed standard.yaml windows.yaml macos.yaml paranoid.yaml monitor.yaml openclaw.yaml guard.yaml
 var FS embed.FS
 
 // ProfileNames lists the available built-in policy profiles.
-var ProfileNames = []string{"standard", "paranoid", "yolo", "block-prompt-injection", "research-agent", "mcp-server", "openclaw", "guard", "production-guard"}
+var ProfileNames = []string{"standard", "paranoid", "monitor", "openclaw", "guard"}
+
+// aliases maps retired profile names, which users may still have in their
+// config, to the profile that replaces them. Remove after one release.
+var aliases = map[string]string{
+	"yolo":                   "monitor",
+	"research-agent":         "standard",
+	"mcp-server":             "standard",
+	"block-prompt-injection": "standard",
+	"production-guard":       "guard",
+}
+
+// Alias returns the profile a retired name now loads and a one-line
+// deprecation notice. For any other name it returns name and "".
+func Alias(name string) (string, string) {
+	if to, ok := aliases[name]; ok {
+		return to, fmt.Sprintf("profile %q is deprecated and will be removed in the next release; using %q", name, to)
+	}
+	return name, ""
+}
 
 // osRules names the file whose rules the standard profile gains on each OS.
 var osRules = map[string]string{"windows": "windows.yaml", "darwin": "macos.yaml"}
@@ -41,6 +60,7 @@ func Profile(name string) ([]byte, error) {
 
 // ProfileFor returns a profile as Profile would on goos.
 func ProfileFor(name, goos string) ([]byte, error) {
+	name, _ = Alias(name)
 	for _, p := range ProfileNames {
 		if p != name {
 			continue

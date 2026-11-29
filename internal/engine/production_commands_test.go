@@ -25,7 +25,7 @@ import (
 func TestProductionGuardCLI(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	base := NewMemoryStore([]byte("version: \"1\"\ndefault_action: allow\n"), "test:base")
-	eng, err := New(NewLayeredStore(base, filepath.Join("..", "..", "policies", "production-guard.yaml"), logger), logger)
+	eng, err := New(NewLayeredStore(base, filepath.Join("testdata", "production-commands.yaml"), logger), logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,8 +179,8 @@ func TestRestrictiveComponentDepthFailsClosed(t *testing.T) {
 func TestProductionGuardOverlayPreservesBaseRestrictions(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
-	for _, name := range []string{"production-guard.yaml", "community/terraform.yaml", "community/kubernetes.yaml"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "policies", name))
+	for _, name := range []string{"testdata/production-commands.yaml", "../../policies/community/terraform.yaml", "../../policies/community/kubernetes.yaml"} {
+		data, err := os.ReadFile(filepath.FromSlash(name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestProductionGuardOverlayPreservesBaseRestrictions(t *testing.T) {
 			t.Errorf("%q action = %s, want %s", tc.command, got, tc.want)
 		}
 	}
-	cfg, err := NewFileStore(filepath.Join("..", "..", "policies", "production-guard.yaml")).Load()
+	cfg, err := NewFileStore(filepath.Join("testdata", "production-commands.yaml")).Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func FuzzProductionCommandAliases(f *testing.F) {
 func BenchmarkProductionGuard(b *testing.B) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	base := NewFileStore(filepath.Join("..", "..", "policies", "standard.yaml"))
-	overlay := NewLayeredStore(base, filepath.Join("..", "..", "policies", "production-guard.yaml"), logger)
+	overlay := NewLayeredStore(base, filepath.Join("testdata", "production-commands.yaml"), logger)
 	for _, profile := range []struct {
 		name  string
 		store PolicyStore

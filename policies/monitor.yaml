@@ -1,9 +1,12 @@
+# Rampart built-in profile: monitor
+#
+# Watch mode: every tool call is logged and allowed. Nothing is blocked.
+# The deprecated profile name "yolo" loads this profile.
+
 version: "1"
 default_action: allow
 policies:
   - name: log-everything
-    match:
-      tool: ["exec", "read", "write"]
     rules:
       - action: watch
         when:
