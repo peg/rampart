@@ -522,7 +522,11 @@ func visitDownloadExecutionAliases(command string, visit func(string) bool) {
 			if end < len(words) && (!words[end].operator || !strings.Contains("; && || & | \n", words[end].value)) {
 				continue
 			}
-			inv, ok := parseLiteralInvocation(words[start:end])
+			segment := words[start:end]
+			for len(segment) > 0 && !segment[0].operator && pipelineShellKeywords[segment[0].value] {
+				segment = segment[1:] // if, then, do, ...: the command runs in order
+			}
+			inv, ok := parseLiteralInvocation(segment)
 			start = end + 1
 			// Shell redirections apply to the outer invocation, including
 			// wrappers and commands whose argument expansions are unknown.
@@ -538,8 +542,10 @@ func visitDownloadExecutionAliases(command string, visit func(string) bool) {
 			}
 			base := shellWrapperBasename(args[0])
 			switch base {
-			case "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "select", "function":
-				return true // Do not interpret conditional/loop bodies as top-level commands.
+			case "fi", "done", "esac", "for", "select":
+				continue // closers and loop headers run nothing
+			case "case", "function":
+				return true // Do not interpret case arms or function bodies as top-level commands.
 			}
 			if base == "cd" {
 				if len(args) == 2 && args[1] != "-" {
