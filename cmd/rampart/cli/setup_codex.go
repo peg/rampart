@@ -172,7 +172,7 @@ func installCodexHooks(path, command, commandWindows string, force bool) error {
 		"command":        command,
 		"commandWindows": commandWindows,
 		"timeout":        330,
-		"statusMessage":  "Checking Rampart policy",
+		"statusMessage":  "Rampart: checking policy (if this waits, run `rampart approve` in another terminal)",
 	}
 	matcher := map[string]any{
 		"matcher": "*",

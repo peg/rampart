@@ -74,7 +74,7 @@ func TestResolveApprovalRefusesRemotePersistedTokenBeforeRequest(t *testing.T) {
 	})
 
 	cmd := &cobra.Command{}
-	err := resolveApproval(cmd, "https://attacker.example", "", "0123456789", true)
+	err := resolveApproval(cmd, "https://attacker.example", "", []string{"0123456789"}, true)
 	if err == nil || !strings.Contains(err.Error(), "auto-discovered token") {
 		t.Fatalf("resolveApproval error = %v, want persisted-token refusal", err)
 	}
@@ -197,7 +197,88 @@ func TestPendingDetailsShowsCompleteSafelyRenderedAction(t *testing.T) {
 	if err := listPendingDetails(cmd, "http://127.0.0.1:9090", "synthetic-token", false); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(output.String(), "review\nforged-row") || !strings.Contains(output.String(), "pending --details") {
+	if strings.Contains(output.String(), "forged-row") || !strings.Contains(output.String(), "review") || !strings.Contains(output.String(), "pending --details") {
 		t.Fatalf("unsafe or inaccessible compact view: %q", output.String())
+	}
+}
+
+func TestMatchPendingApproval(t *testing.T) {
+	a := pendingApproval{ID: "01M8J95YAAAAAAAAAAAAAAAAAA", Tool: "exec"}
+	b := pendingApproval{ID: "01M8J95YBBBBBBBBBBBBBBBBBB", Tool: "exec"}
+	c := pendingApproval{ID: "01ZZZZZZCCCCCCCCCCCCCCCCCC", Tool: "exec"}
+	tests := []struct {
+		name    string
+		pending []pendingApproval
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{"unique short prefix", []pendingApproval{a, c}, []string{"01M8J95Y"}, a.ID, ""},
+		{"lowercase prefix", []pendingApproval{a, c}, []string{"01m8j95y"}, a.ID, ""},
+		{"full id", []pendingApproval{a, b}, []string{b.ID}, b.ID, ""},
+		{"ambiguous prefix", []pendingApproval{a, b, c}, []string{"01M8J95Y"}, "", "ambiguous"},
+		{"no match", []pendingApproval{a}, []string{"01QQ"}, "", "no pending approval matches"},
+		{"no arg one pending", []pendingApproval{c}, nil, c.ID, ""},
+		{"no arg none pending", nil, nil, "", "no pending approvals"},
+		{"no arg several pending", []pendingApproval{a, c}, nil, "", "2 approvals pending; specify an approval ID"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := matchPendingApproval(tt.pending, tt.args)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				if strings.Contains(tt.wantErr, "pending;") && !strings.Contains(err.Error(), c.ID) {
+					t.Fatalf("several-pending error must list IDs: %v", err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("got %q err=%v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestApproveResolvesShortIDAndEscapesPath(t *testing.T) {
+	testSetHome(t, t.TempDir())
+	previousClient := rampartHTTPClient
+	t.Cleanup(func() { rampartHTTPClient = previousClient })
+	rampartHTTPClient = newRampartHTTPClient(0)
+	list, _ := json.Marshal(map[string]any{"approvals": []any{
+		map[string]any{"id": "01M8J95YAAAAAAAAAAAAAAAAAA"},
+		map[string]any{"id": "odd/id?x"},
+	}})
+	var posted []string
+	rampartHTTPClient.Transport = redirectTestTransport(func(r *http.Request) (*http.Response, error) {
+		body := []byte("{}")
+		if r.Method == http.MethodGet {
+			body = list
+		} else {
+			posted = append(posted, r.URL.EscapedPath())
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
+	})
+
+	for _, args := range [][]string{{"01M8J95Y"}, {"odd/"}} {
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		cmd.SetOut(io.Discard)
+		if err := resolveApproval(cmd, "http://127.0.0.1:9090", "synthetic-token", args, true); err != nil {
+			t.Fatalf("resolveApproval(%q): %v", args, err)
+		}
+	}
+	want := []string{"/v1/approvals/01M8J95YAAAAAAAAAAAAAAAAAA/resolve", "/v1/approvals/odd%2Fid%3Fx/resolve"}
+	if fmt.Sprint(posted) != fmt.Sprint(want) {
+		t.Fatalf("posted paths = %q, want %q", posted, want)
+	}
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	posted = nil
+	err := resolveApproval(cmd, "http://127.0.0.1:9090", "synthetic-token", []string{""}, false)
+	if err == nil || !strings.Contains(err.Error(), "approval ID is empty") || len(posted) != 0 {
+		t.Fatalf("empty ID: err=%v posted=%q", err, posted)
 	}
 }

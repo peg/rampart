@@ -48,6 +48,10 @@ type Config struct {
 	Tests []TestCase `yaml:"tests,omitempty"`
 
 	responseRegexCache map[string]*regexp.Regexp
+
+	// unmatchedDefault is the strictest unmatched default among the files a
+	// directory merge read; see applyStrictestDefault.
+	unmatchedDefault string
 }
 
 const maxResponseRegexPatternLength = 500

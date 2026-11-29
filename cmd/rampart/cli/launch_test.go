@@ -253,3 +253,56 @@ func TestLaunchTurnsOnAgentSandbox(t *testing.T) {
 		t.Fatalf("codex launch args = %q, want %q", rec.args, want)
 	}
 }
+
+// Codex hooks can only be trusted from inside Codex, so when that is the only
+// failing check launch says how, with the exact command to rerun, and still
+// does not start Codex.
+func TestLaunchExplainsCodexTrustAndRefuses(t *testing.T) {
+	rec := &launchRecorder{protectErr: errCodexHooksUntrusted}
+	out, err := runLaunch(t, rec.deps("ollama", "codex"), "codex", "--model", "gpt-oss:20b", "--", "-c", "a b")
+	if ExitCode(err) != 1 || rec.ran {
+		t.Fatalf("exit = %d ran = %v, want 1 without starting Codex", ExitCode(err), rec.ran)
+	}
+	for _, want := range []string{
+		"Codex needs you to trust Rampart's hooks once",
+		"Type /hooks and trust the Rampart entries",
+		"rerun `rampart launch codex --model gpt-oss:20b -- -c 'a b'`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Fix the checks above") {
+		t.Fatalf("trust gap should not point at checks that were not printed:\n%s", out)
+	}
+}
+
+func TestReportLaunchVerification(t *testing.T) {
+	check := func(id string, status verificationStatus) verificationCheck {
+		return verificationCheck{ID: id, Name: id, Status: status}
+	}
+	pass := verificationReport{Target: "codex", Summary: verificationSummary{Checks: 2, Passed: 2},
+		Checks: []verificationCheck{check("a", verificationPass), check("b", verificationPass)}}
+	trustOnly := verificationReport{Target: "codex", Summary: verificationSummary{Checks: 2, Passed: 1, Failed: 1},
+		Checks: []verificationCheck{check("a", verificationPass), check("codex-hook-trust", verificationFail)}}
+	trustAndMore := verificationReport{Target: "codex", Summary: verificationSummary{Checks: 2, Failed: 2},
+		Checks: []verificationCheck{check("a", verificationFail), check("codex-hook-trust", verificationFail)}}
+	trustAndUnverified := verificationReport{Target: "codex", Summary: verificationSummary{Checks: 2, Failed: 1, Unverified: 1},
+		Checks: []verificationCheck{check("a", verificationUnverified), check("codex-hook-trust", verificationFail)}}
+
+	var out bytes.Buffer
+	if err := reportLaunchVerification(&out, pass); err != nil || out.String() != "✓ Rampart verified (2/2 checks)\n" {
+		t.Fatalf("pass: err = %v output = %q, want one line", err, out.String())
+	}
+	out.Reset()
+	if err := reportLaunchVerification(&out, trustOnly); !errors.Is(err, errCodexHooksUntrusted) || out.Len() != 0 {
+		t.Fatalf("trust only: err = %v output = %q", err, out.String())
+	}
+	for name, report := range map[string]verificationReport{"trust and another failure": trustAndMore, "trust and unverified": trustAndUnverified} {
+		out.Reset()
+		err := reportLaunchVerification(&out, report)
+		if err == nil || errors.Is(err, errCodexHooksUntrusted) || !strings.Contains(out.String(), "Rampart boundary verification") {
+			t.Fatalf("%s: err = %v, want full report and failure:\n%s", name, err, out.String())
+		}
+	}
+}

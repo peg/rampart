@@ -195,6 +195,12 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 			return decision
 		}
 	}
+	if expanded := expandShellVariables(call.Command()); expanded != "" && call.Tool == "exec" {
+		if decision, denied := e.evaluateScript(expanded, "", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
 	for _, script := range scriptsRunBy(call) {
 		if decision, denied := e.evaluateScript(script, "Running a script that contains a blocked command: ", call, opts); denied {
 			decision.EvalDuration = time.Since(start)
