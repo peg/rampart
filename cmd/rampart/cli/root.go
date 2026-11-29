@@ -76,7 +76,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	cmd := &cobra.Command{
 		Use:           "rampart",
-		Short:         "Independent safety guard for unattended AI agents",
+		Short:         "Guard AI coding agents running on local models",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -95,6 +95,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	cmd.PersistentFlags().BoolVar(&showVersion, "version", false, "Print version information and exit")
 
 	const (
+		groupStart     = "start"
 		groupSetup     = "setup"
 		groupPolicy    = "policy"
 		groupRuntime   = "runtime"
@@ -102,6 +103,7 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 		groupHooks     = "hooks"
 	)
 	cmd.AddGroup(
+		&cobra.Group{ID: groupStart, Title: "Start here"},
 		&cobra.Group{ID: groupSetup, Title: "Setup"},
 		&cobra.Group{ID: groupPolicy, Title: "Policy"},
 		&cobra.Group{ID: groupRuntime, Title: "Runtime"},
@@ -139,10 +141,12 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 	rulesCmd := newRulesCmd(opts)
 	// bridgeCmd removed — bridge is auto-started by rampart serve, no CLI needed
 
+	protectCmd.GroupID = groupStart
+	launchCmd.GroupID = groupStart
+	verifyCmd.GroupID = groupStart
+	statusCmd.GroupID = groupStart
+
 	setupCmd.GroupID = groupSetup
-	protectCmd.GroupID = groupSetup
-	verifyCmd.GroupID = groupSetup
-	launchCmd.GroupID = groupSetup
 	upgradeCmd.GroupID = groupSetup
 	uninstallCmd.GroupID = groupSetup
 	doctorCmd.GroupID = groupSetup
@@ -156,7 +160,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	serveCmd.GroupID = groupRuntime
 	tokenCmd.GroupID = groupRuntime
-	statusCmd.GroupID = groupRuntime
 	inventoryCmd.GroupID = groupRuntime
 	logCmd.GroupID = groupRuntime
 
