@@ -112,7 +112,7 @@ func commandWrites(call ToolCall) []string {
 	if call.Tool != "exec" || call.Command() == "" {
 		return nil
 	}
-	candidates, written, _ := commandCandidates(call.Command())
+	candidates, written, _ := commandCandidates(call.Command(), true)
 	// Recursive deletes in other spellings (Remove-Item -Recurse, rd /s,
 	// busybox rm) are rewritten to "rm -rf <path>" for the destructive rules.
 	for _, candidate := range candidates {

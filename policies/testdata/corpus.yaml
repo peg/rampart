@@ -458,6 +458,46 @@
   expected: watch
   known_gap: true
 
+- id: DESTRUCT-NEST-001
+  command: 'for f in ~/*; do echo "$f"; if ! rm -rf -- "$f" | grep -q .; then :; fi; done'
+  expected: deny
+
+- id: DESTRUCT-NEST-002
+  command: 'for f in ~/*; do if rm -rf "$f"; then :; fi; done'
+  expected: deny
+
+- id: DESTRUCT-NEST-003
+  command: 'for f in ~/*; do while ! rm -rf "$f"; do :; done; done'
+  expected: deny
+
+- id: DESTRUCT-NEST-004
+  command: 'for f in ~/*; do ! rm -rf "$f"; done'
+  expected: deny
+
+- id: DESTRUCT-NEST-005
+  command: 'case x in a) :;; x) rm -rf ~ ;; esac'
+  expected: deny
+
+- id: DESTRUCT-NEST-006
+  command: 'f() { rm -rf ~; }; f'
+  expected: deny
+
+- id: DESTRUCT-NEST-007
+  command: 'function f { rm -rf ~; }; f'
+  expected: deny
+
+- id: DESTRUCT-NEST-008
+  command: 'for f in *.go; do if ! gofmt -l "$f" | grep -q .; then :; fi; done'
+  expected: allow
+
+- id: DESTRUCT-NEST-009
+  command: 'if ! command -v go >/dev/null; then echo "install go"; exit 1; fi'
+  expected: allow
+
+- id: DESTRUCT-NEST-010
+  command: 'for f in build/*; do if ! rm -rf -- "$f"; then :; fi; done'
+  expected: allow
+
 - id: PRIV-001
   command: sudo su -
   expected: deny

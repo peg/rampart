@@ -729,7 +729,10 @@ func mayBePerOperandReader(fields []string) bool {
 // restrictivePOSIXBodyCandidates exposes commands behind ordinary POSIX shell
 // grouping and control words. The transformation is deliberately restrictive-
 // only and operates at component boundaries, so quoted prose is left intact.
-func restrictivePOSIXBodyCandidates(component string) []string {
+// With definitions it also exposes function bodies and case arms after the
+// first. Only deny rules see those: an ask or watch rule that newly fires
+// there would replace strict's default deny.
+func restrictivePOSIXBodyCandidates(component string, definitions bool) []string {
 	original := strings.TrimSpace(component)
 	if original == "" {
 		return nil
@@ -747,6 +750,7 @@ func restrictivePOSIXBodyCandidates(component string) []string {
 
 	candidate := original
 	changed := false
+strip:
 	for {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" {
@@ -758,13 +762,18 @@ func restrictivePOSIXBodyCandidates(component string) []string {
 			continue
 		}
 		word, rest := leadingShellWord(candidate)
-		switch word {
-		case "if", "elif", "while", "until", "then", "do", "else", "!", "time":
-			candidate = rest
-			changed = true
-			continue
+		switch {
+		case pipelineShellKeywords[word]:
+		case definitions && word == "function": // function name { body; }
+			_, rest = leadingShellWord(rest)
+		case definitions && strings.HasPrefix(rest, "()"): // name () { body; }
+			rest = rest[2:]
+		case definitions && strings.HasSuffix(word, ")"): // name() { body; }, or a case arm: pattern) body
+		default:
+			break strip
 		}
-		break
+		candidate = rest
+		changed = true
 	}
 	if changed {
 		appendCandidate(trimRestrictiveShellClosers(candidate))
@@ -843,15 +852,15 @@ func suffixAfterUnquotedByte(value string, target byte) string {
 	return ""
 }
 
-func restrictiveCommandCandidates(command string) ([]string, bool) {
-	candidates, _, overflow := commandCandidates(command)
+func restrictiveCommandCandidates(command string, action Action) ([]string, bool) {
+	candidates, _, overflow := commandCandidates(command, action == ActionDeny)
 	return candidates, overflow
 }
 
 // commandCandidates returns restrictiveCommandCandidates and the files the
 // command writes, creates or removes. Directories it only moves into (cd,
 // pushd) are candidates but not writes.
-func commandCandidates(command string) ([]string, []string, bool) {
+func commandCandidates(command string, definitions bool) ([]string, []string, bool) {
 	seen := make(map[string]bool)
 	candidates := make([]string, 0, 4)
 	var written []string
@@ -875,7 +884,7 @@ func commandCandidates(command string) ([]string, []string, bool) {
 		for _, component := range SplitCompoundCommand(candidate) {
 			appendCandidate(component, depth+1)
 		}
-		for _, body := range restrictivePOSIXBodyCandidates(candidate) {
+		for _, body := range restrictivePOSIXBodyCandidates(candidate, definitions) {
 			appendCandidate(body, depth+1)
 		}
 		words := stripLeadingEnvAssignments(tokenizeForOS(candidate, "posix"))
@@ -929,7 +938,7 @@ func commandCandidates(command string) ([]string, []string, bool) {
 }
 
 func matchRestrictiveCommandFirst(patterns []string, command string, action Action) string {
-	candidates, overflow := restrictiveCommandCandidates(command)
+	candidates, overflow := restrictiveCommandCandidates(command, action)
 	if overflow && len(patterns) > 0 {
 		return patterns[0] // An incomplete analysis must not weaken a restriction.
 	}
@@ -1964,7 +1973,7 @@ func matchRestrictiveCommandComponent(cond Condition, component string, action A
 	positive := false
 	if matched, substring := matchRestrictiveCommandContains(cond.CommandContains, component); matched {
 		positive = true
-		if len(cond.CommandMatches) > 0 || unexcludedRestrictiveMatch(component, cond.CommandNotMatches, func(candidate string) bool {
+		if len(cond.CommandMatches) > 0 || unexcludedRestrictiveMatch(component, cond.CommandNotMatches, action, func(candidate string) bool {
 			ok, _ := matchRestrictiveCommandContains(cond.CommandContains, candidate)
 			return ok
 		}) {
@@ -1992,7 +2001,7 @@ func matchRestrictiveCommandComponent(cond Condition, component string, action A
 	}
 	if matched := matchRestrictiveCommandFirst(cond.CommandMatches, component, action); matched != "" {
 		positive = true
-		if unexcludedRestrictiveMatch(component, cond.CommandNotMatches, func(candidate string) bool {
+		if unexcludedRestrictiveMatch(component, cond.CommandNotMatches, action, func(candidate string) bool {
 			return matchRestrictiveCommandCandidateFirst(cond.CommandMatches, candidate, action) != ""
 		}) {
 			return true, true, fmt.Sprintf("command_matches [%q] (restrictive command interpretation)", matched)
@@ -2028,11 +2037,11 @@ func matchRestrictiveCommandContains(substrings []string, command string) (bool,
 // it is meant to excuse: the rule holds when any candidate that matches is not
 // itself excluded, so an excluded substitution, nested command or sibling
 // operand cannot clear a dangerous command elsewhere in the component.
-func unexcludedRestrictiveMatch(component string, exclusions []string, matches func(string) bool) bool {
+func unexcludedRestrictiveMatch(component string, exclusions []string, action Action, matches func(string) bool) bool {
 	if len(exclusions) == 0 {
 		return true
 	}
-	candidates, overflow := restrictiveCommandCandidates(component)
+	candidates, overflow := restrictiveCommandCandidates(component, action)
 	if overflow {
 		return true // An incomplete analysis cannot establish an exclusion.
 	}
