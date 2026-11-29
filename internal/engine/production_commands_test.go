@@ -179,7 +179,7 @@ func TestRestrictiveComponentDepthFailsClosed(t *testing.T) {
 func TestProductionGuardOverlayPreservesBaseRestrictions(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
-	for _, name := range []string{"testdata/production-commands.yaml", "../../policies/community/terraform.yaml", "../../policies/community/kubernetes.yaml"} {
+	for _, name := range []string{"testdata/production-commands.yaml", "../../policies/packs/terraform.yaml", "../../policies/packs/kubernetes.yaml"} {
 		data, err := os.ReadFile(filepath.FromSlash(name))
 		if err != nil {
 			t.Fatal(err)

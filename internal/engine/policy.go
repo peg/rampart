@@ -59,6 +59,11 @@ type Config struct {
 	// unmatchedDefault is the strictest unmatched default among the files a
 	// directory merge read; see applyStrictestDefault.
 	unmatchedDefault string
+
+	// global is the configuration without project policies, set when a
+	// project policy is layered on top. The engine never decides more loosely
+	// than global does.
+	global *Config
 }
 
 const maxResponseRegexPatternLength = 500
@@ -611,6 +616,11 @@ func mergeProtectedTargets(dst *Config, src map[string][]TargetGroup) {
 // groups of the classes it names. It runs on the fully merged configuration,
 // so a rule may name a class another loaded file defines.
 func (cfg *Config) resolveProtectedTargets() error {
+	if cfg.global != nil {
+		if err := cfg.global.resolveProtectedTargets(); err != nil {
+			return err
+		}
+	}
 	for i := range cfg.Policies {
 		for j := range cfg.Policies[i].Rules {
 			when := &cfg.Policies[i].Rules[j].When

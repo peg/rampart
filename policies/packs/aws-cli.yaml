@@ -2,15 +2,14 @@
 # @description: Blocks destructive AWS ops, requires approval for resource creation
 # @author: @rampart-team
 # @tags: aws, cloud, iam
-# @min-rampart: 0.6.0
 #
-# Rampart Community Policy: AWS CLI
+# Rampart pack: AWS CLI
 #
 # For AI agents managing AWS infrastructure.
 # Blocks destructive operations (delete, terminate), requires approval
 # for resource creation and IAM changes, allows read operations.
 #
-# Usage: rampart serve --config policies/community/aws-cli.yaml
+# Add it with: rampart policy add aws-cli
 
 version: "1"
 default_action: allow
@@ -85,17 +84,6 @@ policies:
             - "aws ec2 revoke-security-group-ingress *"
             - "aws ec2 modify-security-group-rules *"
         message: "Security group change — approve or deny?"
-
-  - name: block-credential-leaks
-    match:
-      tool: ["exec", "read"]
-    rules:
-      - action: deny
-        when:
-          response_matches:
-            - "AKIA[0-9A-Z]{16}"
-            - "ASIA[0-9A-Z]{16}"
-        message: "AWS credential detected in output"
 
 tests:
   - name: "blocks destructive instance termination"

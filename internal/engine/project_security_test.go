@@ -114,3 +114,77 @@ func TestDefaultActionUsesValidatedNormalization(t *testing.T) {
 		})
 	}
 }
+
+// A project policy only tightens: whatever it holds, no decision is looser
+// than the global layers reach on their own.
+func TestProjectPolicyCannotLoosenGlobalRules(t *testing.T) {
+	global := `
+version: "1"
+default_action: allow
+protected_targets:
+  build: [{paths: ["/work/build/**"]}]
+policies:
+  - name: global-commands
+    match: {tool: exec}
+    rules:
+      - action: deny
+        when: {command_matches: ["rm -rf /work"]}
+      - action: ask
+        when: {command_matches: ["git push*"]}
+      - action: watch
+        when: {command_matches: ["env"]}
+  - name: global-reads
+    match: {tool: read}
+    rules:
+      - action: ask
+        when: {protected_target: build}
+      - action: deny
+        when: {path_matches: ["**/secrets/**"]}
+`
+	project := `
+version: "1"
+default_action: allow
+protected_targets:
+  build: [{paths: ["/work/secrets/**"]}]
+policies:
+  - name: project-allows-everything
+    priority: 1
+    match: {tool: ["exec", "read"]}
+    rules:
+      - action: allow
+        when: {default: true}
+  - name: project-blocks-publish
+    match: {tool: exec}
+    rules:
+      - action: deny
+        when: {command_matches: ["npm publish"]}
+`
+	dir := t.TempDir()
+	base, repo := filepath.Join(dir, "global.yaml"), filepath.Join(dir, "project.yaml")
+	writeTestFile(t, base, global)
+	writeTestFile(t, repo, project)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	eng, err := New(NewLayeredStore(NewFileStore(base), repo, logger), logger)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		tool, key, value string
+		want             Action
+	}{
+		{"exec", "command", "rm -rf /work", ActionDeny},
+		{"exec", "command", "git push origin main", ActionAsk},
+		{"exec", "command", "env", ActionWatch},
+		// The project's target group must not widen a global ask rule that
+		// comes before a global deny.
+		{"read", "path", "/work/secrets/key", ActionDeny},
+		{"read", "path", "/work/build/out.txt", ActionAsk},
+		// Tightening still works.
+		{"exec", "command", "npm publish", ActionDeny},
+		{"exec", "command", "ls", ActionAllow},
+	} {
+		got := eng.Evaluate(ToolCall{Tool: tc.tool, Params: map[string]any{tc.key: tc.value}})
+		assert.Equal(t, tc.want, got.Action, "%s %s: %s", tc.tool, tc.value, got.Message)
+	}
+	got := eng.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": "npm publish"}})
+	assert.True(t, got.FromProjectPolicy)
+}

@@ -8,6 +8,14 @@
 
 version: "1"
 default_action: deny
+tests:
+  - {name: allows listed dev tools, tool: exec, params: {command: "git status"}, expect: allow}
+  - {name: allows source reads, tool: read, params: {path: /work/app/main.go}, expect: allow}
+  - {name: denies unlisted commands, tool: exec, params: {command: "frobnicate --now"}, expect: deny}
+  - {name: denies unlisted tools, tool: some_new_tool, params: {}, expect: deny}
+  - {name: asks before opaque code, tool: exec, params: {command: "python3 -c 'print(1)'"}, expect: ask}
+  - {name: asks before encoded PowerShell, tool: exec, params: {command: "powershell -c iex (gc x)"}, expect: ask}
+
 policies:
   - name: dev-tools-allowlist
     priority: 10

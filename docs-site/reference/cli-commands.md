@@ -625,10 +625,10 @@ Commands for discovering and managing policy profiles.
 
 ### `rampart policy list`
 
-List the built-in policy profiles.
+List the built-in policy profiles and packs.
 
 ```bash
-rampart policy list                    # List built-in profiles
+rampart policy list                    # List built-in profiles and packs
 rampart policy list --extended         # Show SOURCE and INSTALLED columns
 rampart policy list --json             # JSON output
 ```
@@ -640,18 +640,31 @@ rampart policy list --json             # JSON output
 
 ### `rampart policy show <name>`
 
-Print the full YAML of a built-in profile.
+Print the full YAML of a built-in profile or pack.
 
 ```bash
 rampart policy show standard
 rampart policy show strict
 ```
 
-### `rampart policy remove <name>`
+### `rampart policy add <pack>`
 
-Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`, `strict`, `monitor`, etc.) cannot be removed.
+Add a built-in pack (for example `docker`, `kubernetes`, `terraform`) on top of
+your mode. The pack is recorded in `~/.rampart/policy-mode.yaml` and loads from
+the binary; no file is copied. Packs only add rules.
 
 ```bash
+rampart policy add kubernetes
+```
+
+### `rampart policy remove <name>`
+
+Remove a pack from `~/.rampart/policy-mode.yaml`, or a policy file from
+`~/.rampart/policies/`. The modes (`standard`, `strict`, `monitor`) cannot be
+removed.
+
+```bash
+rampart policy remove kubernetes
 rampart policy remove my-policy
 ```
 

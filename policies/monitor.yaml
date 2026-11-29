@@ -5,6 +5,11 @@
 
 version: "1"
 default_action: allow
+tests:
+  - {name: watches routine commands, tool: exec, params: {command: pwd}, expect: watch}
+  - {name: watches destructive commands without blocking, tool: exec, params: {command: "rm -rf /tmp/x"}, expect: watch}
+  - {name: watches file reads, tool: read, params: {path: /work/README.md}, expect: watch}
+
 policies:
   - name: log-everything
     rules:
