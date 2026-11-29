@@ -177,7 +177,7 @@ rules:
 ```
 
 ```bash
-rampart pending          # What's waiting
+rampart approve --list   # What's waiting
 rampart approve abc123   # Let it through
 rampart deny abc123      # Block it
 ```

@@ -15,12 +15,15 @@ the host's own prompt instead; see
 ## From the terminal
 
 ```bash
-rampart pending --details   # list what is waiting
+rampart approve             # list what is waiting
+rampart approve --details   # list with the complete actions
 rampart approve 01HGW1      # a unique ID prefix is enough
 rampart deny 01HGW1
 ```
 
-With exactly one pending request, `rampart approve` and `rampart deny` need no ID.
+With exactly one pending request, `rampart approve` approves it and
+`rampart deny` denies it without an ID. Use `rampart approve --list` to list
+without approving.
 
 ## The approvals page
 

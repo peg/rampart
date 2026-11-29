@@ -677,20 +677,16 @@ Remove a policy file from `~/.rampart/policies/`. Built-in profiles (`standard`,
 rampart policy remove my-policy
 ```
 
-### `rampart pending`
-
-List commands waiting for human approval.
-
-```bash
-rampart pending
-```
-
 ### `rampart approve`
 
-Approve a pending command.
+List commands waiting for human approval, or approve one. With no ID it lists
+them, and approves the request if exactly one is pending.
 
 ```bash
-rampart approve <id>
+rampart approve             # list (approves the only pending request)
+rampart approve --list      # list only
+rampart approve --details   # list with the complete redacted actions
+rampart approve <id>        # a unique ID prefix is enough
 ```
 
 ### `rampart deny`

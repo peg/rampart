@@ -34,28 +34,38 @@ import (
 func newApproveCmd(_ *rootOptions) *cobra.Command {
 	var proxyAddr string
 	var proxyToken string
+	var list, details bool
 
 	cmd := &cobra.Command{
 		Use:   "approve [approval-id]",
-		Short: "Approve a pending tool call",
-		Long: `Approve a pending tool call that matched an ask policy rule.
+		Short: "List pending approvals, or approve one",
+		Long: `List tool calls waiting for approval, or approve one.
 
-The approval ID is displayed in the proxy logs, the watch TUI, and
-the 'rampart pending' command output. A unique prefix of the ID is
-enough; with no ID, the only pending approval is approved.
+With no ID, the pending approvals are listed; if exactly one is pending,
+it is approved. A unique prefix of an ID is enough.
 
 Example:
-  rampart pending                    # list pending approvals
-  rampart approve 01HGW1...         # approve a specific request
-  rampart deny 01HGW1...            # deny a specific request`,
+  rampart approve                    # list pending approvals (approves the only one)
+  rampart approve --list             # list only, never approve
+  rampart approve --details          # list with the complete redacted actions
+  rampart approve 01HGW1...          # approve a specific request
+  rampart deny 01HGW1...             # deny a specific request`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if list || details {
+				if len(args) > 0 {
+					return fmt.Errorf("--list and --details take no approval ID")
+				}
+				return listPendingDetails(cmd, proxyAddr, proxyToken, details)
+			}
 			return resolveApproval(cmd, proxyAddr, proxyToken, args, true)
 		},
 	}
 
 	addServeURLFlag(cmd, &proxyAddr, "Rampart service URL override (default: auto-discover via url/config/state)", "api")
 	cmd.Flags().StringVar(&proxyToken, "token", "", "Proxy auth token (or set RAMPART_TOKEN)")
+	cmd.Flags().BoolVar(&list, "list", false, "List pending approvals without approving any")
+	cmd.Flags().BoolVar(&details, "details", false, "List with the complete redacted action and full approval IDs")
 
 	return cmd
 }
@@ -85,13 +95,11 @@ func newPendingCmd(_ *rootOptions) *cobra.Command {
 	var proxyAddr string
 	var proxyToken string
 
+	// pending is the old name of 'rampart approve --list'.
 	cmd := &cobra.Command{
-		Use:   "pending",
-		Short: "List pending approval requests",
-		Long: `Show all tool calls waiting for human approval.
-
-These are tool calls that matched an ask policy rule and
-are blocked until someone approves or denies them (or they expire).`,
+		Use:    "pending",
+		Short:  "Old name for 'rampart approve --list'",
+		Hidden: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return listPendingDetails(cmd, proxyAddr, proxyToken, details)
 		},
@@ -125,11 +133,14 @@ var errProxyTokenRequired = errors.New("proxy auth token required: set RAMPART_T
 
 func resolveApproval(cmd *cobra.Command, addr, token string, args []string, approved bool) error {
 	if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
-		return fmt.Errorf("approval ID is empty (run 'rampart pending' to list IDs)")
+		return fmt.Errorf("approval ID is empty (run 'rampart approve --list' to list IDs)")
 	}
 	resolvedAddr, token, pending, err := fetchPendingApprovals(cmd, addr, token)
 	if err != nil {
 		return err
+	}
+	if approved && len(args) == 0 && len(pending) != 1 {
+		return writePendingList(cmd, pending, false)
 	}
 	id, err := matchPendingApproval(pending, args)
 	if err != nil {
@@ -224,7 +235,7 @@ func fetchPendingApprovals(cmd *cobra.Command, addr, token string) (string, stri
 
 // matchPendingApproval picks the full approval ID for the user's argument:
 // the only pending approval when no ID is given, otherwise an exact match or
-// a unique case-insensitive prefix (the short IDs 'rampart pending' prints).
+// a unique case-insensitive prefix (the short IDs 'rampart approve --list' prints).
 func matchPendingApproval(pending []pendingApproval, args []string) (string, error) {
 	var matches []pendingApproval
 	if len(args) == 0 {
@@ -247,7 +258,7 @@ func matchPendingApproval(pending []pendingApproval, args []string) (string, err
 		if len(args) == 0 {
 			return "", fmt.Errorf("no pending approvals")
 		}
-		return "", fmt.Errorf("no pending approval matches %q (run 'rampart pending')", safeApprovalTerminal(args[0]))
+		return "", fmt.Errorf("no pending approval matches %q (run 'rampart approve --list')", safeApprovalTerminal(args[0]))
 	}
 	var list strings.Builder
 	for _, a := range matches {
@@ -264,6 +275,10 @@ func listPendingDetails(cmd *cobra.Command, addr, token string, details bool) er
 	if err != nil {
 		return err
 	}
+	return writePendingList(cmd, approvals, details)
+}
+
+func writePendingList(cmd *cobra.Command, approvals []pendingApproval, details bool) error {
 	if len(approvals) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No pending approvals.")
 		return nil
@@ -301,7 +316,7 @@ func listPendingDetails(cmd *cobra.Command, addr, token string, details bool) er
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), "Review complete actions before approval: rampart pending --details")
+	fmt.Fprintln(cmd.OutOrStdout(), "Review complete actions before approval: rampart approve --details")
 	return nil
 }
 

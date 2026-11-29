@@ -163,7 +163,6 @@ func NewRootCmd(ctx context.Context, outWriter, errWriter io.Writer) *cobra.Comm
 
 	approveCmd.GroupID = groupApprovals
 	denyCmd.GroupID = groupApprovals
-	pendingCmd.GroupID = groupApprovals
 
 	hookCmd.GroupID = groupHooks
 	preloadCmd.GroupID = groupHooks
