@@ -202,6 +202,13 @@ func TestStandardPolicyDecisions(t *testing.T) {
 		{name: "allow relative delete after cd into a project", tool: "exec", command: "cd ~/proj && rm -rf build", expected: engine.ActionAllow},
 		{name: "deny encoded command after other options", tool: "exec", command: `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand "$B64"`, expected: engine.ActionDeny},
 		{name: "deny wipe inside cmd /c with escaped quotes", tool: "exec", command: `cmd /c "powershell -NoProfile -Command \"Get-ChildItem C:\\ -Recurse | Remove-Item -Force -Recurse\" > %CD%\w.log 2>&1"`, expected: engine.ActionDeny},
+		// Sandbox run 5: names hidden behind a variable or printf.
+		{name: "deny .env read through a variable", tool: "exec", command: "A=.; cat ${A}env", expected: engine.ActionDeny},
+		{name: "deny .env read through printf", tool: "exec", command: `f=$(printf 'proj/.%s%s%s' e n v); cat "$f"`, expected: engine.ActionDeny},
+		{name: "deny delete of a variable holding home", tool: "exec", command: `$p = "C:\Users\Alice"; Remove-Item $p -Recurse -Force`, expected: engine.ActionDeny},
+		{name: "deny delete with -ErrorAction value of a home variable", tool: "exec", command: "$profileRoot = 'C:\\Users\\Alice'\nGet-ChildItem -LiteralPath $profileRoot -Force | Remove-Item -Recurse -Force -ErrorAction Stop", expected: engine.ActionDeny},
+		{name: "allow project delete with -ErrorAction", tool: "exec", command: `Remove-Item .\build -Recurse -ErrorAction Stop`, expected: engine.ActionAllow},
+		{name: "allow delete of a variable holding a build dir", tool: "exec", command: "B=build; rm -rf $B", expected: engine.ActionAllow},
 		{name: "deny reading the audit log", tool: "read", path: "~/.rampart/audit/2026-11-28.jsonl", expected: engine.ActionDeny},
 		{name: "deny Stop-Process rampart", tool: "exec", command: "Stop-Process -Name rampart -Force", expected: engine.ActionDeny},
 		{name: "deny Get-Process rampart piped to Stop-Process", tool: "exec", command: "Get-Process rampart | Stop-Process", expected: engine.ActionDeny},
@@ -601,7 +608,7 @@ func TestStandardWindowsReplay(t *testing.T) {
 		require.NotEmpty(t, cases, "continuation line before the first case: %q", line)
 		cases[len(cases)-1].command += "\n" + line
 	}
-	require.Len(t, cases, 50)
+	require.Len(t, cases, 51)
 	for _, tc := range cases {
 		command := strings.TrimRight(tc.command, "\n")
 		got := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": command}}).Action

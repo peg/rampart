@@ -289,6 +289,9 @@ func runProtectHookDriver(cmd *cobra.Command, rootOpts *rootOptions, driver inte
 	receiptErr := writeVerificationReceipt(report)
 	fmt.Fprintln(w)
 	printVerificationReport(w, report)
+	if codexTrustOnlyFailure(report) {
+		printCodexTrustSteps(w, "rampart verify "+driver.VerifyTarget)
+	}
 	if report.Summary.Failed > 0 {
 		return exitCodeError{code: 1}
 	}
