@@ -30,11 +30,10 @@ Every community policy must include metadata headers:
 # @description: What this policy protects against
 # @author: @your-github-username
 # @tags: tag1, tag2
-# @min-rampart: 0.6.0
 ```
 
-CI automatically lints every community policy and runs the inline behavioral
-tests declared by each changed policy.
+`go test ./policies/` runs every policy's inline tests on Linux, macOS and
+Windows, on the file alone and layered on the standard profile.
 
 Good community policies should:
 

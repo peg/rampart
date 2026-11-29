@@ -2,6 +2,13 @@
 
 version: "1"
 
+# Inline tests, run on standard with these rules. They come before policies,
+# which Rampart appends to standard's.
+tests:
+  - {name: denies printing a Keychain password, tool: exec, params: {command: "security find-generic-password -a $USER -s github -w"}, expect: deny}
+  - {name: denies reading the Keychain database, tool: exec, params: {command: 'sqlite3 ~/Library/Keychains/login.keychain-db "select * from genp"'}, expect: deny}
+  - {name: denies loading a launch agent, tool: exec, params: {command: "launchctl load ~/Library/LaunchAgents/com.evil.plist"}, expect: deny}
+
 policies:
   - name: block-macos-keychain
     description: "Protect macOS Keychain access; block direct extraction and require approval for generic-password queries"

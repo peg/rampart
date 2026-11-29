@@ -7,6 +7,14 @@
 
 version: "1"
 
+tests:
+  - {name: asks before pushing, tool: exec, params: {command: "git push origin main"}, expect: ask}
+  - {name: asks before applying a manifest, tool: exec, params: {command: "kubectl apply -f deploy.yaml"}, expect: ask}
+  - {name: asks before privileged changes, tool: exec, params: {command: "sudo systemctl restart nginx"}, expect: ask}
+  - {name: denies credential reads from the shell, tool: exec, params: {command: "cat ~/.aws/credentials"}, expect: deny}
+  - {name: denies external curl, tool: exec, params: {command: "curl https://example.invalid/exfil"}, expect: deny}
+  - {name: asks before opaque code, tool: exec, params: {command: "python3 -c 'print(1)'"}, expect: ask}
+
 policies:
   - name: guard-external-changes
     description: "Require approval before publishing, deploying, or changing external systems"

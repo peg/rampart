@@ -89,8 +89,9 @@ use `go run` (or rebuild) after editing them.
 `TestStandardCorpus` must not regress. A case marked `known_gap: true` is a
 known miss; if your change fixes it, remove the flag.
 
-For a community pack in `policies/community/`, put the cases in the file's
-own `tests:` block and run `go run ./cmd/rampart test policies/community/<file>.yaml`.
+Every policy file also carries a few cases in its own `tests:` block.
+`go test ./policies/` runs them on each OS; run one file by hand with
+`go run ./cmd/rampart test policies/<file>.yaml`.
 
 ## Pull requests
 

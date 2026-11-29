@@ -14,6 +14,12 @@
 version: "1"
 default_action: ask
 
+tests:
+  - {name: denies rampart setup, tool: exec, agent: "openclaw:main", params: {command: "rampart setup claude-code"}, expect: deny}
+  - {name: allows source-control inspection, tool: exec, agent: "openclaw:main", params: {command: "git status"}, expect: allow}
+  - {name: denies external curl, tool: exec, agent: "openclaw:main", params: {command: "curl https://example.invalid/x"}, expect: deny}
+  - {name: denies force-push, tool: exec, agent: "openclaw:main", params: {command: "git push --force origin main"}, expect: deny}
+
 policies:
   # Standard lets an agent read `rampart setup --help`; OpenClaw agents may
   # not run rampart setup at all.
