@@ -133,15 +133,10 @@ nav:
       - MCP proxy: features/mcp-proxy.md
   - Policy:
     - How policy works: features/policy-engine.md
-    - Customizing policy: guides/customizing-policy.md
-    - Project policies: guides/project-policies.md
-    - Testing policies: guides/testing-policies.md
-  - Approvals and audit:
-    - Approvals: features/approvals.md
-    - Audit trail: features/audit-trail.md
+    - Policy file reference: reference/policy-schema.md
+  - Approvals and audit: features/approvals.md
   - Reference:
     - CLI commands: reference/cli-commands.md
-    - Policy schema: reference/policy-schema.md
     - HTTP API: reference/api-reference.md
     - Threat model: reference/threat-model.md
   - Troubleshooting: getting-started/troubleshooting.md
