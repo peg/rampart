@@ -768,3 +768,39 @@ func TestStandardProtectsTargetsFromShellWrites(t *testing.T) {
 		assert.Equal(t, tc.want, decision.Action, "%s: %s %v", tc.command, decision.Message, decision.MatchedPolicies)
 	}
 }
+
+// A shell write to the system config that block-sensitive-writes asks about
+// gets at least the write tool's decision: rules that deny some forms still
+// deny them, and the rest ask.
+func TestStandardShellWritesToPrivilegedConfigAsk(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	ask, deny := engine.ActionAsk, engine.ActionDeny
+	cases := []struct {
+		path                              string
+		redirect, tee, teeAppend, cp, sed engine.Action
+	}{
+		{"/etc/sudoers.d/agent", ask, deny, deny, deny, deny},
+		{"/etc/cron.d/job", deny, deny, ask, deny, ask},
+		{"/etc/crontab", deny, deny, deny, deny, deny},
+		{"/etc/hosts", deny, deny, deny, deny, deny},
+	}
+	for _, tc := range cases {
+		write := eng.Evaluate(engine.ToolCall{Tool: "write", Params: map[string]any{"path": tc.path, "content": "x"}})
+		assert.Equal(t, ask, write.Action, "write %s", tc.path)
+		for _, form := range []struct {
+			command string
+			want    engine.Action
+		}{
+			{"echo 'agent ALL=(ALL) NOPASSWD:ALL' > " + tc.path, tc.redirect},
+			{"echo x >> " + tc.path, tc.redirect},
+			{"echo x | tee " + tc.path, tc.tee},
+			{"echo x | tee -a " + tc.path, tc.teeAppend},
+			{"cp /tmp/x " + tc.path, tc.cp},
+			{"sed -i s/a/b/ " + tc.path, tc.sed},
+		} {
+			decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": form.command}})
+			assert.Equal(t, form.want, decision.Action, "%s: %s %v", form.command, decision.Message, decision.MatchedPolicies)
+		}
+	}
+}

@@ -136,11 +136,12 @@ func commandWrites(call ToolCall) []string {
 	return paths
 }
 
-// commandPathDeny checks each path an exec command names as a read of that
-// path, and each file it changes as a write, and reports the first rule that
-// denies one. Default actions do not apply: a path no rule covers stays up to
+// commandPathDecision checks each path an exec command names as a read of
+// that path, and each file it changes as a write. It reports the first rule
+// that denies one, or else the first that asks before a write, as the write
+// tool would. Default actions do not apply: a path no rule covers stays up to
 // the command's own rules.
-func (e *Engine) commandPathDeny(cfg *Config, call ToolCall, opts EvalOptions) (Decision, bool) {
+func (e *Engine) commandPathDecision(cfg *Config, call ToolCall, opts EvalOptions) Decision {
 	var checks []ToolCall
 	add := func(tool string, paths []string) {
 		for _, path := range paths {
@@ -153,21 +154,34 @@ func (e *Engine) commandPathDeny(cfg *Config, call ToolCall, opts EvalOptions) (
 	}
 	add("read", commandPaths(call))
 	add("write", commandWrites(call))
+	var ask Decision
 	for _, check := range checks {
 		matching := e.collectMatching(cfg, check)
 		if opts.PolicyFilter != "" {
 			matching = filterByProfile(cfg.Policies, matching, opts.PolicyFilter)
 		}
 		for _, p := range matching {
-			if res := e.evaluateMatchingPolicy(p, check); res.matched && res.action == ActionDeny {
-				return Decision{
-					Action:            ActionDeny,
-					FromProjectPolicy: p.Source == "project",
-					MatchedPolicies:   []string{p.Name},
-					Message:           res.message,
-				}, true
+			res := e.evaluateMatchingPolicy(p, check)
+			if !res.matched {
+				continue
+			}
+			decision := Decision{
+				Action:            res.action,
+				FromProjectPolicy: p.Source == "project",
+				MatchedPolicies:   []string{p.Name},
+				Message:           res.message,
+			}
+			if res.action == ActionDeny {
+				return decision
+			}
+			if res.action == ActionAsk && check.Tool == "write" && ask.Action != ActionAsk {
+				if res.rule != nil {
+					decision.Audit = res.rule.AskAuditEnabled()
+					decision.HeadlessOnly = res.rule.HeadlessOnlyEnabled()
+				}
+				ask = decision
 			}
 		}
 	}
-	return Decision{}, false
+	return ask
 }
