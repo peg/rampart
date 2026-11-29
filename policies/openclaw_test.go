@@ -177,3 +177,16 @@ func TestOpenClawCurrentControlToolDecisions(t *testing.T) {
 		})
 	}
 }
+
+// An agent token scoped to the openclaw profile still gets standard's rules,
+// since openclaw only adds to them.
+func TestOpenClawTokenFilterKeepsStandardRules(t *testing.T) {
+	eng := layered(t, "linux", "openclaw")
+	opts := engine.EvalOptions{PolicyFilter: "openclaw", DefaultDeny: true}
+	read := engine.ToolCall{Tool: "read", Params: map[string]any{"path": "/home/user/.config/gh/hosts.yml"}}
+	assert.Equal(t, engine.ActionDeny, eng.EvaluateWith(read, opts).Action)
+	status := engine.ToolCall{Tool: "exec", Params: map[string]any{"command": "git status"}}
+	assert.Equal(t, engine.ActionAllow, eng.EvaluateWith(status, opts).Action)
+	unknown := engine.EvalOptions{PolicyFilter: "missing", DefaultDeny: true}
+	assert.Equal(t, engine.ActionDeny, eng.EvaluateWith(status, unknown).Action)
+}
