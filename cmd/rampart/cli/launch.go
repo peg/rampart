@@ -14,10 +14,12 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	osexec "os/exec"
 	"os/signal"
@@ -204,9 +206,14 @@ Supported agents: ` + launchTargetNames() + `.`,
 				}
 				extra = append(sandbox, extra...)
 			}
-			bin, argv, env, err := launchCommand(target, model, strings.TrimRight(strings.TrimSpace(baseURL), "/"), extra, deps.lookPath)
+			baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+			bin, argv, env, err := launchCommand(target, model, baseURL, extra, deps.lookPath)
 			if err != nil {
 				return err
+			}
+			server, serverName, startHint := modelServer(baseURL)
+			if err := modelServerReachable(cmd.Context(), server); err != nil {
+				return fmt.Errorf("launch: no model server answered at %s; %s, then rerun", server, startHint)
 			}
 			// Fail closed: nothing below runs unless protection is confirmed.
 			if err := deps.protect(cmd, opts, driver, serveURL, timeout); errors.Is(err, errCodexHooksUntrusted) {
@@ -218,7 +225,10 @@ Supported agents: ` + launchTargetNames() + `.`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "Fix the checks above, or run `rampart verify %s` for details.\n", driver.VerifyTarget)
 				return exitCodeError{code: 1}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Starting %s: %s %s\n", driver.DisplayName, bin, strings.Join(argv, " "))
+			if model != "" {
+				serverName = model + " via " + serverName
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "rampart: protecting %s with %s\n", driver.DisplayName, serverName)
 			return deps.run(cmd, bin, argv, env)
 		},
 	}
@@ -300,6 +310,40 @@ func launchCommand(target launchTarget, model, baseURL string, extra []string, l
 		return "", nil, nil, fmt.Errorf("launch: neither `ollama` nor `%s` was found on PATH", bin)
 	}
 	return bin, append(argv, extra...), nil, nil
+}
+
+// modelServer returns the model server URL the agent will use, a name for it,
+// and how to start it. Without --base-url that is Ollama, which
+// `ollama launch` and `codex --oss` both talk to.
+func modelServer(baseURL string) (url, name, startHint string) {
+	if baseURL != "" {
+		return baseURL, baseURL, "start llama-server or LM Studio's local server there"
+	}
+	url = strings.TrimRight(strings.TrimSpace(os.Getenv("OLLAMA_HOST")), "/")
+	if url == "" {
+		url = "127.0.0.1:11434"
+	}
+	if !strings.Contains(url, "://") {
+		url = "http://" + url
+	}
+	return url, "Ollama", "start Ollama (`ollama serve`)"
+}
+
+// modelServerReachable reports whether anything answers HTTP at url. Any
+// response counts; only a refused or timed-out connection is "down". A
+// variable so tests need no model server.
+var modelServerReachable = func(ctx context.Context, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
 }
 
 // protectForLaunch installs the agent's hooks when they are missing, then
