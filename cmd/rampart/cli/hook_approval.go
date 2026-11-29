@@ -155,7 +155,7 @@ func (c *hookApprovalClient) requestApprovalCtx(ctx context.Context, call engine
 	}
 
 	// Print waiting message
-	fmt.Fprintf(c.stderrWriter(), "⏳ Approval required — approve via dashboard (%s/dashboard/) or `rampart watch`\n", c.serveURL)
+	fmt.Fprintf(c.stderrWriter(), "⏳ Approval required — approve at %s/approvals or with `rampart approve`\n", c.serveURL)
 	fmt.Fprintf(c.stderrWriter(), "   Approval ID: %s\n", created.ID)
 
 	// Poll until resolved

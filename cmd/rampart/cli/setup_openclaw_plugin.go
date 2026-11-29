@@ -128,7 +128,7 @@ func runSetupOpenClawPluginForServeURL(w io.Writer, errW io.Writer, requestedSer
 	}
 	fmt.Fprintln(w, "✓ Rampart plugin installed into OpenClaw")
 	fmt.Fprintln(w, "  Note: OpenClaw may warn about suspicious code patterns — this is a false positive.")
-	fmt.Fprintln(w, "  Rampart reads a local token file and talks to localhost:9090 only. See: https://docs.rampart.sh/integrations/openclaw#security-scanner")
+	fmt.Fprintln(w, "  Rampart reads a local token file and talks to localhost:9090 only. See: https://docs.rampart.sh/integrations/openclaw#security-scanner-note")
 
 	// 4. Preserve canonical tools.exec.mode or manage the legacy ask field.
 	if err := ensureOpenClawExecApprovalConfig(openclawBin, stateDir, configPath); err != nil {

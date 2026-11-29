@@ -15,7 +15,6 @@ import (
 
 	"github.com/peg/rampart/internal/approval"
 	"github.com/peg/rampart/internal/audit"
-	"github.com/peg/rampart/internal/dashboard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -206,9 +205,7 @@ func TestApprovalDisplayTextSurvivesFloatingPointJSONClients(t *testing.T) {
 
 	// Guard the shipped render source as well: never regenerate the display
 	// from rounded structured fields or insert server action text as HTML.
-	page := httptest.NewRecorder()
-	dashboard.Handler().ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
-	require.Contains(t, page.Body.String(), "det.querySelector('.action-review').textContent=")
-	require.Contains(t, page.Body.String(), "a.action.display_text.replace(")
-	require.NotContains(t, page.Body.String(), "JSON.stringify(a.action")
+	require.Contains(t, approvalsPageHTML, "el('pre', 'action-review')).textContent = a.action.display_text;")
+	require.NotContains(t, approvalsPageHTML, "JSON.stringify(a.action")
+	require.NotContains(t, approvalsPageHTML, "innerHTML")
 }

@@ -39,7 +39,7 @@ func newStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show Rampart protection status",
-		Long:  "Display a quick dashboard of Rampart protection status, mode, and today's events.",
+		Long:  "Display a quick summary of Rampart protection status, mode, and today's events.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runStatus(cmd.OutOrStdout(), jsonOut)
 		},

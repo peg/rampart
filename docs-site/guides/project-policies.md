@@ -196,5 +196,4 @@ rampart test "kubectl apply -f prod.yaml"
 ## See Also
 
 - [Customizing Policy](customizing-policy.md) — full policy syntax reference
-- [CI/Headless Agents](ci-headless.md) — combining project policies with CI mode
-- [Native Ask Prompt](native-ask.md) — interactive approval for sensitive operations
+- [Approvals](../features/approvals.md) — what happens on an `ask` rule
