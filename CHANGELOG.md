@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Python, Node, Ruby and Perl scripts are checked when an agent writes or
+  runs one (`python x.py`, `node x.js`, `python -c '...'`). Their deletes and
+  shell commands are judged as the shell commands they amount to, so a walk
+  over the home folder that removes every file is denied like `rm -rf ~`.
+  Scripts that match no deny rule run without a prompt.
+
 ## [1.12.1] - 2026-11-29
 
 ### Upgrade notes
