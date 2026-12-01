@@ -423,25 +423,8 @@ func newHookCmd(opts *rootOptions) *cobra.Command {
 
 Supports multiple formats:
 ` + hookFormatHelp() + `
-Claude Code setup (add to ~/.claude/settings.json):
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "rampart hook" }]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "rampart hook" }]
-      }
-    ]
-  }
-}
-
-Cline setup: Use "rampart setup cline" to install hooks automatically.`,
+Agents run this command themselves. To install it, run "rampart protect"
+(or "rampart setup <agent>" for one agent).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Attempt Windows legacy-directory recovery before doing any command
 			// work, including local option validation. Defer reporting a recovery

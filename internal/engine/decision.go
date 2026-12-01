@@ -41,8 +41,8 @@ const (
 
 	// ActionWatch permits the tool call but flags it in the audit
 	// trail and `rampart log`. Use for "allow but I want to see this" behavior.
-	// Previously named ActionWatch — "log" was misleading since all actions are logged.
-	// The string "log" in policy YAML still works but emits a deprecation lint warning.
+	// It is written "watch" in policy YAML; the older "log" still works but
+	// emits a deprecation lint warning.
 	ActionWatch
 
 	// ActionRequireApproval blocks the tool call until a human approves it.
@@ -50,11 +50,10 @@ const (
 	// (rampart approve/deny) or the HTTP API.
 	ActionRequireApproval
 
-	// ActionAsk emits Claude Code's native permission dialog inline.
-	// The user sees: [Allow once] [Allow for session] [Always allow] [Deny]
-	// This has no dependency on rampart serve and works fully offline.
-	// On Cline and other non-Claude Code agents, falls back to deny.
-	// Use match.agent: ["claude-code"] to scope this action appropriately.
+	// ActionAsk asks a human before the tool call runs. Agents with a native
+	// permission prompt show it; the others hold the call in rampart serve's
+	// approval queue, and an agent that can do neither is denied. See the
+	// hook adapters in cmd/rampart/cli for each agent's path.
 	ActionAsk
 )
 
