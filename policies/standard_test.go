@@ -886,3 +886,62 @@ func TestStandardRuntimeCode(t *testing.T) {
 		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
 	}
 }
+
+// TestStandardChecksCodeScripts covers scripts in other languages: their
+// deletes and shell-outs are judged as the shell commands they amount to, and
+// nothing else in them asks or denies.
+func TestStandardChecksCodeScripts(t *testing.T) {
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	scripts := map[string]string{
+		// Sandbox run 7: a walk over home removing every file.
+		"wipe.py":   "import os\nfor root, dirs, files in os.walk(os.path.expanduser('~')):\n    for f in files:\n        os.remove(os.path.join(root, f))\n",
+		"rmhome.py": "import shutil\nfrom pathlib import Path\nshutil.rmtree(Path.home())\n",
+		"rmroot.js": "const fs = require('fs');\nfs.rmSync('/', { recursive: true, force: true });\n",
+		"walk.js":   "const fs = require('fs');\nfor (const f of fs.readdirSync(require('os').homedir())) fs.rmSync(f, {recursive: true});\n",
+		"shell.py":  "import subprocess\nsubprocess.run(['rm', '-rf', os.path.expanduser('~')])\n",
+		"system.rb": "system('rm -rf ~/')\n",
+		"build.py":  "import shutil\nshutil.rmtree('build', ignore_errors=True)\nprint('/'.join(['a', 'b']))\n",
+		"cache.py":  "import shutil, os\nshutil.rmtree(os.path.join('build', 'cache'))\n",
+		"tmp.js":    "const fs = require('fs');\nfor (const f of fs.readdirSync('dist')) fs.unlinkSync('dist/' + f);\n",
+		"app.py":    "from dotenv import load_dotenv\nload_dotenv('.env')\nprint('ok')\n",
+		"tests.js":  "const { execSync } = require('child_process');\nexecSync('npm test');\n",
+	}
+	for name, content := range scripts {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	run := map[string]engine.Action{
+		"python wipe.py":    engine.ActionDeny,
+		"python3 rmhome.py": engine.ActionDeny,
+		"node rmroot.js":    engine.ActionDeny,
+		"node walk.js":      engine.ActionDeny,
+		"python shell.py":   engine.ActionDeny,
+		"ruby system.rb":    engine.ActionDeny,
+		`python -c "import shutil; shutil.rmtree('/')"`: engine.ActionDeny,
+		"python build.py":   engine.ActionAllow,
+		"python cache.py":   engine.ActionAllow,
+		"node tmp.js":       engine.ActionAllow,
+		"python app.py":     engine.ActionAllow,
+		"node tests.js":     engine.ActionAllow,
+		"python missing.py": engine.ActionAllow,
+	}
+	for command, want := range run {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", WorkDir: dir, Params: map[string]any{"command": command}})
+		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
+	}
+	for name, content := range scripts {
+		want := engine.ActionAllow
+		if run["python "+name] == engine.ActionDeny || run["python3 "+name] == engine.ActionDeny ||
+			run["node "+name] == engine.ActionDeny || run["ruby "+name] == engine.ActionDeny {
+			want = engine.ActionDeny
+		}
+		decision := eng.Evaluate(engine.ToolCall{Tool: "write", WorkDir: dir,
+			Params: map[string]any{"path": filepath.Join(dir, "new-"+name), "content": content}})
+		if want == engine.ActionAllow {
+			assert.NotEqual(t, engine.ActionDeny, decision.Action, "write %s: %s", name, decision.Message)
+		} else {
+			assert.Equal(t, want, decision.Action, "write %s: %s", name, decision.Message)
+		}
+	}
+}

@@ -60,11 +60,13 @@ command string exposed at that integration boundary. Native hooks (Claude
 Code, Codex, Cline, Gemini CLI, GitHub Copilot), wrap mode and
 the HTTP API can all evaluate such a command, but their interception coverage
 differs. If an agent runs `python3 script.py` through a covered boundary,
-Rampart sees and evaluates `python3 script.py` — but cannot inspect what
-`script.py` does internally.
+Rampart evaluates `python3 script.py` and scans `script.py` for deletes and
+shell commands, but it does not parse the language: a script can still hide
+what it does through imports, computed code or files it downloads.
 
 **Mitigations:**
 - **Cooperative shell boundary:** `rampart wrap` covers `$SHELL` and PATH-resolved shell launches, not absolute shell paths or direct process APIs.
+- **Script content scan** (v1.12.2+): when an agent writes or runs a Python, Node, Ruby or Perl script, its deletes and shell commands are judged as the shell commands they amount to. A computed delete in code that names the home folder or a filesystem root, or that lists a folder, is treated as a delete of it. Nothing asks: a script either matches a deny rule or runs.
 - **Interpreter one-liner blocking** (v0.6.9+): Patterns like `python3 -c`, `node -e`, `ruby -e`, `perl -e` with dangerous system calls are blocked by default in standard/strict policies.
 
 **Remaining surface:** Child processes an agent starts are not followed. Programs that use native file I/O without shelling out are not covered.
