@@ -252,7 +252,7 @@ docker exec "$container" rampart protect openclaw --no-restart \
 docker exec "$container" openclaw config get plugins.entries.rampart \
   >"${artifact_dir}/openclaw-rampart-config.json"
 docker exec "$container" sh -lc \
-  'sha256sum /tmp/openclaw-state/extensions/rampart/index.js /tmp/rampart-home/.rampart/policies/guard.yaml /tmp/rampart-home/.rampart/policies/openclaw.yaml' \
+  'sha256sum /tmp/openclaw-state/extensions/rampart/index.js' \
   >"${artifact_dir}/installed-checksums.txt"
 docker exec "$container" sh -lc 'cat /tmp/openclaw-gateway.log' >"${artifact_dir}/openclaw-gateway.log"
 
