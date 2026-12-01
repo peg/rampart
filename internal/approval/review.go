@@ -77,7 +77,7 @@ func (s CallSummary) String() string {
 
 // ReviewCall preserves every represented parameter instead of extracting a
 // command prefix or first path. Shared audit redaction runs before this value
-// reaches an API, dashboard, terminal, or native approval transport.
+// reaches an API, the approvals page, a terminal or native approval transport.
 func ReviewCall(call engine.ToolCall) ActionReview {
 	review := ActionReview{
 		Version:    1,
