@@ -19,7 +19,7 @@ description: "Install, upgrade and remove Rampart on macOS, Linux and Windows."
 
     The script checks the release checksum before installing to
     `/usr/local/bin` or `~/.local/bin`. Pin a version with
-    `RAMPART_VERSION=v1.12.1`, or pick the folder with `RAMPART_INSTALL_DIR`.
+    `RAMPART_VERSION=v1.12.2`, or pick the folder with `RAMPART_INSTALL_DIR`.
 
 === "Windows"
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-03
+
+### Upgrade notes
+
+- Python, Node, Ruby and Perl scripts an agent writes or runs are now scanned,
+  so a script that used to run can be denied. This happens when it deletes or
+  shells out in a way a deny rule matches, including a delete of a computed
+  path in code that names the home folder or a filesystem root. The 1.12.1
+  known limit is narrower but still applies: the languages are not parsed, so
+  imports, computed code (`eval`, `getattr`) and downloaded code are not seen,
+  and modules a script imports are not read.
+
 ### Fixed
 
 - Python, Node, Ruby and Perl scripts are checked when an agent writes or
@@ -14,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shell commands are judged as the shell commands they amount to, so a walk
   over the home folder that removes every file is denied like `rm -rf ~`.
   Scripts that match no deny rule run without a prompt.
+
+### Changed
+
+- `rampart hook --help` points to `rampart protect` instead of showing a
+  hand-written Claude Code config.
 
 ## [1.12.1] - 2026-11-29
 
