@@ -18,7 +18,7 @@
 version: "1"
 default_action: deny
 
-# CI/headless approval — blocks until approved via dashboard (no native prompt)
+# CI/headless approval — blocks until approved on the approvals page (no native prompt)
 # - action: ask
 #   ask:
 #     audit: true
@@ -1512,7 +1512,7 @@ policies:
 #
 # How it works:
 #   - Claude Code: shows a native approval prompt
-#   - MCP clients: blocks until resolved via API or dashboard
+#   - MCP clients: blocks until resolved via the API or the approvals page
 #   - OpenClaw: sends a chat message you can approve inline
 #   - Webhooks: sends a notification with a signed approve/deny link
 #

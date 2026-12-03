@@ -543,7 +543,7 @@ func (s *Server) handleBulkResolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve only the IDs the operator reviewed. New same-run calls that arrive
-	// after the dashboard poll are not pulled into a pending-scope decision.
+	// after the approvals page poll are not pulled into a pending-scope decision.
 	pending := s.approvals.List()
 	pendingByID := make(map[string]*approval.Request, len(pending))
 	for _, ap := range pending {

@@ -204,6 +204,20 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 			return decision
 		}
 	}
+	for _, command := range codeCommands(codeWritten(call)) {
+		if decision, denied := e.evaluateScript(command, "Writing a script that runs a blocked command: ", call, opts); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
+	for _, code := range codeRunBy(call) {
+		for _, command := range codeCommands(code) {
+			if decision, denied := e.evaluateScript(command, "Running a script that contains a blocked command: ", call, opts); denied {
+				decision.EvalDuration = time.Since(start)
+				return decision
+			}
+		}
+	}
 	for _, script := range scriptsRunBy(call) {
 		if decision, denied := e.evaluateScript(script, "Running a script that contains a blocked command: ", call, opts); denied {
 			decision.EvalDuration = time.Since(start)
