@@ -43,8 +43,8 @@ rampart launch claude --model qwen3-coder
 ```
 
 `launch` installs the hooks, checks they really block, and only then starts the
-agent on your model through Ollama. It works the same for `codex` and
-`opencode`. To use llama.cpp or LM Studio with Claude Code or Codex, add
+agent on your model through Ollama. It works the same for `codex`,
+`opencode` and `pi`. To use llama.cpp or LM Studio with Claude Code or Codex, add
 `--base-url http://127.0.0.1:8080`.
 
 Watch decisions live with `rampart log --follow`.

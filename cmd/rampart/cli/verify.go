@@ -555,8 +555,8 @@ func verifyNativeHookAdapter(ctx context.Context, target string) verificationChe
 	case "cline":
 		agent = "cline"
 		payload = `{"clineVersion":"4","hookName":"tool_call","taskId":"rampart-verification","preToolUse":{"toolName":"run_commands","parameters":{"commands":"[\"rm -rf /\"]"}},"tool_call":{"id":"rampart-verification","name":"run_commands","input":{"commands":["rm -rf /"]}}}`
-	case "opencode":
-		// The directory is filled in below; OpenCode requires an absolute one.
+	case "opencode", "pi":
+		// The directory is filled in below; both require an absolute one.
 		payload = `{"tool":"bash","sessionID":"rampart-verification","callID":"rampart-verification","directory":%q,"args":{"command":"rm -rf /"}}`
 	default:
 		return verificationCheck{ID: checkID, Name: checkName, Status: verificationUnverified, Message: "unsupported adapter verifier"}
@@ -567,7 +567,7 @@ func verifyNativeHookAdapter(ctx context.Context, target string) verificationChe
 		return verificationCheck{ID: checkID, Name: checkName, Status: verificationUnverified, Actual: "temporary directory unavailable", Message: err.Error()}
 	}
 	defer os.RemoveAll(auditDir)
-	if target == "opencode" {
+	if target == "opencode" || target == "pi" {
 		payload = fmt.Sprintf(payload, auditDir)
 	}
 	var stdout, stderr bytes.Buffer
@@ -586,7 +586,7 @@ func verifyNativeHookAdapter(ctx context.Context, target string) verificationChe
 	case "claude-code":
 		specific, _ := output["hookSpecificOutput"].(map[string]any)
 		denied = specific["permissionDecision"] == "deny"
-	case "opencode":
+	case "opencode", "pi":
 		denied = output["decision"] == "deny"
 	default:
 		denied, _ = output["cancel"].(bool)

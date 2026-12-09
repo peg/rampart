@@ -53,6 +53,8 @@ label the agent sends along.
 - **OpenCode:** `--base-url` is not supported. Add an OpenAI-compatible
   provider for the server in `opencode.json`, run `rampart setup opencode`,
   then start `opencode` yourself.
+- **Pi:** `--base-url` is not supported. Add the server to Pi's `models.json`
+  (or use Pi's `/llama` command), run `rampart protect pi`, then start `pi`.
 
 ## Check it works
 

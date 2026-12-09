@@ -5,7 +5,7 @@ description: "Install Rampart, protect your agent, and start it on a local model
 
 # Quickstart
 
-You need a coding agent (Claude Code, Codex or OpenCode) and a local model
+You need a coding agent (Claude Code, Codex, Pi or OpenCode) and a local model
 server ([Ollama](../local-models/ollama.md), [llama.cpp](../local-models/llama-cpp.md)
 or [LM Studio](../local-models/lm-studio.md)).
 

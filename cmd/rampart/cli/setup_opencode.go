@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
+	"github.com/peg/rampart/internal/plugin"
 	opencodeplugin "github.com/peg/rampart/internal/plugin/opencode"
 	"github.com/peg/rampart/internal/securefile"
 	"github.com/spf13/cobra"
@@ -87,9 +89,25 @@ func openCodePluginPath(home string) string {
 	return filepath.Join(openCodeConfigDir(home), "plugins", "rampart.js")
 }
 
-// checkOpenCodePluginDirs avoids following a linked config root or plugin
+// The OpenCode plugin and the Pi extension are both single JavaScript files
+// in a directory the agent scans. These helpers install, read and remove
+// such a file only when it carries Rampart's ownership header.
+
+func installOpenCodePlugin(path, binary string) error {
+	return installManagedPlugin(opencodeplugin.Plugin, path, binary)
+}
+
+func removeOpenCodePlugin(path string) (bool, error) {
+	return removeManagedPlugin(opencodeplugin.Plugin, path)
+}
+
+func readOpenCodePlugin(path string) ([]byte, bool, error) {
+	return readManagedPlugin(opencodeplugin.Plugin, path)
+}
+
+// checkManagedPluginDirs avoids following a linked config root or plugin
 // directory. It never removes, changes permissions on, or rewrites either.
-func checkOpenCodePluginDirs(path string) error {
+func checkManagedPluginDirs(t plugin.Template, path string) error {
 	pluginDir := filepath.Dir(path)
 	for _, dir := range []string{filepath.Dir(pluginDir), pluginDir} {
 		info, err := os.Lstat(dir)
@@ -97,17 +115,17 @@ func checkOpenCodePluginDirs(path string) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("inspect OpenCode plugin directory %s: %w", dir, err)
+			return fmt.Errorf("inspect %s plugin directory %s: %w", t.Name, dir, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("refusing linked or non-directory OpenCode plugin directory %s", dir)
+			return fmt.Errorf("refusing linked or non-directory %s plugin directory %s", t.Name, dir)
 		}
 	}
 	return nil
 }
 
-func readOpenCodePlugin(path string) ([]byte, bool, error) {
-	if err := checkOpenCodePluginDirs(path); err != nil {
+func readManagedPlugin(t plugin.Template, path string) ([]byte, bool, error) {
+	if err := checkManagedPluginDirs(t, path); err != nil {
 		return nil, false, err
 	}
 	info, err := os.Lstat(path)
@@ -115,77 +133,84 @@ func readOpenCodePlugin(path string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("inspect OpenCode plugin: %w", err)
+		return nil, false, fmt.Errorf("inspect %s plugin: %w", t.Name, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("refusing linked or non-regular OpenCode plugin file %s", path)
+		return nil, false, fmt.Errorf("refusing linked or non-regular %s plugin file %s", t.Name, path)
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("read OpenCode plugin: %w", err)
+		return nil, false, fmt.Errorf("read %s plugin: %w", t.Name, err)
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) {
-		return nil, false, fmt.Errorf("OpenCode plugin changed while inspecting %s", path)
+		return nil, false, fmt.Errorf("%s plugin changed while inspecting %s", t.Name, path)
 	}
 	if err := securefile.SingleLink(file); err != nil {
-		return nil, false, fmt.Errorf("refusing hard-linked OpenCode plugin file %s: %w", path, err)
+		return nil, false, fmt.Errorf("refusing hard-linked %s plugin file %s: %w", t.Name, path, err)
 	}
 	// Plugins are small text files. Avoid reading an arbitrary collision into
 	// memory merely to determine whether it belongs to this integration.
 	const maxPluginSize = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(file, maxPluginSize+1))
 	if err != nil {
-		return nil, false, fmt.Errorf("read OpenCode plugin: %w", err)
+		return nil, false, fmt.Errorf("read %s plugin: %w", t.Name, err)
 	}
 	if len(data) > maxPluginSize {
-		return nil, false, fmt.Errorf("OpenCode plugin file exceeds ownership inspection limit")
+		return nil, false, fmt.Errorf("%s plugin file exceeds ownership inspection limit", t.Name)
 	}
 	current, err := os.Lstat(path)
 	if err != nil || !os.SameFile(opened, current) {
-		return nil, false, fmt.Errorf("OpenCode plugin changed while inspecting %s", path)
+		return nil, false, fmt.Errorf("%s plugin changed while inspecting %s", t.Name, path)
 	}
 	return data, true, nil
 }
 
-func installOpenCodePlugin(path, binary string) error {
-	source, err := opencodeplugin.Render(binary)
+func installManagedPlugin(t plugin.Template, path, binary string) error {
+	prefix := "setup " + strings.ToLower(t.Name)
+	source, err := t.Render(binary)
 	if err != nil {
-		return fmt.Errorf("setup opencode: %w", err)
+		return fmt.Errorf("%s: %w", prefix, err)
 	}
-	data, exists, err := readOpenCodePlugin(path)
+	data, exists, err := readManagedPlugin(t, path)
 	if err != nil {
-		return fmt.Errorf("setup opencode: %w", err)
+		return fmt.Errorf("%s: %w", prefix, err)
 	}
-	if exists && !opencodeplugin.Managed(data) {
-		return fmt.Errorf("setup opencode: refusing to replace non-Rampart plugin file %s", path)
+	if exists && !t.Managed(data) {
+		return fmt.Errorf("%s: refusing to replace non-Rampart plugin file %s", prefix, path)
 	}
 	if err := atomicWritePrivateFile(path, source); err != nil {
-		return fmt.Errorf("setup opencode: write plugin: %w", err)
+		return fmt.Errorf("%s: write plugin: %w", prefix, err)
 	}
 	return nil
 }
 
-func removeOpenCodePlugin(path string) (bool, error) {
-	data, exists, err := readOpenCodePlugin(path)
+func removeManagedPlugin(t plugin.Template, path string) (bool, error) {
+	prefix := "setup " + strings.ToLower(t.Name)
+	data, exists, err := readManagedPlugin(t, path)
 	if err != nil || !exists {
 		return false, err
 	}
-	if !opencodeplugin.Managed(data) {
-		return false, fmt.Errorf("setup opencode: refusing to remove non-Rampart plugin file %s", path)
+	if !t.Managed(data) {
+		return false, fmt.Errorf("%s: refusing to remove non-Rampart plugin file %s", prefix, path)
 	}
 	if err := os.Remove(path); err != nil {
-		return false, fmt.Errorf("setup opencode: remove plugin: %w", err)
+		return false, fmt.Errorf("%s: remove plugin: %w", prefix, err)
 	}
 	return true, nil
 }
 
-func openCodePluginConfiguredForHome(home string) bool {
-	data, exists, err := readOpenCodePlugin(openCodePluginPath(home))
+// managedPluginCurrent reports whether path holds this Rampart's current plugin.
+func managedPluginCurrent(t plugin.Template, path string) bool {
+	data, exists, err := readManagedPlugin(t, path)
 	if err != nil || !exists {
 		return false
 	}
-	want, err := opencodeplugin.Render(resolveRampartHookBinary())
+	want, err := t.Render(resolveRampartHookBinary())
 	return err == nil && bytes.Equal(data, want)
+}
+
+func openCodePluginConfiguredForHome(home string) bool {
+	return managedPluginCurrent(opencodeplugin.Plugin, openCodePluginPath(home))
 }

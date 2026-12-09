@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pi coding agent support. `rampart protect pi` installs a global Pi
+  extension that checks every tool call (shell, PowerShell, file, search,
+  MCP and codemode's nested calls) before it runs, and `rampart launch pi`
+  starts Pi on an Ollama model with the extension verified first. Denied and
+  approval-required calls are blocked with Rampart's reason; nothing prompts.
+  Works on Linux, macOS and Windows.
+
 ## [1.12.2] - 2026-12-03
 
 ### Upgrade notes

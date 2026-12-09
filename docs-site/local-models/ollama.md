@@ -1,6 +1,6 @@
 ---
 title: Ollama
-description: "Run Claude Code, Codex or OpenCode on an Ollama model with Rampart checking every tool call."
+description: "Run Claude Code, Codex, Pi or OpenCode on an Ollama model with Rampart checking every tool call."
 ---
 
 # Ollama
@@ -36,6 +36,7 @@ running launch.
 rampart launch claude --model qwen3-coder
 rampart launch codex --model gpt-oss:20b
 rampart launch opencode --model qwen3-coder
+rampart launch pi --model qwen3-coder
 ```
 
 Launch runs `ollama launch <agent> --model <name>`. Arguments after `--` are
@@ -46,7 +47,7 @@ rampart launch claude --model qwen3-coder -- -p "explain this repo"
 ```
 
 If `ollama` is not on `PATH`, Codex falls back to `codex --oss -m <name>`,
-which also talks to Ollama. Claude Code and OpenCode need `ollama` on `PATH`,
+which also talks to Ollama. Claude Code, OpenCode and Pi need `ollama` on `PATH`,
 or use `--base-url` with another server.
 
 ## Check it works

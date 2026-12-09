@@ -112,7 +112,7 @@ func TestLaunchArgumentMapping(t *testing.T) {
 		{"base url agent missing", nil, []string{"claude", "--base-url", "http://127.0.0.1:8899"}, "", nil, "`claude` was not found"},
 		{"claude without ollama", nil, []string{"claude"}, "", nil, "`ollama` was not found"},
 		{"codex with nothing installed", nil, []string{"codex"}, "", nil, "neither `ollama` nor `codex`"},
-		{"unknown agent", []string{"ollama"}, []string{"cursor"}, "", nil, "unsupported agent \"cursor\" (supported: claude, codex, opencode)"},
+		{"unknown agent", []string{"ollama"}, []string{"cursor"}, "", nil, "unsupported agent \"cursor\" (supported: claude, codex, opencode, pi)"},
 		{"flag-like model", []string{"ollama"}, []string{"claude", "--model=--yes"}, "", nil, "invalid --model"},
 		{"two agents", []string{"ollama"}, []string{"claude", "codex"}, "", nil, "expected exactly one agent"},
 		{"no agent", []string{"ollama"}, []string{"--", "claude"}, "", nil, "expected exactly one agent"},
