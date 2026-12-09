@@ -147,8 +147,18 @@ func piResolvePath(value, cwd, goos string) string {
 	}
 	if strings.HasPrefix(value, "file://") {
 		if parsed, err := url.Parse(value); err == nil && parsed.Path != "" {
-			value = filepath.FromSlash(parsed.Path)
+			value = parsed.Path
+			if goos == "windows" && len(value) > 2 && value[0] == '/' && value[2] == ':' {
+				value = value[1:] // file:///C:/x is C:/x
+			}
+			value = filepath.FromSlash(value)
 		}
+	}
+	// On Windows, Node resolves a rooted path like "/" or "\\x" on the working
+	// directory's drive.
+	if goos == "windows" && (strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`)) &&
+		!strings.HasPrefix(value, "//") && !strings.HasPrefix(value, `\\`) {
+		value = filepath.VolumeName(cwd) + value
 	}
 	if !filepath.IsAbs(value) {
 		value = filepath.Join(cwd, value)

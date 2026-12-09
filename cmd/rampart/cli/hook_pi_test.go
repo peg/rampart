@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -83,15 +84,24 @@ func TestPiRefusesMalformedInputAndWideGrep(t *testing.T) {
 
 func TestPiResolvePathMatchesPi(t *testing.T) {
 	home, _ := os.UserHomeDir()
-	if got := piResolvePath("file:///etc/passwd", "/work", "linux"); got != "/etc/passwd" {
-		t.Fatalf("file URL = %q", got)
-	}
-	if got := piResolvePath("~", "/work", "linux"); got != filepath.Clean(home) {
+	cwd := t.TempDir()
+	if got := piResolvePath("~", cwd, runtime.GOOS); got != filepath.Clean(home) {
 		t.Fatalf("~ = %q", got)
 	}
-	if filepath.Separator == '\\' {
-		if got := piResolvePath("/c/Users/x/.env", `C:\work`, "windows"); got != `C:\Users\x\.env` {
-			t.Fatalf("Git Bash drive path = %q", got)
+	if runtime.GOOS != "windows" {
+		if got := piResolvePath("file:///etc/passwd", cwd, runtime.GOOS); got != "/etc/passwd" {
+			t.Fatalf("file URL = %q", got)
+		}
+		return
+	}
+	for in, want := range map[string]string{
+		"/c/Users/x/.env":   `C:\Users\x\.env`,
+		"file:///C:/x/.env": `C:\x\.env`,
+		"/":                 filepath.VolumeName(cwd) + `\`,
+		`\Windows`:          filepath.VolumeName(cwd) + `\Windows`,
+	} {
+		if got := piResolvePath(in, cwd, "windows"); got != want {
+			t.Fatalf("%q = %q, want %q", in, got, want)
 		}
 	}
 }
