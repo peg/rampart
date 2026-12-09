@@ -138,6 +138,20 @@ func supportedIntegrationDrivers() []integrationDriver {
 			},
 		},
 		{
+			ID: "pi", DisplayName: "Pi", Boundary: "native extension", VerifyTarget: "pi",
+			ProofLevel: assuranceAdapterVerified, Executables: []string{"pi"},
+			AutoProtect: true, Platforms: []string{"linux", "darwin", "windows"},
+			Installed: func(home string) bool {
+				return integrationBinaryOrPathInstalled("pi", piAgentDir(home))
+			},
+			SetupCommand:    func(_ *rootOptions) *cobra.Command { return newSetupPiCmd() },
+			Configured:      piExtensionConfiguredForHome,
+			ProtectionLabel: "Pi (extension)",
+			VerifyChecks: func(ctx context.Context, _ time.Duration) []verificationCheck {
+				return []verificationCheck{verifyPiExtensionInstalled(), verifyNativeHookAdapter(ctx, "pi")}
+			},
+		},
+		{
 			ID: "antigravity", Aliases: []string{"agy"}, DisplayName: "Antigravity CLI / IDE", Boundary: "native plugin hook", VerifyTarget: "antigravity",
 			ProofLevel: assuranceAdapterVerified, Executables: []string{"agy"},
 			AutoProtect: true, Platforms: []string{"linux", "darwin", "windows"},

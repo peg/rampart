@@ -45,6 +45,8 @@ rampart launch claude --base-url http://127.0.0.1:1234 --model <model>
 - **OpenCode:** `--base-url` is not supported. Add LM Studio as a provider in
   `opencode.json`, run `rampart setup opencode`, then start `opencode`
   yourself.
+- **Pi:** `--base-url` is not supported. Add LM Studio to Pi's `models.json`,
+  run `rampart protect pi`, then start `pi`.
 
 ## Check it works
 

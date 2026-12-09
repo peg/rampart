@@ -119,6 +119,7 @@ var launchTargets = map[string]launchTarget{
 		return "codex", withModel([]string{"-c", `model_provider="local"`, "-c", provider}, "-m", model), nil
 	}, sandbox: codexSandbox},
 	"opencode": {ollama: "opencode"},
+	"pi":       {ollama: "pi"},
 }
 
 func launchTargetNames() string {

@@ -23,7 +23,7 @@ agent wants to run a tool
 
 ## Hooks
 
-Claude Code, Codex and OpenCode let an outside program approve or refuse each
+Claude Code, Codex, OpenCode and Pi let an outside program approve or refuse each
 tool call before it runs. `rampart protect` and `rampart launch` install
 Rampart there. Rampart sees shell commands, file reads and writes, web
 fetches, MCP tool calls and sub-agent calls, as each agent reports them.
@@ -36,7 +36,7 @@ hook, so the same policy applies.
 - **allow**: the call goes ahead. The agent's own permission prompts still apply.
 - **deny**: the call is refused and the agent is told why.
 - **ask**: a person has to approve it. Claude Code shows its own prompt;
-  Codex and OpenCode handle it differently. See [Approvals](../features/approvals.md).
+  Codex, OpenCode and Pi handle it differently. See [Approvals](../features/approvals.md).
 - **watch**: allowed, and flagged in the log.
 
 The default policy denies destructive commands, reads of credential files

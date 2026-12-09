@@ -5,7 +5,7 @@ description: "Use Rampart with Cursor, Cline, GitHub Copilot, Antigravity, Gemin
 
 # Other agents
 
-`rampart launch` covers Claude Code, Codex and OpenCode on local models.
+`rampart launch` covers Claude Code, Codex, OpenCode and [Pi](pi.md) on local models.
 Rampart also protects these agents through their own hook or plugin systems,
 whatever model they use. `rampart protect` picks up the ones marked "yes"
 automatically; the others need `rampart setup <agent>`.
@@ -43,6 +43,7 @@ What happens on an `ask` rule depends on the agent:
 | Claude Code | Claude Code's own permission prompt |
 | Codex | Rampart's approval queue (needs `rampart serve`); denies if the queue is unavailable |
 | OpenCode | refused; no approval path |
+| Pi | refused; no approval path |
 | Cursor | Rampart's approval queue; Cursor's own hook `ask` is not enforced |
 | Cline | refused with the approval message; Cline has no way to resume |
 | GitHub Copilot | Copilot's own approval prompt |

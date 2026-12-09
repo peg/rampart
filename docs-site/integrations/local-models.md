@@ -14,7 +14,7 @@ rampart launch <agent> [--model <name>] [--base-url <url>] [-- agent args...]
 
 | Model server | Command | Agents |
 |---|---|---|
-| [Ollama](../local-models/ollama.md) | `rampart launch claude --model qwen3-coder` | claude, codex, opencode |
+| [Ollama](../local-models/ollama.md) | `rampart launch claude --model qwen3-coder` | claude, codex, opencode, pi |
 | [llama.cpp](../local-models/llama-cpp.md) | `rampart launch claude --base-url http://127.0.0.1:8080 --model local` | claude, codex |
 | [LM Studio](../local-models/lm-studio.md) | `rampart launch codex --base-url http://127.0.0.1:1234 --model <model>` | claude, codex |
 

@@ -30,7 +30,7 @@ rampart launch claude --model qwen3-coder
 hooks block a test command, then starts the agent. If any check fails, the
 agent does not start.
 
-Supported agents for `launch`: `claude` (Claude Code), `codex`, `opencode`.
+Supported agents for `launch`: `claude` (Claude Code), `codex`, `opencode`, `pi`.
 Model servers: [Ollama](local-models/ollama.md),
 [llama.cpp](local-models/llama-cpp.md), [LM Studio](local-models/lm-studio.md).
 

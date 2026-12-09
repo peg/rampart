@@ -26,7 +26,8 @@ What differs on Windows:
   and only Rampart's checks apply. Codex still gets `--sandbox
   workspace-write`. Running the agent as a separate local user keeps it away
   from your saved passwords and browser data.
-- **OpenCode** is not supported on Windows; use Claude Code or Codex.
+- **OpenCode** is not supported on Windows; use Claude Code, Codex or Pi.
+  Pi runs its `bash` tool through Git Bash, and Rampart checks those commands.
 - **`rampart wrap`** is Unix only.
 - **`rampart serve`** runs as a login-time background process, not a boot
   service.

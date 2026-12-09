@@ -128,6 +128,11 @@ var hookGoldenFormats = map[string]hookGoldenFormat{
 			return fmt.Sprintf(`{"tool":"bash","sessionID":"golden","callID":"golden","directory":%q,"args":{"command":%s}}`, dir, cmd)
 		},
 	},
+	"pi": {
+		pre: func(cmd, dir string) string {
+			return fmt.Sprintf(`{"tool":"bash","sessionID":"golden","callID":"golden","directory":%q,"args":{"command":%s}}`, dir, cmd)
+		},
+	},
 }
 
 // TestHookGolden pins the exact stdout, stderr and error of `rampart hook`
@@ -232,7 +237,7 @@ func TestHookGoldenRejectsUnknownOptions(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--format", "nope"}, `hook: invalid format "nope" (must be claude-code, codex, cline, gemini, antigravity, copilot, cursor, or opencode)`},
+		{[]string{"--format", "nope"}, `hook: invalid format "nope" (must be claude-code, codex, cline, gemini, antigravity, copilot, cursor, opencode, or pi)`},
 		{[]string{"--mode", "nope"}, `hook: invalid mode "nope" (must be enforce, monitor, or audit)`},
 	} {
 		home := t.TempDir()

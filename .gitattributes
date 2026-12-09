@@ -2,3 +2,4 @@
 policies/**/*.yaml text eol=lf
 internal/plugin/opencode/rampart.js text eol=lf
 cmd/rampart/cli/testdata/hook_golden/*.golden text eol=lf
+internal/plugin/pi/rampart.js text eol=lf

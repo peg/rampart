@@ -127,6 +127,7 @@ nav:
     - Claude Code: integrations/claude-code.md
     - Codex: integrations/codex-cli.md
     - OpenCode: integrations/opencode.md
+    - Pi: integrations/pi.md
     - Other agents:
       - Overview: integrations/index.md
       - OpenClaw: integrations/openclaw.md
