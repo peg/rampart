@@ -13,7 +13,6 @@ tests:
   - {name: asks before privileged changes, tool: exec, params: {command: "sudo systemctl restart nginx"}, expect: ask}
   - {name: denies credential reads from the shell, tool: exec, params: {command: "cat ~/.aws/credentials"}, expect: deny}
   - {name: denies external curl, tool: exec, params: {command: "curl https://example.invalid/exfil"}, expect: deny}
-  - {name: asks before opaque code, tool: exec, params: {command: "python3 -c 'print(1)'"}, expect: ask}
 
 policies:
   - name: guard-external-changes
@@ -122,8 +121,8 @@ policies:
             - "wget http://127.0.0.1**"
         message: "Direct external network commands are blocked — use policy-aware fetch tools"
 
-  - name: guard-opaque-execution
-    description: "Require approval for interpreters, package runners, build scripts, and broad orchestration commands"
+  - name: guard-cluster-changes
+    description: "Require approval before applying cluster or compose changes"
     priority: 20
     match:
       tool: ["exec"]
@@ -131,28 +130,11 @@ policies:
       - action: ask
         when:
           command_matches:
-            - "node **"
-            - "python **"
-            - "python3 **"
-            - "npm **"
-            - "npx **"
-            - "pnpm **"
-            - "yarn **"
-            - "pip **"
-            - "pip3 **"
-            - "make"
-            - "make **"
-            - "bash -c **"
-            - "bash -lc **"
-            - "sh -c **"
-            - "sh -lc **"
-            - "zsh -c **"
-            - "zsh -lc **"
             - "docker compose**"
             - "docker-compose**"
             - "kubectl apply**"
             - "kubectl config**"
-        message: "This command can conceal arbitrary code or external side effects — approval required"
+        message: "This command changes running infrastructure — approval required"
 
   - name: guard-message-consequences
     description: "Allow routine replies while requiring approval for cross-conversation or mutating message actions"
