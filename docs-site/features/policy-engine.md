@@ -88,7 +88,7 @@ Two overlays are added the same way, usually for you:
 
 | Overlay | Added by | What it adds |
 |---------|----------|--------------|
-| `guard` | `rampart protect`, `rampart launch` | Asks before pushes, deploys, privileged changes and opaque inline code; denies credential reads from the shell and external `curl`. |
+| `guard` | `rampart protect`, `rampart launch` | Asks before pushes, deploys and privileged changes; denies credential reads from the shell and external `curl`. |
 | `openclaw` | `rampart protect openclaw` | Allowlists for OpenClaw's tools and asks for anything else. |
 
 ## Protected targets
