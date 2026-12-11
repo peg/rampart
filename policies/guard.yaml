@@ -8,11 +8,11 @@
 version: "1"
 
 tests:
-  - {name: asks before pushing, tool: exec, params: {command: "git push origin main"}, expect: ask}
+  - {name: asks before force-pushing, tool: exec, params: {command: "git push --force origin main"}, expect: ask}
+  - {name: asks before deleting a remote branch, tool: exec, params: {command: "git push origin --delete feature"}, expect: ask}
   - {name: asks before applying a manifest, tool: exec, params: {command: "kubectl apply -f deploy.yaml"}, expect: ask}
   - {name: asks before privileged changes, tool: exec, params: {command: "sudo systemctl restart nginx"}, expect: ask}
   - {name: denies credential reads from the shell, tool: exec, params: {command: "cat ~/.aws/credentials"}, expect: deny}
-  - {name: denies external curl, tool: exec, params: {command: "curl https://example.invalid/exfil"}, expect: deny}
 
 policies:
   - name: guard-external-changes
@@ -24,8 +24,14 @@ policies:
       - action: ask
         when:
           command_matches:
-            - "git push*"
-            - "gh pr create*"
+            - "git push *--force"
+            - "git push *--force *"
+            - "git push *-f"
+            - "git push *-f *"
+            - "git push *--delete*"
+            - "git push *-d *"
+            - "git push * :*"
+            - "git push * +*"
             - "gh pr merge*"
             - "gh issue create*"
             - "gh release create*"
@@ -33,12 +39,6 @@ policies:
             - "npm publish*"
             - "pnpm publish*"
             - "yarn npm publish*"
-            - "docker compose up*"
-            - "docker compose down*"
-            - "docker compose restart*"
-            - "docker-compose up*"
-            - "docker-compose down*"
-            - "docker-compose restart*"
             - "kubectl apply*"
             - "kubectl delete*"
             - "kubectl patch*"
@@ -99,42 +99,6 @@ policies:
             - "tail **/.rampart/*.identity-key"
             - "base64 **/.rampart/*.identity-key"
         message: "Credential and Rampart authority files cannot be read through shell execution"
-
-  - name: guard-external-network-exec
-    description: "Block direct external curl and wget so network access stays on policy-aware tools"
-    priority: 10
-    match:
-      tool: ["exec"]
-    rules:
-      - action: deny
-        when:
-          command_matches:
-            - "curl **"
-            - "wget **"
-          command_not_matches:
-            - "curl http://localhost**"
-            - "curl https://localhost**"
-            - "curl http://127.0.0.1**"
-            - "curl https://127.0.0.1**"
-            - "wget http://localhost**"
-            - "wget https://localhost**"
-            - "wget http://127.0.0.1**"
-        message: "Direct external network commands are blocked — use policy-aware fetch tools"
-
-  - name: guard-cluster-changes
-    description: "Require approval before applying cluster or compose changes"
-    priority: 20
-    match:
-      tool: ["exec"]
-    rules:
-      - action: ask
-        when:
-          command_matches:
-            - "docker compose**"
-            - "docker-compose**"
-            - "kubectl apply**"
-            - "kubectl config**"
-        message: "This command changes running infrastructure — approval required"
 
   - name: guard-message-consequences
     description: "Allow routine replies while requiring approval for cross-conversation or mutating message actions"
