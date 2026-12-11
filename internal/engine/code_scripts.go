@@ -50,7 +50,10 @@ func codeRunBy(tc ToolCall) []string {
 		return nil
 	}
 	var code []string
-	for _, segment := range powerShellStatements(tc.Command()) {
+	// Quote-aware segments keep inline code such as node -e "f(x); g()"
+	// whole; PowerShell statements also reach scripts run inside blocks.
+	segments := append(SplitCompoundCommand(tc.Command()), powerShellStatements(tc.Command())...)
+	for _, segment := range segments {
 		tokens := tokenizeForOS(segment, "powershell")
 		if len(tokens) < 2 || !isCodeInterpreter(tokens[0]) {
 			continue

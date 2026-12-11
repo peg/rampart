@@ -300,3 +300,38 @@ func TestUninstallOpenCodeRemovesOnlyOwnedGlobalPlugin(t *testing.T) {
 		t.Fatalf("uninstall changed sibling plugin: %v", err)
 	}
 }
+
+func TestSetupPiInstallsAndRemovesOnlyItsOwnExtension(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	path := piExtensionPath(home)
+	if path != filepath.Join(home, ".pi", "agent", "extensions", "rampart.js") {
+		t.Fatalf("extension path = %s", path)
+	}
+	run := func(args ...string) error {
+		cmd := newSetupPiCmd()
+		cmd.SetArgs(args)
+		cmd.SetOut(io.Discard)
+		return cmd.Execute()
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if !piExtensionConfiguredForHome(home) {
+		t.Fatal("installed extension is not reported as current")
+	}
+	if err := run("--remove"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("extension was not removed")
+	}
+	if err := os.WriteFile(path, []byte("export default () => {};\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if run() == nil || run("--remove") == nil {
+		t.Fatal("a user's own rampart.js was replaced or removed")
+	}
+}

@@ -128,6 +128,8 @@ var hookAdapters = []hookAdapter{
 	{format: "cursor", help: "Cursor Agent and Cmd+K preToolUse hooks", parse: parseCursorInput, output: reasonOnly(outputCursorHookResult), externalApproval: true},
 	{format: "opencode", help: "Experimental OpenCode V1 pre-tool plugin", parse: parseOpenCodeInput, output: reasonOnly(outputOpenCodeHookResult),
 		askRefusal: "OpenCode approval-required actions are refused; no Rampart approval bridge is installed"},
+	{format: "pi", help: "Pi coding agent extension", parse: parsePiInput, output: reasonOnly(outputOpenCodeHookResult),
+		askRefusal: "this action needs approval, and Rampart refuses approval-required actions in Pi"},
 }
 
 // reasonOnly adapts a formatter that needs only the decision and reason.

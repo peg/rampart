@@ -1,6 +1,6 @@
 module github.com/peg/rampart
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/charmbracelet/lipgloss v1.1.0

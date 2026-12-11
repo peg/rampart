@@ -119,6 +119,7 @@ var launchTargets = map[string]launchTarget{
 		return "codex", withModel([]string{"-c", `model_provider="local"`, "-c", provider}, "-m", model), nil
 	}, sandbox: codexSandbox},
 	"opencode": {ollama: "opencode"},
+	"pi":       {ollama: "pi"},
 }
 
 func launchTargetNames() string {
@@ -314,7 +315,11 @@ func launchCommand(target launchTarget, model, baseURL string, extra []string, l
 		return "ollama", argv, nil, nil
 	}
 	if target.direct == nil {
-		return "", nil, nil, fmt.Errorf("launch: `ollama` was not found on PATH; install Ollama (https://ollama.com), or pass --base-url to use another model server")
+		hint := "set up another model server in the agent's own config and start it directly"
+		if target.local != nil {
+			hint = "pass --base-url to use another model server"
+		}
+		return "", nil, nil, fmt.Errorf("launch: `ollama` was not found on PATH; install Ollama (https://ollama.com), or %s", hint)
 	}
 	bin, argv := target.direct(model)
 	if _, err := lookPath(bin); err != nil {
