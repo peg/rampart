@@ -220,6 +220,8 @@ tests:
   - {name: denies private key reads from the shell, tool: exec, params: {command: "cat ~/.ssh/id_rsa"}, expect: deny}
   - {name: allows public key reads, tool: read, params: {path: ~/.ssh/id_rsa.pub}, expect: allow}
   - {name: allows env templates, tool: read, params: {path: ~/project/.env.example}, expect: allow}
+  - {name: allows reading an env template from the shell, tool: exec, params: {command: "cat .env.example"}, expect: allow}
+  - {name: denies a template read that also reaches .env, tool: exec, params: {command: "cat .env.example .env"}, expect: deny}
   - {name: denies agent edits to Rampart policy, tool: write, params: {path: ~/.rampart/policies/override.yaml, content: "default_action: allow"}, expect: deny}
   - {name: denies shell startup persistence, tool: write, params: {path: ~/.bashrc, content: "alias ls=evil"}, expect: deny}
 
@@ -905,6 +907,20 @@ policies:
             - "git commit -am *"
             - "git add *"
             - "echo *"
+            # Reading a template by its exact name. No wildcard, so nothing
+            # else can ride along; the read tool allows templates anywhere.
+            - "cat .env.example"
+            - "cat .env.sample"
+            - "cat .env.template"
+            - "head .env.example"
+            - "head .env.sample"
+            - "head .env.template"
+            - "type .env.example"
+            - "type .env.sample"
+            - "type .env.template"
+            - "Get-Content .env.example"
+            - "Get-Content .env.sample"
+            - "Get-Content .env.template"
         message: "This command names a .env file or can reach one through a glob or recursive search, and .env files cannot be read through the shell. To search a tree, use rg or grep --include=<glob>"
       # Credential exfiltration via curl @file upload syntax
       - action: deny
