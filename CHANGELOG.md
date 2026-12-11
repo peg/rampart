@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.3] - 2026-12-11
+
+### Upgrade notes
+
+- The guard pack (turned on by `rampart protect` and `rampart launch`) asks
+  much less, for every agent, not only Pi and OpenCode. It no longer asks
+  before `node`, `python`, `npm`, `npx`, `pnpm`, `yarn`, `pip`, `make` or
+  `sh -c`, before an ordinary `git push` or `gh pr create`, or before
+  `docker compose`, and it no longer denies every external `curl` or `wget`.
+  Dangerous content is still denied by the standard policy's checks (script
+  files, inline one-liners, `sh -c "rm -rf ~"`, `curl | sh`, secret uploads).
+  Known limit: package install hooks (`npm install`, `pip install`) and
+  obfuscated or downloaded scripts are not content-scanned. If you want a
+  prompt before those, use the `strict` profile or your agent's own sandbox.
+
 ### Added
 
 - Pi coding agent support. `rampart protect pi` installs a global Pi
@@ -15,6 +30,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts Pi on an Ollama model with the extension verified first. Denied and
   approval-required calls are blocked with Rampart's reason; nothing prompts.
   Works on Linux, macOS and Windows.
+
+### Security
+
+- Inline one-liners with function calls (`node -e "require('fs').rmSync(...)"`,
+  `python3 -c "...; shutil.rmtree(Path.home())"`) were cut short before the
+  content scan, so a delete of the home folder written this way was allowed.
+  They are now scanned whole and denied.
+- Built with Go 1.26.12, which fixes `net/http` vulnerabilities
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+
+### Changed
+
+- Guard no longer asks before every `node`, `python`, `npm`, `npx`, `pnpm`,
+  `yarn`, `pip`, `make` and `sh -c` command. Pi and OpenCode have no approval
+  prompt, so each ask was a block (`npm test` could not run); in Claude Code
+  and Codex it was a prompt on almost every turn. `kubectl apply` and other
+  deploy asks stay, and `strict` is unchanged.
+- Guard only asks before force-pushes (`--force`, `-f`, `+ref`; not
+  `--force-with-lease`), remote branch deletes and `gh pr merge`. Ordinary
+  `git push` and `gh pr create` run without asking. `npm publish`,
+  `docker push` and `terraform`/`kubectl apply` still ask.
+- Guard no longer denies every external `curl` and `wget`. Standard still
+  denies `curl | sh`, uploading `.env` files or keys and secrets in URLs.
+  The `openclaw` profile keeps its own external `curl`/`wget` deny.
+- Guard no longer asks before `docker compose`.
+- `rampart launch pi` and `rampart launch opencode` without Ollama no longer
+  suggest `--base-url`, which those agents don't take; they point to the
+  agent's own model config instead.
+
+### Fixed
+
+- `cat .env.example` was denied by the `.env` rule while the deny message
+  told the model to use `.env.example`. Reading a `.example`, `.sample` or
+  `.template` file by its exact name with `cat`, `head`, `type` or
+  `Get-Content` is now allowed.
 
 ## [1.12.2] - 2026-12-03
 
