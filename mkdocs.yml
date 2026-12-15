@@ -117,6 +117,7 @@ nav:
     - Install: getting-started/installation.md
     - Quickstart: getting-started/quickstart.md
     - How it works: getting-started/how-it-works.md
+    - Use with a sandbox: guides/sandbox.md
   - Local models:
     - Overview: integrations/local-models.md
     - Ollama: local-models/ollama.md

@@ -46,7 +46,8 @@ read `~/.ssh`, pipe a download into a shell, or delete your home directory.
 
 Rampart is not a sandbox. It sees what the agent's hooks show it.
 `rampart launch` also turns on the agent's own sandbox where it has one.
-See [How it works](getting-started/how-it-works.md).
+See [How it works](getting-started/how-it-works.md) and
+[Use with a sandbox](guides/sandbox.md).
 
 ## Next
 
