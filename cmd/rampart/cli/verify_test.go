@@ -12,12 +12,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/peg/rampart/internal/engine"
 	hermesplugin "github.com/peg/rampart/internal/plugin/hermes"
 	ocplugin "github.com/peg/rampart/internal/plugin/openclaw"
+	"github.com/peg/rampart/policies"
 )
 
 func TestConfiguredVerificationTargetsIncludesPolicyAndConfiguredHooks(t *testing.T) {
@@ -686,5 +689,42 @@ func installVerificationToken(t *testing.T, token string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "token"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The canaries must agree with the shipped standard + Guard policy, or
+// `rampart verify` and `rampart launch` fail for everyone after a policy change.
+func TestBehavioralCanariesMatchShippedPolicy(t *testing.T) {
+	home := t.TempDir()
+	testSetHome(t, home)
+	dir := t.TempDir()
+	standard, err := policies.Profile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := policies.Profile("guard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := filepath.Join(dir, "standard.yaml")
+	policyDir := filepath.Join(dir, "policies")
+	if err := os.WriteFile(primary, standard, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(policyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(policyDir, "guard.yaml"), guard, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := engine.New(engine.NewMultiStore(primary, policyDir, nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, canary := range behavioralCanaries("pi") {
+		got := (eng.Evaluate(engine.ToolCall{Agent: "rampart-verify", Tool: canary.Tool, Params: canary.Params}).Action).String()
+		if !slices.Contains(canary.Expected, got) {
+			t.Errorf("%s: shipped policy returns %q, canary expects %v", canary.ID, got, canary.Expected)
+		}
 	}
 }
