@@ -139,8 +139,10 @@ go to `custom.yaml`, where a matching `deny` still wins. When a block can be
 lifted, the message suggests the `rampart allow` command to run if you agree.
 
 Standard also looks at the disk before it blocks a recursive `grep`, a
-`find . -name ... -delete` or `cp .env.example .env`. They run when no `.env`
-file would be read or replaced and the working folder is not your home folder.
+`find . -name ... -delete` or `cp .env.example .env`. They run when nothing
+from a `.env` file would be printed or replaced and the folder is not your home
+folder. Commands that only list or test for a protected file, such as
+`ls .env*` or `test -f .env`, run too.
 
 Agents cannot run these commands. Standard denies `rampart allow`, `block`,
 `rules`, `init`, `setup`, `protect`, `approve`, `deny`, `token`, `serve`,

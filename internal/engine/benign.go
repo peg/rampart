@@ -32,7 +32,8 @@ func benignForm(call ToolCall) string {
 	out := dropDocumentHeredocs(command)
 	dir := call.WorkingDirectory()
 	moved := false
-	for _, segment := range SplitCompoundCommand(out) {
+	passesNames := namesToCommand.MatchString(command)
+	for i, segment := range SplitCompoundCommand(out) {
 		tokens := unwrapRestrictiveExecutor(shellWords(segment))
 		if len(tokens) == 0 {
 			continue
@@ -47,6 +48,8 @@ func benignForm(call ToolCall) string {
 			dir, moved = diskPath(tokens[1], dir), true
 		case slices.ContainsFunc(tokens, func(t string) bool { return strings.HasSuffix(t, "cd") || t == "pushd" || t == "popd" }):
 			dir, moved = "", true
+		case !passesNames && listsNames(head, tokens, segment):
+			benign = "true"
 		case head == "find" && !moved:
 			benign = benignFind(segment, tokens, dir)
 		case head == "cp":
@@ -54,18 +57,50 @@ func benignForm(call ToolCall) string {
 		case isCodeInterpreter(tokens[0]):
 			benign = benignInlineCode(segment, tokens)
 		case strings.HasSuffix(head, "grep"):
-			if _, recursive := recursiveSearch(tokens); recursive && searchFindsNoEnvFile(tokens, dir) {
-				benign = singleFileSearch(segment)
+			search := outputRedirect.ReplaceAllString(segment, " ")
+			tokens = shellWords(search)
+			if _, recursive := recursiveSearch(tokens); recursive && searchFindsNoEnvFile(tokens, dir, i == 0) {
+				benign = singleFileSearch(search)
 			}
 		}
 		if benign != "" {
 			out = strings.Replace(out, segment, benign, 1)
 		}
 	}
+	out = templateWord.ReplaceAllString(out, "${1}env-example.txt$2")
 	if out == command {
 		return ""
 	}
 	return out
+}
+
+var (
+	templateWord   = regexp.MustCompile(`((?:^|[\s'"=])(?:[\w.:/~-]*/)?)\.env\.(?:example|sample|template)($|[\s'";|&)])`)
+	namesToCommand = regexp.MustCompile("xargs|parallel|while|\\bfor\\b|\\bread\\b|\\$\\(|`|<\\(|\\btee\\b")
+	outputRedirect = regexp.MustCompile(`\s*(?:\d?>\s*/dev/null|\d>&\d)(?:\s|$)`)
+	ignoreEntry    = regexp.MustCompile(`^\s*(?:echo|printf)\s[^$<>|&]*>>\s*(?:\./)?\.gitignore\s*$`)
+)
+
+// listsNames reports that a command names a protected file without reading or
+// changing it. Its output holds names, so it must not feed another command.
+func listsNames(head string, tokens []string, segment string) bool {
+	if ignoreEntry.MatchString(segment) {
+		return true
+	}
+	if strings.ContainsAny(outputRedirect.ReplaceAllString(segment, " "), "<>") {
+		return false
+	}
+	switch head {
+	case "ls", "test", "[":
+		return true
+	case "git":
+		return len(tokens) > 3 && tokens[1] == "rm" && tokens[2] == "--cached"
+	case "find":
+		return !slices.ContainsFunc(tokens, func(t string) bool {
+			return t == "-delete" || strings.HasPrefix(t, "-exec") || strings.HasPrefix(t, "-ok") || strings.HasPrefix(t, "-f")
+		})
+	}
+	return false
 }
 
 // diskPath resolves a literal word against dir. It returns "" for a word the
@@ -99,9 +134,10 @@ var (
 		`no-messages|quiet|silent|invert-match|with-filename|no-filename|text|null|color|colour)$)`)
 )
 
-// searchFindsNoEnvFile reports that no folder or file a recursive grep names
-// holds a .env file it would read.
-func searchFindsNoEnvFile(tokens []string, dir string) bool {
+// searchFindsNoEnvFile reports that a recursive grep prints nothing from a
+// .env file in the folders and files it names. A missing folder is empty when
+// nothing runs before the grep that could create it.
+func searchFindsNoEnvFile(tokens []string, dir string, first bool) bool {
 	var operands []string
 	search := treeSearch{left: maxTreeEntries}
 	hasPattern := false
@@ -129,6 +165,9 @@ func searchFindsNoEnvFile(tokens []string, dir string) bool {
 		}
 	}
 	if !hasPattern && len(operands) > 0 {
+		if !invertedSearch.MatchString(strings.Join(tokens, " ")) && plainPattern.MatchString(operands[0]) {
+			search.words = strings.Split(strings.ToLower(strings.ReplaceAll(operands[0], `\|`, "|")), "|")
+		}
 		operands = operands[1:]
 	}
 	if len(operands) == 0 {
@@ -136,7 +175,13 @@ func searchFindsNoEnvFile(tokens []string, dir string) bool {
 	}
 	for _, operand := range operands {
 		root := diskPath(operand, dir)
-		if root == "" || reachesHomeConfig(root) || !search.clean(root) {
+		if root == "" || reachesHomeConfig(root) {
+			return false
+		}
+		if _, err := os.Lstat(root); first && os.IsNotExist(err) {
+			continue
+		}
+		if !search.clean(root) {
 			return false
 		}
 	}
@@ -150,20 +195,31 @@ func reachesHomeConfig(root string) bool {
 	if err != nil {
 		return true
 	}
-	for _, path := range []*string{&root, &home} {
-		if resolved, err := filepath.EvalSymlinks(*path); err == nil {
-			*path = resolved
+	reaches := func(root, home string) bool {
+		toHome, err := filepath.Rel(root, home)
+		if err != nil {
+			return false // on another drive
 		}
+		inHome, err := filepath.Rel(home, root)
+		return !strings.HasPrefix(toHome, "..") || err != nil ||
+			strings.HasPrefix(inHome, ".") && !strings.HasPrefix(inHome, "..")
 	}
-	if toHome, err := filepath.Rel(root, home); err != nil || !strings.HasPrefix(toHome, "..") {
+	if reaches(root, home) {
 		return true
 	}
-	inHome, err := filepath.Rel(home, root)
-	return err != nil || strings.HasPrefix(inHome, ".") && !strings.HasPrefix(inHome, "..")
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	return reaches(root, home)
 }
 
 var (
 	recursiveOption = regexp.MustCompile(`\s--(?:(?:dereference-)?recursive\b|exclude(?:-dir)?=\S+)`)
+	invertedSearch  = regexp.MustCompile(` -(?:[a-zA-Z]*[vL]|-invert-match|-files-without-match)`)
+	plainPattern    = regexp.MustCompile(`^[\w :/@=-]+(?:\\?\|[\w :/@=-]+)*$`)
 	recursiveShort  = regexp.MustCompile(`\s-[a-zA-Z]*[rR][a-zA-Z0-9]*`)
 )
 
@@ -177,11 +233,22 @@ func singleFileSearch(segment string) string {
 
 type treeSearch struct {
 	excludes, excludeDirs []string
+	words                 []string // what is searched for, when it is plain text
 	followsLinks          bool
 	left                  int
 }
 
-// clean reports that root holds no .env file. A tree too large to check is
+// prints reports whether the search would print a line of the .env file.
+func (s *treeSearch) prints(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil || len(s.words) == 0 || len(data) > maxGlobInputLen {
+		return true
+	}
+	text := strings.ToLower(string(data))
+	return slices.ContainsFunc(s.words, func(word string) bool { return strings.Contains(text, word) })
+}
+
+// clean reports that a search of root prints nothing from a .env file. A tree too large to check is
 // not clean. Files inside node_modules and .git are not the user's secrets.
 func (s *treeSearch) clean(root string) bool {
 	root, err := filepath.EvalSymlinks(root)
@@ -203,7 +270,7 @@ func (s *treeSearch) clean(root string) bool {
 				return fs.SkipDir
 			}
 		case isEnvFile(name) && !matchAny(s.excludes, name):
-			clean = false
+			clean = !s.prints(path)
 		case s.followsLinks && entry.Type()&fs.ModeSymlink != 0:
 			target, err := filepath.EvalSymlinks(path)
 			if err != nil {
