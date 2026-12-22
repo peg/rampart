@@ -287,6 +287,9 @@ func (tc ToolCall) Domain() string {
 
 // Decision is the result of evaluating a tool call against all policies.
 type Decision struct {
+	// overridable marks a deny from a policy with allow_override.
+	overridable bool
+
 	// Action is the final verdict: allow, deny, or log.
 	Action Action
 

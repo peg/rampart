@@ -88,6 +88,10 @@ type Policy struct {
 	// Default: true.
 	Enabled *bool `yaml:"enabled,omitempty"`
 
+	// AllowOverride lets a permanent allow rule the user adds for one exact
+	// command lift this policy's denies. Other denies always win.
+	AllowOverride bool `yaml:"allow_override,omitempty"`
+
 	// Match defines which tool calls this policy applies to.
 	Match Match `yaml:"match"`
 

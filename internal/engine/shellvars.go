@@ -8,13 +8,16 @@ import (
 // Agents hide a protected name behind a variable or printf (A=.; cat ${A}env,
 // f=$(printf '.%s%s%s' e n v)). expandShellVariables substitutes simple
 // literal assignments made earlier in the same command, and printf calls with
-// literal arguments, so the deny rules see the name the shell would. It
-// returns "" when nothing changed. Like the other restrictive aliases, the
-// expansion can only add a deny.
+// literal arguments, so the deny rules see the name the shell would. A literal
+// $(echo ...) and $IFS are replaced the same way. It returns "" when nothing
+// changed. Like the other restrictive aliases, the expansion can only add a
+// deny.
 
 var (
 	shellAssignment = regexp.MustCompile(`(?:^|[;&|\s(])\$?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*('[^']*'|"[^"$` + "`" + `]*"|[^\s;&|'"$` + "`" + `()]+)`)
 	shellPrintf     = regexp.MustCompile(`\$\(\s*printf\s+((?:'[^']*'|"[^"$` + "`" + `]*"|[^\s;&|'"$` + "`" + `()]+)(?:\s+(?:'[^']*'|"[^"$` + "`" + `]*"|[^\s;&|'"$` + "`" + `()]+))*)\s*\)`)
+	shellEcho       = regexp.MustCompile(`\$\(\s*echo\s+([\w./~-]+(?:\s+[\w./~-]+)*)\s*\)`)
+	shellIFS        = regexp.MustCompile(`\$\{IFS[^}]*\}|\$IFS(?:\$\d|\b)`)
 	shellWord       = regexp.MustCompile(`'[^']*'|"[^"]*"|[^\s]+`)
 )
 
@@ -29,6 +32,12 @@ func expandShellVariables(command string) string {
 		}
 		return evalPrintf(words[0], words[1:])
 	})
+	for range maxSubcommandDepth + 1 { // innermost first
+		expanded = shellEcho.ReplaceAllString(expanded, "$1")
+	}
+	if !strings.Contains(expanded, "IFS=") {
+		expanded = shellIFS.ReplaceAllString(expanded, " ")
+	}
 	for _, match := range shellAssignment.FindAllStringSubmatch(expanded, -1) {
 		name, value := match[1], strings.Trim(match[2], `"'`)
 		for _, ref := range []string{"${" + name + "}", "$" + name} {

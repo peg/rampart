@@ -409,6 +409,7 @@ version: "1"
 default_action: allow
 policies:
   - name: block-npm-install
+    allow_override: true
     match:
       tool: exec
     rules:
@@ -439,10 +440,9 @@ policies:
 	if decision.Suggestions[0] != wantExact {
 		t.Errorf("Suggestions[0] = %q, want %q", decision.Suggestions[0], wantExact)
 	}
-	// Second suggestion should be wildcard.
-	wantWild := `rampart allow "npm install *"`
-	if len(decision.Suggestions) < 2 || decision.Suggestions[1] != wantWild {
-		t.Errorf("expected wildcard suggestion %q, got %v", wantWild, decision.Suggestions)
+	// Only the exact command lifts a deny, so no wildcard is offered.
+	if len(decision.Suggestions) != 1 {
+		t.Errorf("Suggestions = %v, want only the exact command", decision.Suggestions)
 	}
 }
 

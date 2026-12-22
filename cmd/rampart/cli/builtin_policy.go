@@ -94,7 +94,7 @@ var modeProfiles = map[string][]string{
 // monitorSelfProtection names the standard policies that keep protecting
 // Rampart itself (its binary, config, policies and token) in monitor mode,
 // which otherwise only watches.
-var monitorSelfProtection = []string{"block-self-modification", "block-sensitive-writes"}
+var monitorSelfProtection = []string{"block-self-modification", "block-secret-writes", "block-sensitive-writes"}
 
 // modeForProfile maps a profile name given to `rampart init --profile` to a
 // mode. Other built-in profiles are packs.

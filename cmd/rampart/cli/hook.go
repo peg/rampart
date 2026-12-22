@@ -705,7 +705,7 @@ Agents run this command themselves. To install it, run "rampart protect"
 					}
 					msg = "⛔ Blocked" + policyHint + ": " + decision.Message + "\n\n" + msg
 				}
-				suggestions := notify.SanitizeSuggestions(engine.GenerateSuggestions(failedCall))
+				suggestions := notify.SanitizeSuggestions(decision.Suggestions)
 				if len(suggestions) > 0 {
 					msg += "\n\nTo allow this specific operation, a human can run:\n"
 					for _, s := range suggestions {
