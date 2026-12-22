@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.4] - 2026-12-22
+
+### Fixed
+
+- `rampart verify` and `rampart launch` work again. In 1.12.3 they failed for
+  every agent with "Direct external exfiltration command is blocked: FAIL
+  (allow)", because a built-in check still expected a plain `curl` to be
+  denied after the guard pack stopped denying it. The check now uses an upload
+  of a `.env` file, which is still denied. What Rampart blocks has not changed.
+
+### Added
+
+- Docs: [Use with a sandbox](https://docs.rampart.sh/guides/sandbox/), on
+  running Rampart inside OpenShell or Docker.
+
 ## [1.12.3] - 2026-12-11
 
 ### Upgrade notes

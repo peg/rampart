@@ -57,6 +57,8 @@ Watch decisions live with `rampart log --follow`.
 - [Other install methods](https://docs.rampart.sh/getting-started/installation/): Homebrew, Go, upgrades
 - [Threat model](docs/THREAT-MODEL.md): Rampart is not a sandbox. It sees what
   the agent's hooks show it, not what happens inside a command it allowed.
+- [Use with a sandbox](https://docs.rampart.sh/guides/sandbox/): run Rampart
+  inside OpenShell or Docker, so each covers what the other can't
 
 ## Contributing
 
