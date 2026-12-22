@@ -47,6 +47,7 @@ func TestStandardChecksTheDiskBeforeBlocking(t *testing.T) {
 		{clean, "ln -s ../secret s && grep -rn KEY s", engine.ActionDeny},
 		{clean, "grep -rn KEY src missing", engine.ActionAllow},
 		{clean, "cp -r ../secret s; grep -rn KEY s", engine.ActionDeny},
+		{clean, "grep -rn KEY ~/.missing", engine.ActionDeny},
 		{clean, "grep -rn KEY ~", engine.ActionDeny},
 		{clean, "grep -rn KEY src 2>/dev/null || echo none", engine.ActionAllow},
 		{clean, "grep -rn KEY src 2>&1 | head", engine.ActionAllow},
@@ -67,7 +68,7 @@ func TestStandardChecksTheDiskBeforeBlocking(t *testing.T) {
 		{clean, "cp .env.example .env > ~/.bashrc", engine.ActionDeny},
 		{clean, "cp ../secret/.env .env.example", engine.ActionDeny},
 
-		{secret, "cat " + filepath.Join(secret, ".env.example"), engine.ActionAllow},
+		{secret, "cat " + filepath.ToSlash(filepath.Join(secret, ".env.example")), engine.ActionAllow},
 		{secret, "cat .env.example .env", engine.ActionDeny},
 		{secret, "cat .env.example.local", engine.ActionDeny},
 		{secret, "set -a; . ./.env.example; set +a", engine.ActionAllow},

@@ -75,7 +75,7 @@ func benignForm(call ToolCall) string {
 }
 
 var (
-	templateWord   = regexp.MustCompile(`((?:^|[\s'"=])(?:[\w./~-]*/)?)\.env\.(?:example|sample|template)($|[\s'";|&)])`)
+	templateWord   = regexp.MustCompile(`((?:^|[\s'"=])(?:[\w.:/~-]*/)?)\.env\.(?:example|sample|template)($|[\s'";|&)])`)
 	namesToCommand = regexp.MustCompile("xargs|parallel|while|\\bfor\\b|\\bread\\b|\\$\\(|`|<\\(|\\btee\\b")
 	outputRedirect = regexp.MustCompile(`\s*(?:\d?>\s*/dev/null|\d>&\d)(?:\s|$)`)
 	ignoreEntry    = regexp.MustCompile(`^\s*(?:echo|printf)\s[^$<>|&]*>>\s*(?:\./)?\.gitignore\s*$`)
@@ -175,10 +175,13 @@ func searchFindsNoEnvFile(tokens []string, dir string, first bool) bool {
 	}
 	for _, operand := range operands {
 		root := diskPath(operand, dir)
-		if _, err := os.Lstat(root); first && root != "" && os.IsNotExist(err) {
+		if root == "" || reachesHomeConfig(root) {
+			return false
+		}
+		if _, err := os.Lstat(root); first && os.IsNotExist(err) {
 			continue
 		}
-		if root == "" || reachesHomeConfig(root) || !search.clean(root) {
+		if !search.clean(root) {
 			return false
 		}
 	}
@@ -192,16 +195,25 @@ func reachesHomeConfig(root string) bool {
 	if err != nil {
 		return true
 	}
-	for _, path := range []*string{&root, &home} {
-		if resolved, err := filepath.EvalSymlinks(*path); err == nil {
-			*path = resolved
+	reaches := func(root, home string) bool {
+		toHome, err := filepath.Rel(root, home)
+		if err != nil {
+			return false // on another drive
 		}
+		inHome, err := filepath.Rel(home, root)
+		return !strings.HasPrefix(toHome, "..") || err != nil ||
+			strings.HasPrefix(inHome, ".") && !strings.HasPrefix(inHome, "..")
 	}
-	if toHome, err := filepath.Rel(root, home); err != nil || !strings.HasPrefix(toHome, "..") {
+	if reaches(root, home) {
 		return true
 	}
-	inHome, err := filepath.Rel(home, root)
-	return err != nil || strings.HasPrefix(inHome, ".") && !strings.HasPrefix(inHome, "..")
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	return reaches(root, home)
 }
 
 var (
