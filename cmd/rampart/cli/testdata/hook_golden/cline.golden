@@ -13,8 +13,6 @@
 --- os.Stderr
 🛡️ Rampart blocked: golden-deny-me
    Reason: golden deny
-   To allow:
-     $ rampart allow "golden-deny-me"
 --- error
 <nil>
 

@@ -398,3 +398,15 @@ func isExtremelyDangerousPath(path, tool string) bool {
 
 	return false
 }
+
+// overrideSuggestions returns the one allow command that lifts a deny rule:
+// the exact command, when the policy accepts an override.
+func overrideSuggestions(call ToolCall, p Policy) []string {
+	if !p.AllowOverride || call.Tool != "exec" || containsFold(call.Command(), "rampart") {
+		return nil
+	}
+	if suggestions := GenerateSuggestions(call); len(suggestions) > 0 {
+		return suggestions[:1]
+	}
+	return nil
+}

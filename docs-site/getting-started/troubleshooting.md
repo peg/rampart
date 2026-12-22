@@ -68,8 +68,8 @@ rampart test --tool read "/etc/shadow"
 ```
 
 Neither command runs anything. If an `ask` rule keeps prompting for a command
-you trust, `rampart allow "npm install *"` adds a rule. A deny rule still wins
-over an allow. See [How policy works](../features/policy-engine.md#your-own-policy-files).
+you trust, `rampart allow "npm install *"` adds a rule. To lift a
+block, allow the exact command, without a wildcard. See [How policy works](../features/policy-engine.md#your-own-policy-files).
 
 To check a policy file you wrote:
 

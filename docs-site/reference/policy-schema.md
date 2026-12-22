@@ -27,6 +27,7 @@ policies:
     description: "optional"
     priority: 10                # lower runs first; default 100
     enabled: true               # false turns the policy off
+    allow_override: false       # true lets `rampart allow "<exact command>"` lift its denies
     match:
       tool: ["exec"]            # required; a name, a glob, or a list
       agent: "*"                # optional agent glob
