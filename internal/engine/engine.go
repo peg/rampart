@@ -357,6 +357,9 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 			if opts.liftDenies && p.AllowOverride {
 				continue
 			}
+			if rule != nil && rule.When.LosesWork {
+				message = lostWork(call)
+			}
 			// Deny wins immediately. No need to check further.
 			return Decision{
 				Action:            ActionDeny,

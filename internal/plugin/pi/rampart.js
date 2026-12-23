@@ -76,7 +76,20 @@ function evaluate(payload, cwd) {
   });
 }
 
+const repeated = ". This call was refused before for the same reason. Do not send it again as it is: follow the advice above, do something else, or stop and tell the user what you need.";
+const maxRepeats = 3;
+
+// repeats counts refusals of one call since the user last spoke. Small models
+// can send a refused call until something stops them.
+function repeats(counts, tool, args) {
+  const key = tool + "\0" + JSON.stringify(args.command ?? args); // the text beside a command may vary
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts.get(key);
+}
+
 export default function (pi) {
+  let refused = new Map();
+  pi.on("before_agent_start", () => { refused = new Map(); });
   pi.on("tool_call", async (event, ctx) => {
     const args = event.input;
     if (!plainJSON(args)) return { block: true, reason: unavailable };
@@ -90,7 +103,14 @@ export default function (pi) {
     });
     if (Buffer.byteLength(payload, "utf8") > maxInput) return { block: true, reason: unavailable };
     const blocked = await evaluate(payload, ctx.cwd);
-    if (blocked) return { block: true, reason: blocked };
+    if (blocked) {
+      const count = repeats(refused, event.toolName, args);
+      if (count >= maxRepeats) {
+        ctx.ui?.notify?.(`Rampart stopped the agent: it sent the same refused call ${count} times.`, "warning");
+        ctx.abort?.();
+      }
+      return { block: true, reason: count > 1 ? blocked + repeated : blocked };
+    }
     if (!plainJSON(args) || JSON.stringify(args) !== snapshot) return { block: true, reason: unavailable };
     // Pi runs the input object after later handlers; freezing it means a
     // later change fails the call instead of running unchecked arguments.

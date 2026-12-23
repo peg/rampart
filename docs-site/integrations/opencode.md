@@ -49,6 +49,10 @@ After upgrading Rampart, rerun setup and restart OpenCode to update the managed
 plugin and the bound Rampart executable. Repeating setup repairs owned file
 drift without replacing unrelated settings.
 
+A blocked call returns Rampart's reason to the model. In OpenCode 1.x, if the
+model sends the same blocked call three times, Rampart stops the run and
+OpenCode waits for you. In 2.x the model is only told to stop.
+
 ## Supported tool calls
 
 | OpenCode tool | Rampart policy surface | Boundary |

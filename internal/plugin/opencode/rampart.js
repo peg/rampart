@@ -71,7 +71,8 @@ function evaluate(payload, directory) {
       try {
         const reply = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (reply?.decision === "deny") {
-          reject(new Error("Rampart refused this tool call; review your policy and audit. Approval-required actions are refused."));
+          const reason = typeof reply.reason === "string" && reply.reason ? reply.reason : "denied by policy";
+          reject(Object.assign(new Error(`Rampart blocked this tool call: ${reason}`), { denied: true }));
           return;
         }
         if (!reply || reply.decision !== "allow") return fail();
@@ -84,14 +85,36 @@ function evaluate(payload, directory) {
 
 const posixShells = ["sh", "bash", "zsh", "dash", "ksh"];
 
+const repeated = ". This call was refused before for the same reason. Do not send it again as it is: follow the advice above, do something else, or stop and tell the user what you need.";
+const maxRepeats = 3;
+const refused = new Map();
+
+// repeats counts refusals of one call since the user last spoke. Small models
+// can send a refused call until something stops them.
+function repeats(sessionID, tool, args) {
+  const counts = refused.get(sessionID) ?? new Map();
+  refused.set(sessionID, counts);
+  const key = tool + "\0" + JSON.stringify(args.command ?? args); // the text beside a command may vary
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts.get(key);
+}
+
 // Evaluate one call, then make sure the arguments that run are the ones Rampart judged.
-async function guard(tool, sessionID, callID, directory, args) {
+async function guard(tool, sessionID, callID, directory, args, stop) {
   if (process.platform !== "linux" && process.platform !== "darwin") throw new Error(unavailable);
   validateJSON(args);
   const snapshot = JSON.stringify(args);
   const payload = JSON.stringify({ tool, sessionID, callID, directory, args });
   if (Buffer.byteLength(payload, "utf8") > maxInput) throw new Error(unavailable);
-  await evaluate(payload, directory);
+  try {
+    await evaluate(payload, directory);
+  } catch (error) {
+    if (!error.denied) throw error;
+    const count = repeats(sessionID, tool, args);
+    if (count >= maxRepeats) stop?.(); // not awaited: the abort may wait for this call
+    if (count > 1) error.message += repeated;
+    throw error;
+  }
   validateJSON(args);
   if (JSON.stringify(args) !== snapshot) throw new Error(unavailable);
   freezeJSON(args);
@@ -100,9 +123,10 @@ async function guard(tool, sessionID, callID, directory, args) {
 // OpenCode 1.x calls server(); OpenCode 2.x calls setup(). One file serves both.
 export default {
   id: "rampart",
-  server: async ({ directory }) => {
+  server: async ({ directory, client }) => {
     let config;
     return {
+      "chat.message": async ({ sessionID }) => { refused.delete(sessionID); },
       config: async (value) => { config = value; },
       "tool.execute.before": async (input, output) => {
         if (input.tool === "bash") {
@@ -113,7 +137,9 @@ export default {
           }
         }
         const args = output.args;
-        await guard(input.tool, input.sessionID, input.callID, directory, args);
+        await guard(input.tool, input.sessionID, input.callID, directory, args, () => {
+          client?.session?.abort({ path: { id: input.sessionID } })?.catch?.(() => {});
+        });
         // The 1.x dispatcher executes this original object after later plugins.
         if (output.args !== args) throw new Error(unavailable);
       },
