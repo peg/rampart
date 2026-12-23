@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-23
+
+### Upgrade notes
+
+- Rerun `rampart protect pi` and `rampart setup opencode` after upgrading. The
+  new stop for repeated commands lives in the files they install.
+- Commands that destroy uncommitted work are now denied. If you want one of
+  them anyway, allow that exact command: `rampart allow "git reset --hard"`.
+
+### Added
+
+- Uncommitted work is protected. `git reset --hard`, `git checkout <file>`,
+  `git restore`, `git clean -f`, `git stash drop` and a recursive `rm` are
+  denied when they would destroy work that exists nowhere else. Rampart asks
+  git first, so the same commands run on a clean tree. The refusal names the
+  files and a command that keeps them. Policies can use the new condition
+  `loses_work: true`.
+- A stuck model is stopped. When it sends the same refused command three
+  times, the Pi extension and the OpenCode 1.x plugin end the run and hand
+  control back to you.
+- `rampart allow "<exact command>"` now also lifts a deny from policies marked
+  `allow_override: true`. Wildcard, `--once` and `--for` allows do not.
+
+### Changed
+
+- OpenCode shows the model the real reason for a refusal, as Pi does.
+- Writes to secret files are logged under the policy `block-secret-writes`.
+
+### Fixed
+
+Many everyday commands are no longer blocked by mistake:
+
+- recursive `grep`, when no `.env` file in reach contains the text
+- `ls`, `test` and `find` commands that only name a `.env` file,
+  `git rm --cached .env`, and adding `.env` to `.gitignore`
+- `cp .env.example .env`, and reading `.env.example` by its full path
+- `find -name ... -delete`, and deleting a folder inside the project by its
+  full path
+- documents and commit messages that mention a dangerous command
+- Python one-liners that run a harmless literal command or check a local port
+- `fdisk -l`, and commands with more than 32 file patterns
+
+### Security
+
+- More ways to read or upload credentials and to open a reverse shell are
+  denied.
+
 ## [1.12.4] - 2026-12-22
 
 ### Fixed
