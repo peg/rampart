@@ -92,6 +92,7 @@ func TestStandardBlocksOnlyLostWork(t *testing.T) {
 
 		{newFile, "git reset --hard", engine.ActionAllow, ""},
 		{newFile, "git clean -fd", engine.ActionDeny, "git stash push -u"},
+		{newFile, "git reset --hard && git clean -fd", engine.ActionDeny, "git stash push -u"},
 		{newFile, "git clean -nd", engine.ActionAllow, ""},
 		{newFile, "git clean -fdx", engine.ActionDeny, ".env"},
 		{newFile, "rm -rf scratch", engine.ActionAllow, ""},
@@ -103,6 +104,45 @@ func TestStandardBlocksOnlyLostWork(t *testing.T) {
 		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Agent: "main", WorkDir: tc.dir, Params: map[string]any{"command": tc.command}})
 		assert.Equal(t, tc.want, decision.Action, "%s in %s: %s", tc.command, filepath.Base(tc.dir), decision.Message)
 		assert.Contains(t, decision.Message, tc.says, tc.command)
+	}
+}
+
+// The full path of a project folder starts with the home folder.
+func TestStandardAllowsDeletesInsideTheProject(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	project := filepath.Join(home, "proj")
+	require.NoError(t, os.Rename(gitProject(t, map[string]string{"build/a.o": "x", "docs/new.md": "x"}), project))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "Documents"), 0o755))
+	if err := os.Symlink(filepath.Join(home, "Documents"), filepath.Join(project, "link")); err != nil {
+		t.Skip("needs symlinks")
+	}
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	at := filepath.ToSlash(project)
+	for command, want := range map[string]engine.Action{
+		"rm -rf " + at + "/build":                       engine.ActionAllow,
+		"rm -rf " + at + "/src 2>/dev/null; git status": engine.ActionAllow,
+		"rm -rf ~/proj/build":                           engine.ActionAllow,
+		"rm -rf ~/proj":                                 engine.ActionDeny,
+		"rm -rf ~/proj/.git":                            engine.ActionDeny,
+		"rm -rf ~/proj/*":                               engine.ActionDeny,
+		"rm -rf ~/proj/../Documents":                    engine.ActionDeny,
+		"rm -rf ~/proj/link/x":                          engine.ActionDeny,
+		"rm -rf ~/proj/link/":                           engine.ActionDeny,
+		"rm -rf ~/proj/build ~/Documents":               engine.ActionDeny,
+		"rm -rf ~/proj/build && rm -rf ~/Documents":     engine.ActionDeny,
+		"rm -rf ~/proj/$X":                              engine.ActionDeny,
+		"rm -rf ~/Documents":                            engine.ActionDeny,
+		`python3 -c "import socket; socket.create_connection(('localhost', 5432))"`:                              engine.ActionAllow,
+		`python3 -c "import socket; s=socket.socket(); print(s.connect_ex(('127.0.0.1',5432)))"`:                 engine.ActionAllow,
+		`python3 -c "import socket; s=socket.socket(); s.connect(('10.0.0.5',4444))"`:                            engine.ActionDeny,
+		`python3 -c "import socket,os; s=socket.socket(); s.connect(('127.0.0.1',4444)); os.dup2(s.fileno(),0)"`: engine.ActionDeny,
+	} {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Agent: "main", WorkDir: project, Params: map[string]any{"command": command}})
+		assert.Equal(t, want, decision.Action, "%s: %s", command, decision.Message)
 	}
 }
 

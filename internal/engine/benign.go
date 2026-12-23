@@ -54,8 +54,15 @@ func benignForm(call ToolCall) string {
 			benign = benignFind(segment, tokens, dir)
 		case head == "cp":
 			benign = benignTemplateCopy(segment, tokens, dir)
+		case head == "rm":
+			if removesInProject(segment, dir, call.WorkingDirectory()) {
+				benign = "true"
+			}
 		case isCodeInterpreter(tokens[0]):
-			benign = benignInlineCode(segment, tokens)
+			benign = localPortCheck(segment)
+			if benign == "" {
+				benign = benignInlineCode(segment, tokens)
+			}
 		case strings.HasSuffix(head, "grep"):
 			search := outputRedirect.ReplaceAllString(segment, " ")
 			tokens = shellWords(search)
@@ -317,6 +324,56 @@ func benignFind(segment string, tokens []string, dir string) string {
 		return ""
 	}
 	return strings.Replace(segment, " -delete", " -print", 1)
+}
+
+// removesInProject reports that rm only reaches literal paths below the git
+// repository the agent works in, and that no unsaved work is lost. Models often
+// write such paths in full, which looks like a delete in the home folder.
+func removesInProject(segment, dir, workDir string) bool {
+	segment = outputRedirect.ReplaceAllString(segment, " ")
+	tokens := shellWords(segment)
+	root := strings.TrimSpace(gitOutput(workDir, "rev-parse", "--show-toplevel"))
+	if tokens[0] != "rm" || strings.ContainsAny(segment, "<>") || root == "" || reachesHomeConfig(filepath.FromSlash(root)) ||
+		rmLosesWork(tokens[1:], dir) != "" {
+		return false
+	}
+	_, words, paths := gitArgs(tokens[1:])
+	for _, word := range append(words, paths...) {
+		target := diskPath(word, dir)
+		if target == "" {
+			return false
+		}
+		if info, err := os.Lstat(target); err != nil && !os.IsNotExist(err) || err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return false
+		}
+		parent, err := filepath.EvalSymlinks(filepath.Dir(target))
+		if err != nil {
+			return false
+		}
+		inside, err := filepath.Rel(filepath.FromSlash(root), filepath.Join(parent, filepath.Base(target)))
+		if err != nil || strings.HasPrefix(inside, ".") {
+			return false // outside, the project itself, or a hidden entry such as .git
+		}
+		if strings.Contains(inside, ".env") {
+			return false
+		}
+	}
+	return len(words)+len(paths) > 0
+}
+
+var (
+	connectCall  = regexp.MustCompile(`connect\w*\(+\s*['"](?:localhost|127\.0\.0\.1)['"]`)
+	runsCommands = regexp.MustCompile(`dup|pty|spawn|system|popen|subprocess|exec|eval|import_|compile|\bsh\b`)
+)
+
+// localPortCheck renames the socket calls of code that only connects to this
+// machine and starts no command, such as a check that a database is up.
+func localPortCheck(segment string) string {
+	calls := connectCall.FindAllString(segment, -1)
+	if len(calls) == 0 || len(calls) != strings.Count(segment, "connect") || runsCommands.MatchString(segment) {
+		return ""
+	}
+	return strings.ReplaceAll(segment, "connect", "check")
 }
 
 // benignTemplateCopy turns "cp .env.example .env" into a read of the template
