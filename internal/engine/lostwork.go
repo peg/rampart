@@ -30,6 +30,7 @@ func commandLosesWork(command, dir string, depth int) string {
 	if depth > 3 || len(command) > maxGlobInputLen || !strings.Contains(command, "git") && !strings.Contains(command, "rm") {
 		return ""
 	}
+	first := ""
 	for _, text := range append([]string{command}, ExtractSubcommands(command)...) {
 		at, stashed := dir, false
 		for _, segment := range SplitCompoundCommand(text) {
@@ -51,12 +52,15 @@ func commandLosesWork(command, dir string, depth int) string {
 					lost = commandLosesWork(strings.Join(inner, " "), at, depth+1)
 				}
 			}
-			if lost != "" {
-				return lost
+			if strings.Contains(lost, "stash push -u") {
+				return lost // the advice that also keeps new files
+			}
+			if first == "" {
+				first = lost
 			}
 		}
 	}
-	return ""
+	return first
 }
 
 // stashesAll follows "git stash && git reset --hard", which loses nothing.
@@ -133,7 +137,7 @@ func gitLosesWork(args []string, dir string, stashed bool) string {
 		}
 		if files := untrackedFiles(dir, append(words, paths...)); files != nil {
 			return "This would delete files that were never committed: " + nameFiles(files) +
-				". Run git stash push -u instead. It clears them and keeps a copy"
+				". Run git stash push -u instead. It clears them, undoes changes to other files and keeps a copy of everything"
 		}
 	case "stash":
 		if len(words) > 0 && (words[0] == "drop" || words[0] == "clear") && (stashed || gitOutput(dir, "stash", "list") != "") {
