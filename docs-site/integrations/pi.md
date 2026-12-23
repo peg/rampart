@@ -9,7 +9,8 @@ description: "Rampart checks every Pi coding agent tool call before it runs, on 
 recommend a container. Rampart adds a global Pi extension that checks every
 tool call before it runs and blocks the ones your policy denies. It adds no
 prompts: a blocked call returns Rampart's reason to the model, and the session
-carries on.
+carries on. If the model sends the same blocked call three times, Rampart stops
+the run and Pi waits for you.
 
 ## Run on a local model
 

@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 		case "allow", "nonzero":
 			fmt.Println(`{"decision":"allow","reason":"private-child-reason-canary"}`)
 		case "deny":
-			fmt.Println(`{"decision":"deny","reason":"private-child-reason-canary"}`)
+			fmt.Println(`{"decision":"deny","reason":"policy reason marker"}`)
 		case "malformed":
 			fmt.Print(`{"decision":`)
 		case "unknown":
@@ -157,7 +157,7 @@ func TestRuntimePolicyBridgeRefusesUnsafeDecisionsAndRepresentations(t *testing.
 			{name: "allow freezes exact original arguments", child: "allow", allow: true, childCalled: true},
 			{name: "in-flight argument change refuses", child: "allow", variant: "mutation", childCalled: true, message: "could not evaluate"},
 			{name: "replacement argument object refuses", child: "allow", variant: "replacement", childCalled: true, message: "could not evaluate"},
-			{name: "deny has generic feedback", child: "deny", childCalled: true, message: "Rampart refused this tool call"},
+			{name: "deny passes the policy reason", child: "deny", childCalled: true, message: "policy reason marker"},
 			{name: "malformed decision", child: "malformed", childCalled: true, message: "could not evaluate"},
 			{name: "nonzero child cannot grant", child: "nonzero", childCalled: true, message: "could not evaluate"},
 			{name: "empty decision", child: "empty", childCalled: true, message: "could not evaluate"},

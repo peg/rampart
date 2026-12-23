@@ -75,6 +75,7 @@ any pattern may match (OR). A rule with no `when` matches every call in scope.
 | `command_env_assignments` | Names of variables assigned in the command, such as `LD_PRELOAD` |
 | `path_matches`, `path_not_matches` | Glob patterns on the file path |
 | `protected_target` | A path in one of the named [protected target](#protected-targets) classes |
+| `loses_work: true` | A `git` or recursive `rm` command that would destroy uncommitted changes, new files or a stash. Rampart asks git, so the same command passes on a clean tree. The refusal says what would be lost and how to keep it |
 | `url_matches`, `domain_matches` | Glob patterns on a fetch URL or its domain |
 | `tool_param_matches` | Map of parameter name to glob, for MCP tool arguments |
 | `session_matches`, `session_not_matches` | Glob patterns on the session identity |
