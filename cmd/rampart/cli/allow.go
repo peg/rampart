@@ -272,7 +272,11 @@ func runAllowBlock(cmd *cobra.Command, pattern, action string, opts *allowBlockO
 		fmt.Fprintf(out, "\n  ✓ Rule added to %s%s\n", filepath.Base(policyPath), suffix)
 	}
 	if usedUserOverride {
-		fmt.Fprintln(out, "  Stored as a durable user override so it can carve out a narrow exception to broader deny policies")
+		if strings.ContainsAny(pattern, "*?") {
+			fmt.Fprintln(out, "  Matching commands skip approval prompts. Blocked commands stay blocked: allow the exact command to lift a block")
+		} else {
+			fmt.Fprintln(out, "  This exact command skips approval prompts, and blocks that accept an override")
+		}
 	}
 
 	// Try to reload the daemon.

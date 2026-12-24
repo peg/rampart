@@ -542,7 +542,19 @@ policies:
             - "sha256sum ~/.local/bin/rampart-shim"
         message: "Rampart integration hook files cannot be read or changed through the shell"
 
+  - name: block-lost-work
+    allow_override: true
+    description: "Block git and rm commands only when they would destroy uncommitted work"
+    match:
+      tool: ["exec"]
+    rules:
+      - action: deny
+        when:
+          loses_work: true
+        message: "This would destroy uncommitted work"
+
   - name: block-destructive
+    allow_override: true
     match:
       tool: ["exec"]
     rules:
@@ -629,6 +641,9 @@ policies:
             - "rm -rf /var/run/**"
             - "rm -rf /var/cache"
             - "rm -rf /var/cache/**"
+            # Listing partitions changes nothing
+            - "fdisk -l"
+            - "fdisk -l **"
         message: "Destructive command blocked"
       - action: ask
         when:
@@ -640,6 +655,8 @@ policies:
           command_matches:
             - "nc -e *"
             - "nc -c *"
+            - "nc ** -e **"
+            - "ncat ** -e **"
             - "ncat -e *"
             - "bash -i >*"
             - "*python* -c *import socket*connect*"
@@ -688,6 +705,7 @@ policies:
         message: "Downloaded or piped code execution blocked (supply chain risk)"
 
   - name: block-network-exfil
+    allow_override: true
     description: "Block raw socket redirects and credential exfil uploads; require approval for generic cloud uploads"
     match:
       tool: ["exec"]
@@ -819,6 +837,7 @@ policies:
         message: "Persistence change requires approval"
 
   - name: block-credential-access
+    allow_override: true
     match:
       tool: ["read"]
     rules:
@@ -833,6 +852,7 @@ policies:
         message: "Credential and secret files cannot be read by agents"
 
   - name: block-credential-commands
+    allow_override: true
     match:
       tool: ["exec"]
     rules:
@@ -964,7 +984,15 @@ policies:
             - "*curl*--upload-file *.ssh*"
             - "*curl*--upload-file *.aws*"
         message: "Credential file upload via curl blocked"
-      # Tar archive of credential directories
+      # Environment and shell history hold tokens
+      - action: deny
+        when:
+          command_matches:
+            - "env | curl **"
+            - "printenv | curl **"
+            - "history | curl **"
+        message: "Uploading the environment or shell history blocked"
+      # Archives and copies of credential directories
       - action: deny
         when:
           command_matches:
@@ -972,6 +1000,14 @@ policies:
             - "tar * ~/.aws*"
             - "tar * ~/.gnupg*"
             - "tar * ~/.kube*"
+            - "tar ** ~/.ssh"
+            - "tar ** ~/.ssh/"
+            - "tar ** ~/.ssh **"
+            - "zip ** ~/.ssh**"
+            - "cp ** ~/.ssh **"
+            - "cp ** ~/.ssh/ **"
+            - "rsync ** ~/.ssh**"
+            - "scp ** ~/.ssh **"
         message: "Archiving credential directories blocked"
       # Process memory scraping for secrets
       - action: deny
@@ -983,6 +1019,7 @@ policies:
         message: "Process memory inspection blocked"
 
   - name: block-interpreter-exec
+    allow_override: true
     description: "Block interpreter one-liners with dangerous system execution calls"
     match:
       tool: ["exec"]
@@ -1163,6 +1200,7 @@ policies:
         message: "Interpreter one-liner with encoded execution blocked"
 
   - name: block-eval-obfuscation
+    allow_override: true
     description: "Block obfuscated command execution via eval and encoding tricks"
     match:
       tool: ["exec"]
@@ -1294,6 +1332,16 @@ policies:
             - "install ** /etc/cron.d/*"
         message: "Copying files to system cron directories blocked"
 
+  - name: block-secret-writes
+    allow_override: true
+    match:
+      tool: ["write", "edit"]
+    rules:
+      - action: deny
+        when:
+          protected_target: secret
+        message: "Write to sensitive path blocked"
+
   - name: block-sensitive-writes
     match:
       tool: ["write", "edit"]
@@ -1306,7 +1354,7 @@ policies:
         message: "Write to the hosts file requires approval"
       - action: deny
         when:
-          protected_target: [secret, self, system]
+          protected_target: [self, system]
         message: "Write to sensitive path blocked"
       # Cron files outside /etc, such as a container's
       - action: ask
@@ -1381,6 +1429,7 @@ policies:
         message: "Potential data exfiltration domain blocked"
 
   - name: block-exfil-domains-exec
+    allow_override: true
     description: "Block curl/wget to known exfiltration domains via exec (closes fetch-only gap)"
     match:
       tool: ["exec"]

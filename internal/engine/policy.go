@@ -88,6 +88,10 @@ type Policy struct {
 	// Default: true.
 	Enabled *bool `yaml:"enabled,omitempty"`
 
+	// AllowOverride lets a permanent allow rule the user adds for one exact
+	// command lift this policy's denies. Other denies always win.
+	AllowOverride bool `yaml:"allow_override,omitempty"`
+
 	// Match defines which tool calls this policy applies to.
 	Match Match `yaml:"match"`
 
@@ -286,6 +290,11 @@ type Condition struct {
 	// configuration is resolved.
 	targets []Condition
 
+	// LosesWork matches a git or recursive rm command that would destroy
+	// work which exists nowhere else, such as uncommitted changes. The rule's
+	// message is replaced by what would be lost and how to keep it.
+	LosesWork bool `yaml:"loses_work,omitempty"`
+
 	// URLMatches is a list of glob patterns for URLs.
 	URLMatches []string `yaml:"url_matches,omitempty"`
 
@@ -364,6 +373,7 @@ func (c Condition) IsEmpty() bool {
 		len(c.PathMatches) == 0 &&
 		len(c.PathNotMatches) == 0 &&
 		len(c.ProtectedTarget) == 0 &&
+		!c.LosesWork &&
 		len(c.URLMatches) == 0 &&
 		len(c.DomainMatches) == 0 &&
 		len(c.ResponseMatches) == 0 &&

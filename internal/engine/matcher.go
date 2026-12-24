@@ -2445,6 +2445,10 @@ func ExplainConditionForAction(cond Condition, call ToolCall, action Action) (bo
 		return true, fmt.Sprintf("protected_target %v", []string(cond.ProtectedTarget))
 	}
 
+	if cond.LosesWork {
+		return true, "loses_work"
+	}
+
 	if len(cond.URLMatches) > 0 {
 		url := call.URL()
 		matched := matchFirst(cond.URLMatches, url)
@@ -2893,6 +2897,13 @@ func matchConditionForAction(cond Condition, call ToolCall, counter CallCounter,
 
 	if len(cond.ProtectedTarget) > 0 {
 		if !matchesProtectedTarget(cond, call, counter, action) {
+			return false
+		}
+		matched = true
+	}
+
+	if cond.LosesWork {
+		if lostWork(call) == "" {
 			return false
 		}
 		matched = true

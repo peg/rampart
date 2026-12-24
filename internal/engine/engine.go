@@ -125,6 +125,9 @@ type EvalOptions struct {
 	// scriptDepth counts script files being checked inside one evaluation,
 	// so a script that runs itself cannot recurse forever.
 	scriptDepth int
+
+	// liftDenies skips the denies of policies with allow_override.
+	liftDenies bool
 }
 
 // evaluateScript checks the text of a shell script as commands: as a whole
@@ -135,6 +138,9 @@ func (e *Engine) evaluateScript(script, prefix string, call ToolCall, opts EvalO
 		return Decision{Action: ActionDeny, Message: prefix + "scripts nest too deeply to check; failing closed"}, true
 	}
 	opts.scriptDepth++
+	if prefix != "" {
+		opts.liftDenies = false // a script's text can change after it was allowed
+	}
 	commands := []string{script}
 	if len(script) > maxGlobInputLen {
 		commands = strings.Split(script, "\n")
@@ -157,7 +163,38 @@ func (e *Engine) Evaluate(call ToolCall) Decision {
 	return e.EvaluateWith(call, EvalOptions{})
 }
 
+// EvaluateWith evaluates a tool call. A deny from a policy with allow_override
+// does not stand when the user allowed exactly this command, or when the disk
+// shows the command cannot do what the rule guards against.
 func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
+	decision := e.evaluateOnce(call, opts)
+	if !decision.overridable || opts.liftDenies {
+		return decision
+	}
+	e.mu.RLock()
+	allowed := e.exactAllow(e.config, call)
+	e.mu.RUnlock()
+	benign := ""
+	if !allowed {
+		if benign = benignForm(call); benign == "" {
+			return decision
+		}
+	}
+	// Every other rule still applies to the command as written.
+	lifted := opts
+	lifted.liftDenies = true
+	if rest := e.evaluateOnce(call, lifted); allowed || rest.Action == ActionDeny {
+		return rest
+	}
+	call.WorkDir = call.WorkingDirectory()
+	call.Params, call.Input = map[string]any{"command": benign}, nil
+	if rest := e.evaluateOnce(call, opts); rest.Action != ActionDeny {
+		return rest
+	}
+	return decision
+}
+
+func (e *Engine) evaluateOnce(call ToolCall, opts EvalOptions) Decision {
 	start := time.Now()
 	if err := call.validateSecurityInput(); err != nil {
 		return Decision{
@@ -317,6 +354,12 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 
 		switch action {
 		case ActionDeny:
+			if opts.liftDenies && p.AllowOverride {
+				continue
+			}
+			if rule != nil && rule.When.LosesWork {
+				message = lostWork(call)
+			}
 			// Deny wins immediately. No need to check further.
 			return Decision{
 				Action:            ActionDeny,
@@ -324,7 +367,8 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 				MatchedPolicies:   append(matched, e.remainingNames(matching, p.Name)...),
 				Message:           message,
 				EvalDuration:      time.Since(start),
-				Suggestions:       GenerateSuggestions(call),
+				Suggestions:       overrideSuggestions(call, p),
+				overridable:       p.AllowOverride,
 			}
 		case ActionRequireApproval:
 			// Require approval wins over log and allow, but not deny.

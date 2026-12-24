@@ -3,7 +3,11 @@
 
 package engine
 
-import "strings"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
 
 // Paths named in a command are checked against the same rules as the read
 // tool, and the files it writes, creates or removes against the same rules as
@@ -32,13 +36,44 @@ func commandPaths(call ToolCall) []string {
 		if i := strings.IndexByte(word, '='); i >= 0 && strings.HasPrefix(word, "-") {
 			word = word[i+1:]
 		}
+		if _, file, ok := strings.Cut(word, "=@"); ok {
+			word = file // curl -F name=@file
+		}
 		word = strings.Trim(word, `"'(),;`)
 		word = expandHomeVariable(word)
+		if strings.ContainsAny(word, "*?[") {
+			for _, match := range homeGlob(word) {
+				if !seen[match] && len(paths) < maxCommandPaths {
+					seen[match] = true
+					paths = append(paths, match)
+				}
+			}
+		}
 		if !looksLikePath(word) || seen[word] || len(paths) >= maxCommandPaths {
 			return
 		}
 		seen[word] = true
 		paths = append(paths, word)
+	}
+	// "cd ~/.ssh && cat id_rsa" names a file below the folder it moves into.
+	folder := ""
+	for _, segment := range SplitCompoundCommand(command) {
+		words := shellWords(segment)
+		if len(words) == 2 && words[0] == "cd" {
+			folder = expandHomeVariable(strings.TrimRight(words[1], "/"))
+			if !strings.HasPrefix(folder, "/") && !strings.HasPrefix(folder, "~") {
+				folder = ""
+			}
+			continue
+		}
+		if folder == "" || len(words) < 2 {
+			continue
+		}
+		for _, word := range words[1:] {
+			if !strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "/") && !strings.HasPrefix(word, "~") {
+				add(folder + "/" + word)
+			}
+		}
 	}
 	texts := append([]string{command}, ExtractSubcommands(command)...)
 	for _, text := range texts {
@@ -60,6 +95,23 @@ func commandPaths(call ToolCall) []string {
 		}
 	}
 	return paths
+}
+
+// homeGlob returns the files an absolute or home glob matches on this disk.
+// The .env rules already cover "/.*", which matches every hidden file.
+func homeGlob(pattern string) []string {
+	if rest, ok := strings.CutPrefix(pattern, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		pattern = filepath.Join(home, rest)
+	}
+	if !filepath.IsAbs(pattern) || strings.Count(pattern, "*") > 4 || strings.HasSuffix(pattern, "/.*") {
+		return nil
+	}
+	matches, _ := filepath.Glob(pattern)
+	return matches
 }
 
 // homeVariables are the ways a command names the user's home or app data
@@ -270,7 +322,12 @@ func (e *Engine) commandPathDecision(cfg *Config, call ToolCall, opts EvalOption
 				MatchedPolicies:   []string{p.Name},
 				Message:           res.message,
 			}
+			if res.action == ActionDeny && opts.liftDenies && p.AllowOverride {
+				continue
+			}
+			decision.overridable = res.action == ActionDeny && p.AllowOverride
 			if res.action == ActionDeny && check.Tool != "exec" {
+				decision.Suggestions = overrideSuggestions(call, p)
 				return decision
 			}
 			if res.action == ActionAsk && check.Tool != "read" && ask.Action != ActionAsk {

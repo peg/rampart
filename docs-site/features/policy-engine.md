@@ -130,9 +130,19 @@ rampart rules remove 3
 
 Allow rules always go to your home directory, never to a project file. A
 command allow without `--for` or `--once` is stored as a user override in
-`user-overrides.yaml`: it skips matching `ask` rules, but a matching `deny`
-still wins. Other rules go to `custom.yaml`. When a call is denied,
-the message suggests a `rampart allow` command you can run if you agree.
+`user-overrides.yaml` and skips matching `ask` rules. When it names the exact
+command, without a wildcard, it also lifts a `deny` from a policy with
+`allow_override: true`. In standard those are the rules for destructive
+commands, credentials, uploads and inline code. Rules that protect Rampart and
+the system, and deleting the root or home folder, cannot be lifted. Other rules
+go to `custom.yaml`, where a matching `deny` still wins. When a block can be
+lifted, the message suggests the `rampart allow` command to run if you agree.
+
+Standard also looks at the disk before it blocks a recursive `grep`, a
+`find . -name ... -delete` or `cp .env.example .env`. They run when nothing
+from a `.env` file would be printed or replaced and the folder is not your home
+folder. Commands that only list or test for a protected file, such as
+`ls .env*` or `test -f .env`, run too.
 
 Agents cannot run these commands. Standard denies `rampart allow`, `block`,
 `rules`, `init`, `setup`, `protect`, `approve`, `deny`, `token`, `serve`,

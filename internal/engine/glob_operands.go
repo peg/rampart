@@ -10,7 +10,7 @@ import "strings"
 
 const (
 	maxGlobVariantPieces = 256
-	maxGlobOperands      = 32
+	maxGlobOperands      = 128
 )
 
 func matchGlobOperandFirst(patterns []string, command string, action Action) string {
