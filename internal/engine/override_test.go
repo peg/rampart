@@ -33,7 +33,7 @@ policies:
   - name: user
     match: {tool: ["exec"]}
     rules:
-      - {action: allow, when: {command_matches: ["tool one", "tool wild*", "tool hard", "grep '*.x'", "rm -rf /etc", "tool rampart"]}}
+      - {action: allow, when: {command_matches: ["tool one", "tool wild*", "tool hard", "grep '*.x'", "rm -rf /etc", "rm -r /etc", "tool rampart"]}}
 `)
 	engine, err := New(NewMultiStore("", dir, nil), nil)
 	if err != nil {
@@ -47,6 +47,7 @@ policies:
 		"tool one && tool two": ActionDeny,
 		"tool hard":            ActionDeny,
 		"rm -rf /etc":          ActionDeny,
+		"rm -r /etc":           ActionDeny,
 		"tool rampart":         ActionDeny,
 	} {
 		if got := engine.Evaluate(ToolCall{Tool: "exec", Params: map[string]any{"command": command}}); got.Action != want {

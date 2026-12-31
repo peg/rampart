@@ -16,6 +16,7 @@ package engine
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -1415,4 +1416,67 @@ func tokenize(cmd string) []string {
 		tokens = append(tokens, cur.String())
 	}
 	return tokens
+}
+
+// heredocStart matches the start of a here-document.
+var heredocStart = regexp.MustCompile(`<<-?\s*(?:'(\w+)'|"(\w+)"|(\w+))`)
+
+// withoutInertText returns command without here-document bodies and comments,
+// whose quotes the shell does not pair with the ones around them: an
+// apostrophe in either must not hide the commands after it. It returns "" when
+// there is nothing to remove. A here-document can be code, so the result is
+// checked as well as the command as written, never instead of it.
+func withoutInertText(command string) string {
+	if !strings.Contains(command, "<<") && !strings.Contains(command, "#") {
+		return ""
+	}
+	lines := strings.Split(command, "\n")
+	for i := 0; i < len(lines); i++ {
+		for from := 0; ; {
+			loc := heredocStart.FindStringSubmatchIndex(lines[i][from:])
+			if loc == nil {
+				break
+			}
+			match := heredocStart.FindStringSubmatch(lines[i][from:])
+			end := slices.IndexFunc(lines[i+1:], func(line string) bool {
+				return strings.TrimLeft(line, "\t") == match[1]+match[2]+match[3]
+			})
+			if end < 0 {
+				from += loc[1]
+				continue
+			}
+			lines[i] = lines[i][:from+loc[0]] + " " + lines[i][from+loc[1]:]
+			lines = slices.Delete(lines, i+1, i+1+end+1)
+		}
+	}
+	text := strings.Join(lines, "\n")
+	var out strings.Builder
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		switch {
+		case ch == '\\' && quote != '\'' && i+1 < len(text):
+			out.WriteByte(ch)
+			i++
+			ch = text[i]
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '#' && (i == 0 || strings.IndexByte(" \t\r\n;&|()", text[i-1]) >= 0):
+			end := strings.IndexByte(text[i:], '\n')
+			if end < 0 {
+				end = len(text) - i
+			}
+			i += end - 1
+			continue
+		}
+		out.WriteByte(ch)
+	}
+	if out.Len() >= len(command) {
+		return ""
+	}
+	return out.String()
 }

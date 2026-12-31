@@ -31,10 +31,15 @@ func commandPaths(call ToolCall) []string {
 	}
 	seen := map[string]bool{}
 	var paths []string
+	var globbed []string
+	limit := maxCommandPaths
 	add := func(word string) {
 		word = strings.TrimLeft(word, "<&|0123456789@") // @file is curl's upload form
 		if i := strings.IndexByte(word, '='); i >= 0 && strings.HasPrefix(word, "-") {
 			word = word[i+1:]
+		}
+		if i := strings.IndexByte(word, '>'); i > 0 {
+			word = word[:i] // cat .env>copy
 		}
 		if _, file, ok := strings.Cut(word, "=@"); ok {
 			word = file // curl -F name=@file
@@ -42,19 +47,36 @@ func commandPaths(call ToolCall) []string {
 		word = strings.Trim(word, `"'(),;`)
 		word = expandHomeVariable(word)
 		if strings.ContainsAny(word, "*?[") {
-			for _, match := range homeGlob(word) {
-				if !seen[match] && len(paths) < maxCommandPaths {
-					seen[match] = true
-					paths = append(paths, match)
-				}
-			}
+			globbed = append(globbed, homeGlob(word)...)
 		}
-		if !looksLikePath(word) || seen[word] || len(paths) >= maxCommandPaths {
+		if !looksLikePath(word) || seen[word] || len(paths) >= limit {
 			return
 		}
 		seen[word] = true
 		paths = append(paths, word)
 	}
+	texts := append([]string{command}, ExtractSubcommands(command)...)
+	for _, text := range texts {
+		for _, goos := range []string{"posix", "windows", "powershell"} {
+			skipNext := false
+			for _, word := range tokenizeForOS(text, goos) {
+				// A redirect target is written, not read; write rules cover it.
+				target := strings.TrimLeft(word, "0123456789&")
+				if skipNext {
+					skipNext = false
+					continue
+				}
+				if strings.HasPrefix(target, ">") {
+					skipNext = target == ">" || target == ">>" || target == ">|"
+					continue
+				}
+				add(word)
+			}
+		}
+	}
+	// Paths worked out from the command have their own limits, so they cannot
+	// push out one that it names.
+	limit = len(paths) + maxCommandPaths
 	// "cd ~/.ssh && cat id_rsa" names a file below the folder it moves into.
 	folder := ""
 	for _, segment := range SplitCompoundCommand(command) {
@@ -75,23 +97,11 @@ func commandPaths(call ToolCall) []string {
 			}
 		}
 	}
-	texts := append([]string{command}, ExtractSubcommands(command)...)
-	for _, text := range texts {
-		for _, goos := range []string{"posix", "windows", "powershell"} {
-			skipNext := false
-			for _, word := range tokenizeForOS(text, goos) {
-				// A redirect target is written, not read; write rules cover it.
-				target := strings.TrimLeft(word, "0123456789&")
-				if skipNext {
-					skipNext = false
-					continue
-				}
-				if strings.HasPrefix(target, ">") {
-					skipNext = target == ">" || target == ">>" || target == ">|"
-					continue
-				}
-				add(word)
-			}
+	limit = len(paths) + maxCommandPaths
+	for _, path := range globbed {
+		if !seen[path] && len(paths) < limit {
+			seen[path] = true
+			paths = append(paths, path)
 		}
 	}
 	return paths

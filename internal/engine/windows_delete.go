@@ -85,6 +85,8 @@ func windowsPathAsPOSIX(value string) string {
 	switch {
 	case len(value) >= 2 && isASCIILetter(value[0]) && value[1] == ':':
 		rest = value[2:]
+	case strings.HasPrefix(value, "/mnt/") && len(value) >= 6 && isASCIILetter(value[5]) && (len(value) == 6 || value[6] == '/'):
+		rest = value[6:] // WSL /mnt/c/...
 	case len(value) >= 2 && value[0] == '/' && isASCIILetter(value[1]) && (len(value) == 2 || value[2] == '/'):
 		rest = value[2:] // Git Bash /c/...
 	default:
@@ -236,11 +238,14 @@ func indirectDeleteTargets(command string) []string {
 	return paths
 }
 
+var bracedVariable = regexp.MustCompile(`\$\{(\w+)\}`)
+
 // powerShellStatements splits a command on PowerShell and shell statement,
 // pipeline and block separators, ignoring quotes and backslashes.
 func powerShellStatements(command string) []string {
 	// Redirections ("2>&1", "> log.txt") are not operands.
 	command = shellRedirection.ReplaceAllString(command, " ")
+	command = bracedVariable.ReplaceAllString(command, "$$$1") // ${X}/* is one word
 	return strings.FieldsFunc(command, func(r rune) bool {
 		return r == ';' || r == '|' || r == '&' || r == '\n' || r == '{' || r == '}' || r == '(' || r == ')'
 	})

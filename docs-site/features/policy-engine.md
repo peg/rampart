@@ -134,15 +134,9 @@ command allow without `--for` or `--once` is stored as a user override in
 command, without a wildcard, it also lifts a `deny` from a policy with
 `allow_override: true`. In standard those are the rules for destructive
 commands, credentials, uploads and inline code. Rules that protect Rampart and
-the system, and deleting the root or home folder, cannot be lifted. Other rules
-go to `custom.yaml`, where a matching `deny` still wins. When a block can be
-lifted, the message suggests the `rampart allow` command to run if you agree.
-
-Standard also looks at the disk before it blocks a recursive `grep`, a
-`find . -name ... -delete` or `cp .env.example .env`. They run when nothing
-from a `.env` file would be printed or replaced and the folder is not your home
-folder. Commands that only list or test for a protected file, such as
-`ls .env*` or `test -f .env`, run too.
+the system cannot be lifted. Other rules go to `custom.yaml`, where a matching
+`deny` still wins. When a block can be lifted, `rampart test "<command>"` shows
+the `rampart allow` command to run if you agree.
 
 Agents cannot run these commands. Standard denies `rampart allow`, `block`,
 `rules`, `init`, `setup`, `protect`, `approve`, `deny`, `token`, `serve`,

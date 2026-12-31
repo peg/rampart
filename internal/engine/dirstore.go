@@ -549,6 +549,10 @@ func (s *LayeredStore) Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: inspect project policy %q: %w", s.extra, err)
 	}
+	if !info.Mode().IsRegular() {
+		// A link to a device or pipe would never finish reading.
+		return nil, fmt.Errorf("engine: read project policy %q: not a regular file", s.extra)
+	}
 	if info.Size() > maxPolicyFileSize {
 		return nil, fmt.Errorf("engine: project policy %q is too large (%d bytes, max %d)", s.extra, info.Size(), maxPolicyFileSize)
 	}
