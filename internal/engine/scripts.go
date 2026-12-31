@@ -105,6 +105,9 @@ func readScript(path, workDir string) string {
 		}
 		path = filepath.Join(workDir, path)
 	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "" // opening a pipe would wait for a writer
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return ""

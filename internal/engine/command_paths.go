@@ -36,6 +36,9 @@ func commandPaths(call ToolCall) []string {
 		if i := strings.IndexByte(word, '='); i >= 0 && strings.HasPrefix(word, "-") {
 			word = word[i+1:]
 		}
+		if i := strings.IndexByte(word, '>'); i > 0 {
+			word = word[:i] // cat .env>copy
+		}
 		if _, file, ok := strings.Cut(word, "=@"); ok {
 			word = file // curl -F name=@file
 		}

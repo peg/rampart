@@ -155,6 +155,10 @@ protected_targets:
         - "**/Documents/Cline/Hooks/PostToolUse.ps1"
         - "**/.cline/hooks/**"
         - "**/.clinerules/hooks/**"
+        - "**/.cursor/hooks.json"
+        # The Pi extension and the OpenCode plugin, also in a relocated folder
+        - "**/extensions/rampart.js"
+        - "**/plugins/rampart.js"
   system:
     # The hosts file, which block-sensitive-writes asks about instead
     - paths:

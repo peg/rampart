@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A recursive delete is judged the same with and without `-f`, and a glob over
+  the root folders counts as deleting the root. WSL drives under `/mnt` are
+  covered like Git Bash ones.
+- The Pi extension, the OpenCode plugin and Cursor's `hooks.json` are protected
+  from changes by the agent, like the other agents' hook files.
+- Quotes in a here-document or a comment no longer affect how the commands
+  after them are read.
+- A search filtered to `.env*` or `{.env,...}` is denied like one for `.env`.
+- A project policy or git file that is not a regular file no longer stalls the
+  hook. The project policy is refused.
+
 ## [1.13.0] - 2026-12-23
 
 ### Upgrade notes

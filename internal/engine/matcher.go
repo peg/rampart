@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -201,6 +202,25 @@ func searchRootPrefixes(pattern string) []string {
 	return prefixes
 }
 
+// filterFiles returns a search's glob filter and the hidden files named by
+// patterns that it selects, such as .env for ".env*" or "{.env,*.go}".
+func filterFiles(patterns []string, filter string) []string {
+	files := []string{filter}
+	for _, glob := range expandBraces(filter) {
+		dir, name := glob[:strings.LastIndexByte(glob, '/')+1], glob[strings.LastIndexByte(glob, '/')+1:]
+		if !strings.HasPrefix(name, ".") {
+			continue
+		}
+		files = append(files, glob)
+		for _, piece := range patternNamePieces(patterns) {
+			if !strings.ContainsAny(piece, "*?[") && MatchGlob(name, piece) {
+				files = append(files, dir+piece)
+			}
+		}
+	}
+	return files
+}
+
 // matchSearchScopeFirstForAction returns the restrictive pattern a search can
 // reach: the root itself, a file selected by the call's glob filter, or a file
 // beneath a root that sits inside the pattern's protected directory chain.
@@ -212,8 +232,10 @@ func matchSearchScopeFirstForAction(patterns []string, call ToolCall, action Act
 			return matched
 		}
 		if filter != "" && !strings.HasPrefix(filter, "/") {
-			if matched := matchPathFirstForAction(patterns, strings.TrimRight(root, "/")+"/"+filter, workDir, action); matched != "" {
-				return matched
+			for _, file := range filterFiles(patterns, filter) {
+				if matched := matchPathFirstForAction(patterns, strings.TrimRight(root, "/")+"/"+file, workDir, action); matched != "" {
+					return matched
+				}
 			}
 		}
 		for _, pattern := range patterns {
@@ -768,7 +790,7 @@ strip:
 			_, rest = leadingShellWord(rest)
 		case definitions && strings.HasPrefix(rest, "()"): // name () { body; }
 			rest = rest[2:]
-		case definitions && strings.HasSuffix(word, ")"): // name() { body; }, or a case arm: pattern) body
+		case definitions && (strings.HasSuffix(word, ")") || strings.HasSuffix(word, "(){")): // name() { body; }, name(){ body; }, or a case arm: pattern) body
 		default:
 			break strip
 		}
@@ -1039,9 +1061,10 @@ func restrictiveCommandAliases(command string) []string {
 	return aliases
 }
 
+// restrictiveRMOperands returns what a recursive rm deletes. -f does not matter:
+// without a terminal, rm -r asks nothing.
 func restrictiveRMOperands(tokens []string) []string {
 	recursive := false
-	force := false
 	operands := make([]string, 0, len(tokens))
 	optionsEnded := false
 	for index := 1; index < len(tokens); index++ {
@@ -1054,31 +1077,17 @@ func restrictiveRMOperands(tokens []string) []string {
 			optionsEnded = true
 			continue
 		}
-		switch token {
-		case "--recursive":
-			recursive = true
-			continue
-		case "--force":
-			force = true
-			continue
-		}
-		if len(token) > 1 && token[0] == '-' && token[1] != '-' {
-			for _, flag := range token[1:] {
-				switch flag {
-				case 'r', 'R':
-					recursive = true
-				case 'f':
-					force = true
-				}
-			}
-			continue
-		}
 		if strings.HasPrefix(token, "--") {
+			recursive = recursive || token == "--recursive"
+			continue
+		}
+		if len(token) > 1 && token[0] == '-' {
+			recursive = recursive || strings.ContainsAny(token, "rR")
 			continue
 		}
 		operands = append(operands, token)
 	}
-	if !recursive || !force {
+	if !recursive {
 		return nil
 	}
 	return operands
@@ -1726,15 +1735,21 @@ func visitCanonicalCommandAliases(command string, visit func(string) bool) bool 
 	// "cd ~ && rm -rf Documents" deletes below home: a relative operand also
 	// counts below any home or root folder the command changes into.
 	cdRoot := protectedChdirTarget(windowsSegments)
+	emitPath := func(path string) bool {
+		if globsRootFolders(path) && !emitAlias("rm -rf /") {
+			return false
+		}
+		return emitAlias("rm -rf " + path)
+	}
 	emit := func(operand string) bool {
-		if !emitAlias("rm -rf " + cleanRestrictivePOSIXPath(operand)) {
+		if !emitPath(cleanRestrictivePOSIXPath(operand)) {
 			return false
 		}
 		if mapped := windowsPathAsPOSIX(operand); mapped != "" {
 			return emitAlias("rm -rf " + mapped)
 		}
 		if cdRoot != "" && isRelativeDeleteOperand(operand) {
-			return emitAlias("rm -rf " + pathpkg.Join(cdRoot, strings.ReplaceAll(strings.Trim(operand, `"'`), `\`, "/")))
+			return emitPath(pathpkg.Join(cdRoot, strings.ReplaceAll(strings.Trim(operand, `"'`), `\`, "/")))
 		}
 		return true
 	}
@@ -1856,6 +1871,17 @@ func maskLiteralRedirects(command string) string {
 		}
 	}
 	return string(masked)
+}
+
+// globsRootFolders reports a glob such as "/*" or "/u*" that matches system
+// folders directly below the root.
+func globsRootFolders(path string) bool {
+	name, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if !strings.HasPrefix(path, "/") || !strings.ContainsAny(name, "*?[") {
+		return false
+	}
+	return slices.ContainsFunc([]string{"bin", "boot", "etc", "home", "lib", "root", "sbin", "usr", "var", "Users", "System"},
+		func(folder string) bool { return MatchGlob(name, folder) })
 }
 
 func cleanRestrictivePOSIXPath(value string) string {
