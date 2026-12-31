@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rerun `rampart protect pi` and `rampart setup opencode` after upgrading. The
   stop for repeated commands lives in the files they install.
 - An allow you saved earlier for one exact command can now lift a block. Check
-  yours with `rampart rules`.
+  yours in `~/.rampart/policies/user-overrides.yaml`.
 
 ### Security
 
