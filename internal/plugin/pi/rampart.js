@@ -82,7 +82,7 @@ const maxRepeats = 3;
 // repeats counts refusals of one call since the user last spoke. Small models
 // can send a refused call until something stops them.
 function repeats(counts, tool, args) {
-  const key = tool + "\0" + JSON.stringify(args.command ?? args); // the text beside a command may vary
+  const key = tool + "\0" + JSON.stringify(tool === "bash" ? args.command : args); // the text beside a command may vary
   counts.set(key, (counts.get(key) ?? 0) + 1);
   return counts.get(key);
 }

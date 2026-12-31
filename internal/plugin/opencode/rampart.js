@@ -94,7 +94,7 @@ const refused = new Map();
 function repeats(sessionID, tool, args) {
   const counts = refused.get(sessionID) ?? new Map();
   refused.set(sessionID, counts);
-  const key = tool + "\0" + JSON.stringify(args.command ?? args); // the text beside a command may vary
+  const key = tool + "\0" + JSON.stringify(tool === "bash" ? args.command : args); // the text beside a command may vary
   counts.set(key, (counts.get(key) ?? 0) + 1);
   return counts.get(key);
 }

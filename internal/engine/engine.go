@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -164,8 +165,7 @@ func (e *Engine) Evaluate(call ToolCall) Decision {
 }
 
 // EvaluateWith evaluates a tool call. A deny from a policy with allow_override
-// does not stand when the user allowed exactly this command, or when the disk
-// shows the command cannot do what the rule guards against.
+// does not stand when the user allowed exactly this command.
 func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 	decision := e.evaluateOnce(call, opts)
 	if !decision.overridable || opts.liftDenies {
@@ -174,24 +174,39 @@ func (e *Engine) EvaluateWith(call ToolCall, opts EvalOptions) Decision {
 	e.mu.RLock()
 	allowed := e.exactAllow(e.config, call)
 	e.mu.RUnlock()
-	benign := ""
 	if !allowed {
-		if benign = benignForm(call); benign == "" {
-			return decision
-		}
+		return decision
 	}
 	// Every other rule still applies to the command as written.
-	lifted := opts
-	lifted.liftDenies = true
-	if rest := e.evaluateOnce(call, lifted); allowed || rest.Action == ActionDeny {
-		return rest
+	opts.liftDenies = true
+	return e.evaluateOnce(call, opts)
+}
+
+// exactAllow reports a permanent rule the user added for exactly this
+// command. It lifts overridable denies; a rule with a wildcard does not, and
+// nothing lifts the rules that protect Rampart.
+func (e *Engine) exactAllow(cfg *Config, call ToolCall) bool {
+	command := call.Command()
+	if call.Tool != "exec" || command == "" || containsFold(command, "rampart") || isExtremelyDangerous(command) {
+		return false
 	}
-	call.WorkDir = call.WorkingDirectory()
-	call.Params, call.Input = map[string]any{"command": benign}, nil
-	if rest := e.evaluateOnce(call, opts); rest.Action != ActionDeny {
-		return rest
+	for _, p := range e.collectMatching(cfg, call) {
+		if !isDurableAllowPolicy(p) {
+			continue
+		}
+		for _, rule := range p.Rules {
+			action, err := rule.ParseAction()
+			if err == nil && action == ActionAllow && !rule.Once && !rule.IsExpired() &&
+				slices.Contains(rule.When.CommandMatches, command) {
+				other := rule.When
+				other.CommandMatches = nil
+				if other.IsEmpty() || matchConditionForAction(other, call, e.callCounter, ActionAllow) {
+					return true
+				}
+			}
+		}
 	}
-	return decision
+	return false
 }
 
 func (e *Engine) evaluateOnce(call ToolCall, opts EvalOptions) Decision {
@@ -364,9 +379,6 @@ func (e *Engine) decide(cfg *Config, defaultAction Action, call ToolCall, opts E
 		case ActionDeny:
 			if opts.liftDenies && p.AllowOverride {
 				continue
-			}
-			if rule != nil && rule.When.LosesWork {
-				message = lostWork(call)
 			}
 			// Deny wins immediately. No need to check further.
 			return Decision{

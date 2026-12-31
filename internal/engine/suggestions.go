@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/peg/rampart/internal/notify"
 )
@@ -307,6 +308,10 @@ func GenerateSuggestions(call ToolCall) []string {
 		}
 	}
 
+	if strings.ContainsFunc(call.Command()+call.Path(), unicode.IsControl) {
+		return nil // one line cannot hold it
+	}
+
 	cmd := call.Command()
 	if cmd != "" && call.Tool == "exec" {
 		// Skip suggestions for extremely dangerous commands.
@@ -316,11 +321,11 @@ func GenerateSuggestions(call ToolCall) []string {
 		}
 
 		// 1. Exact command.
-		suggestions = append(suggestions, fmt.Sprintf("rampart allow %q", cmd))
+		suggestions = append(suggestions, fmt.Sprintf("rampart allow %s", quoteForShell(cmd)))
 
 		// 2. Wildcard variant (if safe).
 		if wildcard := generalizeCommand(cmd); wildcard != "" {
-			suggestions = append(suggestions, fmt.Sprintf("rampart allow %q", wildcard))
+			suggestions = append(suggestions, fmt.Sprintf("rampart allow %s", quoteForShell(wildcard)))
 		}
 		return suggestions
 	}
@@ -338,7 +343,7 @@ func GenerateSuggestions(call ToolCall) []string {
 		}
 
 		// 1. Exact path.
-		suggestions = append(suggestions, fmt.Sprintf("rampart allow %q --tool %s", path, tool))
+		suggestions = append(suggestions, fmt.Sprintf("rampart allow %s --tool %s", quoteForShell(path), tool))
 
 		// 2. Wildcard: replace the filename with * to allow all files in the
 		//    same directory — but only for read operations on non-sensitive paths.
@@ -346,7 +351,7 @@ func GenerateSuggestions(call ToolCall) []string {
 			dir := filepath.Dir(path)
 			if dir != "" && dir != "." {
 				wildcardPath := filepath.Join(dir, "*")
-				suggestions = append(suggestions, fmt.Sprintf("rampart allow %q --tool %s", wildcardPath, tool))
+				suggestions = append(suggestions, fmt.Sprintf("rampart allow %s --tool %s", quoteForShell(wildcardPath), tool))
 			}
 		}
 		return suggestions
@@ -409,4 +414,13 @@ func overrideSuggestions(call ToolCall, p Policy) []string {
 		return suggestions[:1]
 	}
 	return nil
+}
+
+// quoteForShell quotes text the user will paste. Inside double quotes the
+// shell would still run or expand $, ` and ! before Rampart stores the rule.
+func quoteForShell(text string) string {
+	if strings.ContainsAny(text, "$`!\\\"") {
+		return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+	}
+	return `"` + text + `"`
 }
