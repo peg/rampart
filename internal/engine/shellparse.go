@@ -1418,6 +1418,9 @@ func tokenize(cmd string) []string {
 	return tokens
 }
 
+// heredocStart matches the start of a here-document.
+var heredocStart = regexp.MustCompile(`<<-?\s*(?:'(\w+)'|"(\w+)"|(\w+))`)
+
 // withoutInertText returns command without here-document bodies and comments,
 // whose quotes the shell does not pair with the ones around them: an
 // apostrophe in either must not hide the commands after it. It returns "" when

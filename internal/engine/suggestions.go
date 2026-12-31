@@ -16,7 +16,9 @@ package engine
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/peg/rampart/internal/notify"
 )
@@ -30,9 +32,9 @@ func isExtremelyDangerous(cmd string) bool {
 	cmdNorm := normalizeForDangerCheck(cmdLower)
 	parts := strings.Fields(cmdNorm)
 
-	// Check for rm with recursive+force flags targeting dangerous locations
+	// Check for a recursive rm targeting dangerous locations
 	// Handles: rm -rf, rm -fr, rm -r -f, rm --recursive --force, etc.
-	if containsRmRecursiveForce(cmdNorm) {
+	if containsRecursiveRm(cmdNorm) {
 		for _, p := range parts {
 			// Exact dangerous targets
 			if p == "/" || p == "/*" || p == "~" || p == "~/*" ||
@@ -116,21 +118,12 @@ func normalizeForDangerCheck(cmd string) string {
 	return cmd
 }
 
-// containsRmRecursiveForce checks for rm with recursive+force flags
-// in any order: -rf, -fr, -r -f, --recursive --force, etc.
-func containsRmRecursiveForce(cmd string) bool {
-	// Must contain "rm " somewhere
-	if !strings.Contains(cmd, "rm ") {
-		return false
-	}
-	// Check for combined flags
-	if strings.Contains(cmd, "-rf") || strings.Contains(cmd, "-fr") {
-		return true
-	}
-	// Check for separate flags
-	hasRecursive := strings.Contains(cmd, "-r") || strings.Contains(cmd, "--recursive")
-	hasForce := strings.Contains(cmd, "-f") || strings.Contains(cmd, "--force")
-	return hasRecursive && hasForce
+var recursiveFlag = regexp.MustCompile(`\s(?:-[a-z]*r|--recursive)`)
+
+// containsRecursiveRm checks a lowercased command for rm with a recursive
+// flag. -f does not matter: without a terminal, rm -r asks nothing.
+func containsRecursiveRm(cmd string) bool {
+	return strings.Contains(cmd, "rm ") && recursiveFlag.MatchString(cmd)
 }
 
 // dangerousBaseCommands lists command names whose wildcard expansions would be
@@ -307,6 +300,10 @@ func GenerateSuggestions(call ToolCall) []string {
 		}
 	}
 
+	if strings.ContainsFunc(call.Command()+call.Path(), unicode.IsControl) {
+		return nil // one line cannot hold it
+	}
+
 	cmd := call.Command()
 	if cmd != "" && call.Tool == "exec" {
 		// Skip suggestions for extremely dangerous commands.
@@ -316,11 +313,11 @@ func GenerateSuggestions(call ToolCall) []string {
 		}
 
 		// 1. Exact command.
-		suggestions = append(suggestions, fmt.Sprintf("rampart allow %q", cmd))
+		suggestions = append(suggestions, fmt.Sprintf("rampart allow %s", quoteForShell(cmd)))
 
 		// 2. Wildcard variant (if safe).
 		if wildcard := generalizeCommand(cmd); wildcard != "" {
-			suggestions = append(suggestions, fmt.Sprintf("rampart allow %q", wildcard))
+			suggestions = append(suggestions, fmt.Sprintf("rampart allow %s", quoteForShell(wildcard)))
 		}
 		return suggestions
 	}
@@ -338,7 +335,7 @@ func GenerateSuggestions(call ToolCall) []string {
 		}
 
 		// 1. Exact path.
-		suggestions = append(suggestions, fmt.Sprintf("rampart allow %q --tool %s", path, tool))
+		suggestions = append(suggestions, fmt.Sprintf("rampart allow %s --tool %s", quoteForShell(path), tool))
 
 		// 2. Wildcard: replace the filename with * to allow all files in the
 		//    same directory — but only for read operations on non-sensitive paths.
@@ -346,7 +343,7 @@ func GenerateSuggestions(call ToolCall) []string {
 			dir := filepath.Dir(path)
 			if dir != "" && dir != "." {
 				wildcardPath := filepath.Join(dir, "*")
-				suggestions = append(suggestions, fmt.Sprintf("rampart allow %q --tool %s", wildcardPath, tool))
+				suggestions = append(suggestions, fmt.Sprintf("rampart allow %s --tool %s", quoteForShell(wildcardPath), tool))
 			}
 		}
 		return suggestions
@@ -409,4 +406,13 @@ func overrideSuggestions(call ToolCall, p Policy) []string {
 		return suggestions[:1]
 	}
 	return nil
+}
+
+// quoteForShell quotes text the user will paste. Inside double quotes the
+// shell would still run or expand $, ` and ! before Rampart stores the rule.
+func quoteForShell(text string) string {
+	if strings.ContainsAny(text, "$`!\\\"") {
+		return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+	}
+	return `"` + text + `"`
 }

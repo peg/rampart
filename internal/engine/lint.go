@@ -84,7 +84,6 @@ var validConditionFields = map[string]bool{
 	"path_matches":            true,
 	"path_not_matches":        true,
 	"protected_target":        true,
-	"loses_work":              true,
 	"url_matches":             true,
 	"domain_matches":          true,
 	"response_matches":        true,
