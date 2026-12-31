@@ -16,6 +16,7 @@ package engine
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -31,9 +32,9 @@ func isExtremelyDangerous(cmd string) bool {
 	cmdNorm := normalizeForDangerCheck(cmdLower)
 	parts := strings.Fields(cmdNorm)
 
-	// Check for rm with recursive+force flags targeting dangerous locations
+	// Check for a recursive rm targeting dangerous locations
 	// Handles: rm -rf, rm -fr, rm -r -f, rm --recursive --force, etc.
-	if containsRmRecursiveForce(cmdNorm) {
+	if containsRecursiveRm(cmdNorm) {
 		for _, p := range parts {
 			// Exact dangerous targets
 			if p == "/" || p == "/*" || p == "~" || p == "~/*" ||
@@ -117,21 +118,12 @@ func normalizeForDangerCheck(cmd string) string {
 	return cmd
 }
 
-// containsRmRecursiveForce checks for rm with recursive+force flags
-// in any order: -rf, -fr, -r -f, --recursive --force, etc.
-func containsRmRecursiveForce(cmd string) bool {
-	// Must contain "rm " somewhere
-	if !strings.Contains(cmd, "rm ") {
-		return false
-	}
-	// Check for combined flags
-	if strings.Contains(cmd, "-rf") || strings.Contains(cmd, "-fr") {
-		return true
-	}
-	// Check for separate flags
-	hasRecursive := strings.Contains(cmd, "-r") || strings.Contains(cmd, "--recursive")
-	hasForce := strings.Contains(cmd, "-f") || strings.Contains(cmd, "--force")
-	return hasRecursive && hasForce
+var recursiveFlag = regexp.MustCompile(`\s(?:-[a-z]*r|--recursive)`)
+
+// containsRecursiveRm checks a lowercased command for rm with a recursive
+// flag. -f does not matter: without a terminal, rm -r asks nothing.
+func containsRecursiveRm(cmd string) bool {
+	return strings.Contains(cmd, "rm ") && recursiveFlag.MatchString(cmd)
 }
 
 // dangerousBaseCommands lists command names whose wildcard expansions would be
