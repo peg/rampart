@@ -1,7 +1,9 @@
 package policies
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -95,4 +97,28 @@ func TestSuggestedAllowIsSafeToPaste(t *testing.T) {
 	assert.Equal(t, []string{"rampart allow 'cat .env $(date)'"}, decision.Suggestions)
 	decision = eng.Evaluate(engine.ToolCall{Tool: "exec", Params: map[string]any{"command": "cat .env\ndate"}})
 	assert.Empty(t, strings.Join(decision.Suggestions, ""))
+}
+
+// Files a glob or a cd adds must not crowd out the ones the command names.
+func TestStandardChecksNamedPathsBesideManyFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	require.NoError(t, os.Mkdir(filepath.Join(home, "many"), 0o755))
+	relative := make([]string, 80)
+	for i := range relative {
+		relative[i] = "f" + strconv.Itoa(i) + ".txt"
+		require.NoError(t, os.WriteFile(filepath.Join(home, "many", relative[i]), nil, 0o600))
+	}
+	eng, err := engine.New(allOSStandard(t), nil)
+	require.NoError(t, err)
+	for _, command := range []string{
+		"cat ~/many/* ~/.ssh/id_rsa",
+		"cat ~/many/* ~/.git-credentials",
+		"cd ~/.ssh && cat id_rsa>copy",
+		"cd ~/many && cat " + strings.Join(relative[:40], " ") + " ~/.ssh/id_rsa",
+	} {
+		decision := eng.Evaluate(engine.ToolCall{Tool: "exec", Agent: "main", WorkDir: home, Params: map[string]any{"command": command}})
+		assert.Equal(t, engine.ActionDeny.String(), decision.Action.String(), command)
+	}
 }
