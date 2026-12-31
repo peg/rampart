@@ -350,7 +350,7 @@ func gitRepoAt(workDir string) (root, branch string) {
 			gitDir := dotGit
 			if !info.IsDir() {
 				// Worktrees and submodules: ".git" holds "gitdir: <path>".
-				data, err := os.ReadFile(dotGit)
+				data, err := readGitFile(dotGit)
 				target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
 				if err != nil || !ok {
 					return "", ""
@@ -360,7 +360,7 @@ func gitRepoAt(workDir string) (root, branch string) {
 					gitDir = filepath.Join(dir, gitDir)
 				}
 			}
-			head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+			head, err := readGitFile(filepath.Join(gitDir, "HEAD"))
 			if err != nil {
 				return "", ""
 			}
@@ -377,6 +377,19 @@ func gitRepoAt(workDir string) (root, branch string) {
 		}
 		dir = parent
 	}
+}
+
+// readGitFile reads a one-line git file. Anything but a small regular file is
+// refused, so a link to a device cannot stall the hook.
+func readGitFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 64*1024 {
+		return nil, fmt.Errorf("hook: %s is not a git file", path)
+	}
+	return os.ReadFile(path)
 }
 
 // sessionStateDir returns the directory used for per-session state files.

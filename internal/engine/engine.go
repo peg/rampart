@@ -235,6 +235,14 @@ func (e *Engine) evaluateOnce(call ToolCall, opts EvalOptions) Decision {
 			return decision
 		}
 	}
+	if code := withoutInertText(call.Command()); code != "" && call.Tool == "exec" {
+		same := opts
+		same.scriptDepth-- // the same command, not a script it runs
+		if decision, denied := e.evaluateScript(code, "", call, same); denied {
+			decision.EvalDuration = time.Since(start)
+			return decision
+		}
+	}
 	if expanded := expandShellVariables(call.Command()); expanded != "" && call.Tool == "exec" {
 		if decision, denied := e.evaluateScript(expanded, "", call, opts); denied {
 			decision.EvalDuration = time.Since(start)
